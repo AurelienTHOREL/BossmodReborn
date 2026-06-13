@@ -6,6 +6,9 @@ public sealed class M12S2LindwurmConfig : ConfigNode
     [PropertyDisplay("[Experimental] Drive AI to a specific assigned tower per role/strat during Idyllic Dream (requires AI mode; off by default)")]
     public bool ExperimentalTowerAssignment = false;
 
+    [PropertyDisplay("[Experimental] Drive AI to your Replication 1 bait/safe spot for the chosen strat (requires AI mode; off by default)")]
+    public bool ExperimentalRep1Assignment = false;
+
     // ============================================================
     // Replication 1 — Strategy Selection
     // ============================================================

@@ -359,7 +359,14 @@ StagingAssignment clock/role migration (§7) remains the next, richer target.
   In A Cell order + Undead Deathmatch) migrated from soft `GoalSingleTarget`
   attractors to the shared `AssignmentHintBridge` hard mode (inverted forbidden
   zone + activation), giving uptime-aware positioning — gated by the existing
-  `EnableTowerOrder` / `EnableDeathmatch` toggles. Next: StagingAssignment
+  `EnableTowerOrder` / `EnableDeathmatch` toggles. M12S P2 Replication 1
+  bait/safe-spot positioning (`Replication1Guidance`) bridged into the AI: that
+  component already computed one exact per-player spot from the chosen strat
+  (Clone Relative / DN / Static) but only drew it — the §3 advisory-only gap,
+  structurally the same as the M08S WolvesReign example — and now also feeds
+  `AddAIHints` through the bridge (soft attraction, sharing the same
+  `ResolvedSpot` the overlay draws so they can't drift), gated by
+  `ExperimentalRep1Assignment` (default off). Next: StagingAssignment
   clock/role positioning (§7) and a preset authoring UI.
 - **Phase 3:** convert remaining M12S mechanics, then template across the tier
   (M09S–M11S).

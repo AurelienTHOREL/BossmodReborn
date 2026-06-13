@@ -1091,6 +1091,16 @@ sealed class Replication1Guidance : BossComponent
     }
 
     // ------------------------------------------------------------
+    // RESOLVED SPOT (shared by overlay, movement hint and AI)
+    // ------------------------------------------------------------
+
+    // The single per-player target for the current bait phase: the pre-position before
+    // debuffs land, then the strat-specific bait/safe spot once they do. This is the one
+    // function the overlay draws and the AI walks to, so they can never disagree.
+    WPos? ResolvedSpot(int slot, Actor actor)
+        => DebuffsAssigned() ? FinalPosition(slot, actor) : InitialPosition(_assignments[slot]);
+
+    // ------------------------------------------------------------
     // DRAW
     // ------------------------------------------------------------
 
@@ -1103,10 +1113,7 @@ sealed class Replication1Guidance : BossComponent
         if (_rep1.IsStatic && TryGetFormation(out _, out _, out _, out var farDark))
             Arena.AddCircle(farDark, 1.25f, Colors.Other1);
 
-        var pos = DebuffsAssigned()
-            ? FinalPosition(pcSlot, pc)
-            : InitialPosition(_assignments[pcSlot]);
-
+        var pos = ResolvedSpot(pcSlot, pc);
         if (pos == null)
             return;
 
@@ -1125,6 +1132,19 @@ sealed class Replication1Guidance : BossComponent
 
         var mech = BaitType(actor);
         hints.Add($"Bait {mech}", false);
+    }
+
+    // Bridge the resolved bait spot into the AI so it actually walks there, not just draws it.
+    // Opt-in (ExperimentalRep1Assignment, default off); soft attraction so it blends with uptime
+    // goals and composes with the bait AOE forbidden zones (a bad spot can only cost positioning,
+    // never path the player into danger). Same ResolvedSpot the overlay draws, so they can't drift.
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        if (_assignments.Length != 8 || !Service.Config.Get<M12S2LindwurmConfig>().ExperimentalRep1Assignment)
+            return;
+
+        if (ResolvedSpot(slot, actor) is { } pos)
+            Assignments.AssignmentHintBridge.Apply(new Assignments.PlayerPlan(targetPos: pos), hints);
     }
 
     bool DebuffsAssigned()
