@@ -9,6 +9,9 @@ public sealed class M12S2LindwurmConfig : ConfigNode
     [PropertyDisplay("[Experimental] Drive AI to your Replication 1 bait/safe spot for the chosen strat (requires AI mode; off by default)")]
     public bool ExperimentalRep1Assignment = false;
 
+    [PropertyDisplay("[Experimental] Drive AI to your assigned clock spot during Replication 2 staging (requires AI mode; off by default)")]
+    public bool ExperimentalStagingAssignment = false;
+
     // ============================================================
     // Replication 1 — Strategy Selection
     // ============================================================

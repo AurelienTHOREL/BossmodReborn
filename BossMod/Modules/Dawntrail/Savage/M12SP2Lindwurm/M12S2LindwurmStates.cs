@@ -79,11 +79,13 @@ class M12S2LindwurmStates : StateMachineBuilder
     void Replication2(uint id, float delay)
     {
         Cast(id, (uint)AID.Staging, delay, 3)
-            .ActivateOnEnter<Replication2Staging>();
+            .ActivateOnEnter<Replication2Staging>()
+            .ActivateOnEnter<Replication2StagingAssignment>();
         ComponentCondition<Replication2Staging>(id + 3, 7.9f, r => r.PlayersAssigned, "Player clones appear");
         Cast(id + 0x10, (uint)AID.Replication, 3.3f, 3);
 
-        ComponentCondition<Replication2Staging>(id + 0x100, 16.5f, t => t.WurmsAssigned, "Clone tethers");
+        ComponentCondition<Replication2Staging>(id + 0x100, 16.5f, t => t.WurmsAssigned, "Clone tethers")
+            .DeactivateOnExit<Replication2StagingAssignment>();
         CastStart(id + 0x101, (uint)AID.FirefallSplashCast, 0.1f)
             .ActivateOnEnter<Replication2FirefallSplash>()
             .ActivateOnEnter<Replication2ScaldingWaves>()

@@ -327,8 +327,29 @@ pile up. It is:
 - registered in `M12S2LindwurmStates` alongside the tower phase (activate at
   tower creation, deactivate when towers end).
 
-Still pending a build pass + in-game tuning before it could default on. The
-StagingAssignment clock/role migration (§7) remains the next, richer target.
+Still pending a build pass + in-game tuning before it could default on.
+
+### 7.2 StagingAssignment migration (shipped, config-gated)
+
+`Modules/Dawntrail/Savage/M12SP2Lindwurm/Replication2StagingAssignment.cs` wires the
+staged clock positioning of §7 into the AI. `Replication2Staging` already tethers each
+player to an Understudy clone at a clock spot and draws the "grab correct tether"
+overlay, but it had **no `AddAIHints`** — the AI was never driven to its assigned spot.
+The new component, mirroring §7.1, is:
+- **additive** — a `DelegateResolver`/`AssignedMechanic` reading `Replication2Staging`
+  via `FindComponent`; it reads `PlayersBySlot[slot]` and returns the clone's live
+  position (its clock spot) as a **hard** `PlayerPlan`, so the AI walks to and holds
+  the spot from which it can take the correct tether;
+- **scoped** to the tether-grab window via the resolver's `Active` gate
+  (`PlayersAssigned && !WurmsAssigned`);
+- **config-gated** — `M12S2LindwurmConfig.ExperimentalStagingAssignment` (default
+  **off**), registered in `M12S2LindwurmStates` (activate with staging, deactivate when
+  wurm tethers lock).
+
+In-game tuning still pending: hard-vs-soft, acceptance radius, and whether to target the
+**matching wurm** (the Lindschrat whose `AssignedRole` equals the player's `WantedRole`)
+rather than the Understudy — the latter is the richer, role-correct movement and the
+natural follow-up once this can be observed live.
 
 ## 8. Risks & limitations (be honest)
 
@@ -366,8 +387,12 @@ StagingAssignment clock/role migration (§7) remains the next, richer target.
   structurally the same as the M08S WolvesReign example — and now also feeds
   `AddAIHints` through the bridge (soft attraction, sharing the same
   `ResolvedSpot` the overlay draws so they can't drift), gated by
-  `ExperimentalRep1Assignment` (default off). Next: StagingAssignment
-  clock/role positioning (§7) and a preset authoring UI.
+  `ExperimentalRep1Assignment` (default off). M12S P2 Replication 2 staged clock
+  positioning (§7/§7.2) shipped — `Replication2StagingAssignment` drives the AI to
+  its assigned clone's clock spot during the tether-grab window (hard, scoped to
+  `PlayersAssigned && !WurmsAssigned`), gated by `ExperimentalStagingAssignment`
+  (default off). Next: target the role-matching wurm instead of the Understudy
+  (§7.2), and a preset authoring UI.
 - **Phase 3:** convert remaining M12S mechanics, then template across the tier
   (M09S–M11S).
 - **Phase 4:** multi-body resolvers; IPC preset distribution; FFLogs import
