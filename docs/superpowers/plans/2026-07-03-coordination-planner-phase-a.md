@@ -97,7 +97,9 @@ git add BossMod/Timeline/ColumnPlannerTrack.cs
 git commit -m "refactor(coordination): relax planner track default value to StrategyValue"
 ```
 
----### Task 2: `CoordinationValue` — the directive payload
+---
+
+### Task 2: `CoordinationValue` — the directive payload
 
 **Files:**
 - Create: `BossMod/Coordination/CoordinationValue.cs`
