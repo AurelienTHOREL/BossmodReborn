@@ -57,12 +57,12 @@ public static class CoordinationManager
         if (CoordinationResolve.ResolvePosition(active.Value, module) is not { } pos)
             return;
 
-        var plan1 = new PlayerPlan(
+        var playerPlan = new PlayerPlan(
             targetPos: pos,
             radius: active.Value.Radius,
             activation: module.WorldState.CurrentTime.AddSeconds(active.ExpireIn),
             hard: active.Value.Hard,
             weight: active.Value.Weight);
-        AssignmentHintBridge.Apply(plan1, hints);
+        AssignmentHintBridge.Apply(playerPlan, hints);
     }
 }
