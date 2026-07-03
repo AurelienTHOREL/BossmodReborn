@@ -135,6 +135,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
         var qpf = (ulong)FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance()->PerformanceCounterFrequency;
         Assignments.AssignmentManager.Initialize(_dalamud.ConfigDirectory.FullName + "/assignments");
+        Coordination.CoordinationManager.Initialize(_dalamud.ConfigDirectory.FullName + "/coordination");
         _ws = new(qpf, _gameVersion);
         _rsr = new(_dalamud);
         _hints = new();
@@ -354,6 +355,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _bossmod.Update();
         _zonemod.ActiveModule?.Update();
         _hintsBuilder.Update(_hints, PartyState.PlayerSlot, moveImminent);
+        Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints);
         _amex.QueueManualActions();
         _rotation.Update(_amex.AnimationLockDelayEstimate, _movementOverride.IsMoving(), Service.Condition[ConditionFlag.DutyRecorderPlayback]);
         UpdateMultiboxSyncAlt();
