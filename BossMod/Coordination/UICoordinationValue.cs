@@ -9,7 +9,9 @@ public static class UICoordinationValue
     public static List<string> Preview(CoordinationValue v) => [
         $"Directive: {v.Option}",
         $"Position: {DescribeRef(v)}",
-        $"Mode: {(v.Hard ? $"hard, radius {v.Radius:f1}" : $"soft, weight {v.Weight:f1}")}",
+        v.Option.IsConstraint()
+            ? $"Zone: range {v.RangeMin:f1}-{(v.RangeMax > v.RangeMin ? v.RangeMax : 0):f1}, sector {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°"
+            : $"Mode: {(v.Hard ? $"hard, radius {v.Radius:f1}" : $"soft, weight {v.Weight:f1}")}",
         $"Comment: {v.Comment}"
     ];
 
@@ -19,26 +21,54 @@ public static class UICoordinationValue
         PositionRef.ArenaCenter => $"arena center + ({v.Offset1:f1}, {v.Offset2:f1})",
         PositionRef.Waymark => $"waymark {(Waymark)v.RefParam} + ({v.Offset1:f1}, {v.Offset2:f1})",
         PositionRef.Boss => $"boss + (right {v.Offset1:f1}, forward {v.Offset2:f1})",
+        PositionRef.BossFixed => $"boss (fixed) + ({v.Offset1:f1}, {v.Offset2:f1})",
+        PositionRef.PartyRole => $"{(PartyRolesConfig.Assignment)Math.Clamp(v.RefParam, 0, 8)} + ({v.Offset1:f1}, {v.Offset2:f1})",
+        PositionRef.EnemyByOID => $"enemy 0x{(uint)v.RefParam:X} + ({v.Offset1:f1}, {v.Offset2:f1})",
         _ => "?"
     };
 
-    public static bool DrawEditor(CoordinationValue v)
+    public static bool DrawEditor(CoordinationValue v, CoordinationLane lane, BossModuleRegistry.Info? moduleInfo)
     {
-        var modified = UICombo.Enum("Directive", ref v.Option);
+        var modified = UICombo.Enum("Directive", ref v.Option, filter: d => d == CoordinationDirective.Disabled || d.IsValidFor(lane));
         if (v.Option == CoordinationDirective.Disabled)
             return modified;
 
         modified |= UICombo.Enum("Position reference", ref v.Ref);
         using (ImRaii.PushIndent())
         {
-            if (v.Ref == PositionRef.Waymark)
+            switch (v.Ref)
             {
-                var wm = (Waymark)v.RefParam;
-                if (UICombo.Enum("Waymark", ref wm, filter: w => w != Waymark.Count))
-                {
-                    v.RefParam = (int)wm;
-                    modified = true;
-                }
+                case PositionRef.Waymark:
+                    var wm = (Waymark)v.RefParam;
+                    if (UICombo.Enum("Waymark", ref wm, filter: w => w != Waymark.Count))
+                    {
+                        v.RefParam = (int)wm;
+                        modified = true;
+                    }
+                    break;
+                case PositionRef.PartyRole:
+                    var role = (PartyRolesConfig.Assignment)Math.Clamp(v.RefParam, 0, (int)PartyRolesConfig.Assignment.Unassigned - 1);
+                    if (UICombo.Enum("Anchor role", ref role, filter: r => r != PartyRolesConfig.Assignment.Unassigned))
+                    {
+                        v.RefParam = (int)role;
+                        modified = true;
+                    }
+                    break;
+                case PositionRef.EnemyByOID:
+                    if (moduleInfo?.ObjectIDType != null)
+                    {
+                        var oid = (Enum)Enum.ToObject(moduleInfo.ObjectIDType, (uint)v.RefParam);
+                        if (UICombo.Enum("OID", ref oid))
+                        {
+                            v.RefParam = (int)(uint)(object)oid;
+                            modified = true;
+                        }
+                    }
+                    else
+                    {
+                        modified |= ImGui.InputInt("Enemy OID", ref v.RefParam);
+                    }
+                    break;
             }
 
             switch (v.Ref)
@@ -58,11 +88,21 @@ public static class UICoordinationValue
             }
         }
 
-        modified |= ImGui.Checkbox("Hard (must reach, costs uptime)", ref v.Hard);
-        if (v.Hard)
-            modified |= ImGui.DragFloat("Acceptance radius", ref v.Radius, 0.1f, 0.5f, 10f);
+        if (v.Option.IsConstraint())
+        {
+            modified |= ImGui.DragFloat("Range min", ref v.RangeMin, 0.5f, 0, 50);
+            modified |= ImGui.DragFloat("Range max (0 = unbounded)", ref v.RangeMax, 0.5f, 0, 50);
+            modified |= ImGui.DragFloat("Sector direction (deg, 0=S, CCW+)", ref v.SectorDir, 1f, -180, 180);
+            modified |= ImGui.DragFloat("Sector width (deg, 0 = full circle)", ref v.SectorWidth, 1f, 0, 360);
+        }
         else
-            modified |= ImGui.DragFloat("Attraction weight", ref v.Weight, 0.1f, 0.1f, 20f);
+        {
+            modified |= ImGui.Checkbox("Hard (must reach, costs uptime)", ref v.Hard);
+            if (v.Hard)
+                modified |= ImGui.DragFloat("Acceptance radius", ref v.Radius, 0.1f, 0.5f, 10f);
+            else
+                modified |= ImGui.DragFloat("Attraction weight", ref v.Weight, 0.1f, 0.1f, 20f);
+        }
 
         modified |= ImGui.InputText("Comment", ref v.Comment, 256);
         return modified;

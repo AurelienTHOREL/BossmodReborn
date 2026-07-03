@@ -2,6 +2,7 @@ using BossMod.Autorotation;
 using BossMod.Coordination;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
 using System.Text.Json;
 
 namespace BossMod;
@@ -15,6 +16,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
     private readonly StateMachineTree _tree;
     private readonly List<int> _phaseBranches;
     private readonly ColumnPlannerTrackCoordination[] _colsMovement = new ColumnPlannerTrackCoordination[CoordinationPlan.NumRoles];
+    private readonly ColumnPlannerTrackCoordination[] _colsConstraint = new ColumnPlannerTrackCoordination[CoordinationPlan.NumRoles];
     private readonly float _trackWidth = 50f * ImGuiHelpers.GlobalScale;
 
     public CoordinationPlannerColumns(CoordinationPlan plan, Timeline timeline, StateMachineTree tree, List<int> phaseBranches) : base(timeline)
@@ -22,20 +24,33 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         Plan = plan;
         _tree = tree;
         _phaseBranches = phaseBranches;
+        var moduleInfo = BossModuleRegistry.FindByType(plan.Encounter);
         for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
         {
             var role = (PartyRolesConfig.Assignment)i;
-            var col = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, role.ToString()));
-            col.Width = _trackWidth;
             var lane = i;
-            col.NotifyModified = () => OnModified(lane);
-            _colsMovement[i] = col;
+            var mcol = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, role.ToString(), CoordinationLane.Movement, moduleInfo));
+            mcol.Width = _trackWidth;
+            mcol.NotifyModified = () => OnModified(CoordinationLane.Movement, lane);
+            _colsMovement[i] = mcol;
+        }
+        for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
+        {
+            var role = (PartyRolesConfig.Assignment)i;
+            var lane = i;
+            var ccol = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, $"{role}*", CoordinationLane.Constraint, moduleInfo));
+            ccol.Width = 0; // constraint columns hidden until used (spec par.6)
+            ccol.NotifyModified = () => OnModified(CoordinationLane.Constraint, lane);
+            _colsConstraint[i] = ccol;
         }
         SyncCreateImport();
     }
 
     public void DrawCommonControls()
     {
+        if (ImGui.Button("Column visibility"))
+            ImGui.OpenPopup("columns");
+        ImGui.SameLine();
         if (ImGui.Button("Export to clipboard"))
             ExportToClipboard();
         ImGui.SameLine();
@@ -44,6 +59,24 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         ImGui.SameLine();
         ImGui.SetNextItemWidth(150);
         Modified |= ImGui.InputText("Name", ref Plan.Name, 255);
+
+        using (var popup = ImRaii.Popup("columns"))
+        {
+            if (popup)
+            {
+                for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
+                {
+                    var role = (PartyRolesConfig.Assignment)i;
+                    var mv = _colsMovement[i].Width > 0;
+                    if (ImGui.Checkbox($"{role} move", ref mv))
+                        _colsMovement[i].Width = mv ? _trackWidth : 0;
+                    ImGui.SameLine();
+                    var cv = _colsConstraint[i].Width > 0;
+                    if (ImGui.Checkbox($"{role} zone", ref cv))
+                        _colsConstraint[i].Width = cv ? _trackWidth : 0;
+                }
+            }
+        }
     }
 
     public int DrawPhaseControls(int selectedPhase)
@@ -63,6 +96,8 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             Plan.PhaseDurations[selectedPhase] = selPhase.Duration;
             _tree.ApplyTimings(Plan.PhaseDurations);
             foreach (var col in _colsMovement)
+                col.UpdateAllElements();
+            foreach (var col in _colsConstraint)
                 col.UpdateAllElements();
             Modified = true;
         }
@@ -110,29 +145,37 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
 
         for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
         {
-            // snapshot first: RemoveElement fires NotifyModified, which rewrites the lane from
-            // the shrinking element list and would otherwise clear the freshly imported entries
-            var entries = new List<Plan.Entry>(Plan.Movement[i]);
-            var col = _colsMovement[i];
-            while (col.Elements.Count > 0)
-                col.RemoveElement(0);
-            Plan.Movement[i].Clear();
-            Plan.Movement[i].AddRange(entries);
-            foreach (var e in entries)
-            {
-                var state = _tree.Nodes.GetValueOrDefault(e.StateID);
-                if (state != null)
-                    col.AddElement(state, e.TimeSinceActivation, e.WindowLength, e.Disabled, e.Value);
-            }
+            SyncLane(Plan.Movement[i], _colsMovement[i]);
+            SyncLane(Plan.Constraint[i], _colsConstraint[i]);
+            if (Plan.Constraint[i].Count > 0 && _colsConstraint[i].Width == 0)
+                _colsConstraint[i].Width = _trackWidth; // reveal constraint columns that have entries
         }
     }
 
-    private void OnModified(int lane)
+    private void SyncLane(List<Plan.Entry> laneEntries, ColumnPlannerTrackCoordination col)
+    {
+        // snapshot first: RemoveElement fires NotifyModified, which rewrites the lane from
+        // the shrinking element list and would otherwise clear the freshly imported entries
+        var entries = new List<Plan.Entry>(laneEntries);
+        while (col.Elements.Count > 0)
+            col.RemoveElement(0);
+        laneEntries.Clear();
+        laneEntries.AddRange(entries);
+        foreach (var e in entries)
+        {
+            var state = _tree.Nodes.GetValueOrDefault(e.StateID);
+            if (state != null)
+                col.AddElement(state, e.TimeSinceActivation, e.WindowLength, e.Disabled, e.Value);
+        }
+    }
+
+    private void OnModified(CoordinationLane kind, int lane)
     {
         Modified = true;
-        var entries = Plan.Movement[lane];
+        var entries = kind == CoordinationLane.Movement ? Plan.Movement[lane] : Plan.Constraint[lane];
+        var col = kind == CoordinationLane.Movement ? _colsMovement[lane] : _colsConstraint[lane];
         entries.Clear();
-        foreach (var e in _colsMovement[lane].Elements)
+        foreach (var e in col.Elements)
             entries.Add(new(e.Value) { StateID = e.Window.AttachNode.State.ID, TimeSinceActivation = e.Window.Delay, WindowLength = e.WindowLength, Disabled = e.Disabled });
     }
 }
