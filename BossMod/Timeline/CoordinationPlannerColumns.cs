@@ -32,6 +32,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             var mcol = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, role.ToString(), CoordinationLane.Movement, moduleInfo));
             mcol.Width = _trackWidth;
             mcol.NotifyModified = () => OnModified(CoordinationLane.Movement, lane);
+            mcol.StampRoles = (elem, mask) => Stamp(CoordinationLane.Movement, lane, elem, mask);
             _colsMovement[i] = mcol;
         }
         for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
@@ -41,6 +42,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             var ccol = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, $"{role}*", CoordinationLane.Constraint, moduleInfo));
             ccol.Width = 0; // constraint columns hidden until used (spec par.6)
             ccol.NotifyModified = () => OnModified(CoordinationLane.Constraint, lane);
+            ccol.StampRoles = (elem, mask) => Stamp(CoordinationLane.Constraint, lane, elem, mask);
             _colsConstraint[i] = ccol;
         }
         SyncCreateImport();
@@ -167,6 +169,25 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             if (state != null)
                 col.AddElement(state, e.TimeSinceActivation, e.WindowLength, e.Disabled, e.Value);
         }
+    }
+
+    private void Stamp(CoordinationLane kind, int sourceRole, ColumnPlannerTrack.Element elem, BitMask targetRoles)
+    {
+        if (elem.Value is not CoordinationValue v)
+            return;
+
+        var cols = kind == CoordinationLane.Movement ? _colsMovement : _colsConstraint;
+        for (var role = 0; role < CoordinationPlan.NumRoles; ++role)
+        {
+            if (role == sourceRole || !targetRoles[role])
+                continue;
+            var copy = v with { }; // record shallow clone: all fields are value types or strings - independent copy
+            cols[role].AddElement(elem.Window.AttachNode, elem.Window.Delay, elem.WindowLength, elem.Disabled, copy);
+            if (cols[role].Width == 0)
+                cols[role].Width = _trackWidth; // reveal the column the stamp landed in
+            OnModified(kind, role);
+        }
+        Modified = true;
     }
 
     private void OnModified(CoordinationLane kind, int lane)
