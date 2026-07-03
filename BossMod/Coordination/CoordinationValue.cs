@@ -3,11 +3,29 @@ using BossMod.Autorotation;
 
 namespace BossMod.Coordination;
 
-// directive types for the per-role movement lane; serialized by name - append only, never reorder
+// directive types; serialized by name - append only, never reorder
 public enum CoordinationDirective
 {
-    Disabled, // no opinion
-    GoTo,     // move to the resolved position; window end = arrival deadline
+    Disabled,      // no opinion
+    GoTo,          // movement lane: move to the resolved position; window end = arrival deadline
+    Drop,          // movement lane: same behavior as GoTo, semantically a bait/puddle placement
+    KnockbackSpot, // movement lane: same behavior as GoTo, semantically "stand here before the knockback"
+    KeepIn,        // constraint lane: confined to sector∩annulus around the anchor
+    KeepOut,       // constraint lane: forbidden to enter that region
+}
+
+// which per-role lane an entry lives in
+public enum CoordinationLane
+{
+    Movement,
+    Constraint,
+}
+
+public static class CoordinationDirectives
+{
+    public static bool IsMovement(this CoordinationDirective d) => d is CoordinationDirective.GoTo or CoordinationDirective.Drop or CoordinationDirective.KnockbackSpot;
+    public static bool IsConstraint(this CoordinationDirective d) => d is CoordinationDirective.KeepIn or CoordinationDirective.KeepOut;
+    public static bool IsValidFor(this CoordinationDirective d, CoordinationLane lane) => lane == CoordinationLane.Movement ? d.IsMovement() : d.IsConstraint();
 }
 
 // reference frame for resolving a directive's position from live world state each frame
@@ -17,11 +35,14 @@ public enum PositionRef
     ArenaCenter, // module arena center + world-frame offset
     Waymark,     // waymark RefParam (A..4) + world-frame offset; inert while unplaced
     Boss,        // primary actor, offsets in its facing frame (Offset1 = right, Offset2 = forward)
+    BossFixed,   // primary actor, offsets in WORLD frame (does not rotate with the boss)
+    PartyRole,   // party member assigned role RefParam (MT..R2) + world-frame offset
+    EnemyByOID,  // closest enemy with OID RefParam to the resolving player + world-frame offset
 }
 
 // payload of one coordination plan entry; plays the role StrategyValueTrack plays for
-// cooldown plans (spec 2026-07-02-coordination-planner-design.md par.4). Fields past Weight are
-// reserved for phase B (constraints/facing) - serialized now so later phases need no converter.
+// cooldown plans (spec 2026-07-02-coordination-planner-design.md par.4). RangeMin/RangeMax/SectorDir/SectorWidth are
+// constraint-zone parameters (KeepIn/KeepOut): annulus [RangeMin, RangeMax] ∩ sector SectorDir±SectorWidth/2; FacingDeg reserved for a later phase.
 public sealed record class CoordinationValue : StrategyValue
 {
     public CoordinationDirective Option;

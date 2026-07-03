@@ -16,6 +16,7 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
     public Type Encounter = Encounter;
     public List<float> PhaseDurations = [];
     public List<Plan.Entry>[] Movement = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
+    public List<Plan.Entry>[] Constraint = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
 
     private static List<Plan.Entry>[] MakeLanes()
     {
@@ -28,7 +29,8 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
     public CoordinationPlan MakeClone() => this with
     {
         PhaseDurations = [.. PhaseDurations],
-        Movement = [.. Movement.Select(l => new List<Plan.Entry>([.. l]))]
+        Movement = [.. Movement.Select(l => new List<Plan.Entry>([.. l]))],
+        Constraint = [.. Constraint.Select(l => new List<Plan.Entry>([.. l]))]
     };
 }
 
@@ -64,22 +66,8 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
                     continue;
                 }
 
-                if (jrole.Value.TryGetProperty("Movement", out var jmovement))
-                {
-                    foreach (var js in jmovement.EnumerateArray())
-                    {
-                        var optName = js.GetProperty(nameof(CoordinationValue.Option)).GetString() ?? "";
-                        if (!Enum.TryParse<CoordinationDirective>(optName, out var opt) || !Enum.IsDefined(opt))
-                        {
-                            Service.Log($"Error while deserializing coordination plan {name}: unknown directive {optName} for {jrole.Name}");
-                            continue;
-                        }
-
-                        var e = new Plan.Entry(new CoordinationValue() { Option = opt });
-                        ReadEntryFields(ref e, js);
-                        res.Movement[(int)role].Add(e);
-                    }
-                }
+                ReadLane(jrole.Value, "Movement", CoordinationLane.Movement, res.Movement[(int)role], name, jrole.Name);
+                ReadLane(jrole.Value, "Constraint", CoordinationLane.Constraint, res.Constraint[(int)role], name, jrole.Name);
             }
         }
         return res;
@@ -97,24 +85,54 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         writer.WriteStartObject("Lanes");
         for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
         {
-            var lane = value.Movement[i];
-            if (lane.Count == 0)
+            var movement = value.Movement[i];
+            var constraint = value.Constraint[i];
+            if (movement.Count == 0 && constraint.Count == 0)
                 continue;
 
             writer.WriteStartObject(((PartyRolesConfig.Assignment)i).ToString());
-            writer.WriteStartArray("Movement");
-            foreach (var e in lane)
-            {
-                writer.WriteStartObject();
-                writer.WriteString(nameof(CoordinationValue.Option), ((CoordinationValue)e.Value).Option.ToString());
-                WriteEntryFields(writer, e);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
+            WriteLane(writer, "Movement", movement);
+            WriteLane(writer, "Constraint", constraint);
             writer.WriteEndObject();
         }
         writer.WriteEndObject();
         writer.WriteEndObject();
+    }
+
+    private static void ReadLane(JsonElement jrole, string laneKey, CoordinationLane lane, List<Plan.Entry> dest, string planName, string roleName)
+    {
+        if (!jrole.TryGetProperty(laneKey, out var jlane))
+            return;
+
+        foreach (var js in jlane.EnumerateArray())
+        {
+            var optName = js.GetProperty(nameof(CoordinationValue.Option)).GetString() ?? "";
+            if (!Enum.TryParse<CoordinationDirective>(optName, out var opt) || !Enum.IsDefined(opt) || !opt.IsValidFor(lane))
+            {
+                Service.Log($"Error while deserializing coordination plan {planName}: invalid directive {optName} in {laneKey} lane for {roleName}");
+                continue;
+            }
+
+            var e = new Plan.Entry(new CoordinationValue() { Option = opt });
+            ReadEntryFields(ref e, js);
+            dest.Add(e);
+        }
+    }
+
+    private static void WriteLane(Utf8JsonWriter writer, string laneKey, List<Plan.Entry> lane)
+    {
+        if (lane.Count == 0)
+            return;
+
+        writer.WriteStartArray(laneKey);
+        foreach (var e in lane)
+        {
+            writer.WriteStartObject();
+            writer.WriteString(nameof(CoordinationValue.Option), ((CoordinationValue)e.Value).Option.ToString());
+            WriteEntryFields(writer, e);
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
     }
 
     // mirror of JsonPlanConverter.ReadEntryFields/WriteEntryFields (private there, so duplicated)
