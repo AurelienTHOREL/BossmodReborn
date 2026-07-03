@@ -32,14 +32,14 @@ public sealed class PlanExecution
     private readonly List<ModuleData> Strategies = [];
     private readonly List<EntryData> ForcedTargets = [];
 
-    public PlanExecution(BossModule module, Plan? plan)
+    public PlanExecution(BossModule module, Plan? plan, List<float>? phaseDurations = null)
     {
         Module = module;
         Plan = plan;
         Pull = new() { EnterTime = -30, Duration = 30, NumBranches = 1 };
 
         var tree = new StateMachineTree(module.StateMachine);
-        tree.ApplyTimings(plan?.PhaseDurations);
+        tree.ApplyTimings(phaseDurations ?? plan?.PhaseDurations);
 
         StateData? nextPhaseStart = null;
         for (var i = tree.Phases.Count - 1; i >= 0; --i)
@@ -153,7 +153,7 @@ public sealed class PlanExecution
         curFlag.TransitionIn = Math.Min(curFlag.TransitionIn, transition); // in case state has multiple successors, take minimal time to transition (TODO: is that right?..)
     }
 
-    private List<EntryData> BuildEntries(List<Plan.Entry> entries)
+    public List<EntryData> BuildEntries(List<Plan.Entry> entries)
     {
         List<EntryData> res = [];
         foreach (var entry in entries)
@@ -176,5 +176,5 @@ public sealed class PlanExecution
     }
 
     // if there are several intersecting entries, select one with biggest windowstart
-    private EntryData? GetEntryAt(List<EntryData> entries, float t, StateData s) => entries.Where(e => e.IsActive(t, s)).MaxBy(s => s.WindowStart);
+    public EntryData? GetEntryAt(List<EntryData> entries, float t, StateData s) => entries.Where(e => e.IsActive(t, s)).MaxBy(s => s.WindowStart);
 }
