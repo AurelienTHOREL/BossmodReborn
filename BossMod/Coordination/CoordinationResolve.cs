@@ -1,18 +1,58 @@
 namespace BossMod.Coordination;
 
-// resolves a directive's reference frame to a world position from live state, every frame;
-// pure function of (world state, value) - this is what keeps all 8 clients consistent.
-// null = anchor unavailable (waymark unplaced, boss despawned) -> directive is inert this frame.
+// resolves a directive's reference frame to live world geometry, every frame;
+// pure function of (world state, value, resolving player's position) - keeps all 8 clients consistent.
+// null = anchor unavailable (waymark unplaced, actor dead/absent) -> directive is inert this frame.
 public static class CoordinationResolve
 {
-    public static WPos? ResolvePosition(CoordinationValue v, BossModule module) => v.Ref switch
+    public const float DefaultZoneOuter = 100f; // annulus outer bound when RangeMax is unset; larger than any arena
+
+    // sector∩annulus zone parameters resolved to world space; consumed by the shape builder and the arena overlay
+    public readonly record struct ZoneGeometry(WPos Anchor, float RMin, float RMax, Angle CenterDir, Angle HalfWidth, bool FullCircle);
+
+    public static WPos? ResolvePosition(CoordinationValue v, BossModule module, WPos near) => v.Ref switch
     {
         PositionRef.Absolute => new WPos(v.Offset1, v.Offset2),
         PositionRef.ArenaCenter => module.Center + new WDir(v.Offset1, v.Offset2),
         PositionRef.Waymark => ResolveWaymark(v, module),
         PositionRef.Boss => ResolveBossRelative(v, module),
+        PositionRef.BossFixed => ResolveBossFixed(v, module),
+        PositionRef.PartyRole => ResolvePartyRole(v, module),
+        PositionRef.EnemyByOID => ResolveEnemyByOID(v, module, near),
         _ => null
     };
+
+    public static ZoneGeometry? ResolveZoneGeometry(CoordinationValue v, BossModule module, WPos near)
+    {
+        if (ResolvePosition(v, module, near) is not { } anchor)
+            return null;
+
+        var rMin = Math.Max(0, v.RangeMin);
+        var rMax = v.RangeMax > rMin ? v.RangeMax : DefaultZoneOuter;
+        var fullCircle = v.SectorWidth <= 0 || v.SectorWidth >= 360;
+        // sector bisector: boss-facing-relative for the rotating Boss frame, world-absolute otherwise
+        var centerDir = v.SectorDir.Degrees() + (v.Ref == PositionRef.Boss ? module.PrimaryActor.Rotation : default);
+        var halfWidth = fullCircle ? 180f.Degrees() : (v.SectorWidth * 0.5f).Degrees();
+        return new(anchor, rMin, rMax, centerDir, halfWidth, fullCircle);
+    }
+
+    // KeepIn: forbid everywhere OUTSIDE the region (inverted shape); KeepOut: forbid the region itself.
+    public static ShapeDistance? ResolveZone(CoordinationValue v, BossModule module, WPos near)
+    {
+        if (ResolveZoneGeometry(v, module, near) is not { } g)
+            return null;
+
+        var keepIn = v.Option == CoordinationDirective.KeepIn;
+        if (g.FullCircle)
+        {
+            if (g.RMin <= 0)
+                return keepIn ? new SDInvertedCircle(g.Anchor, g.RMax) : new SDCircle(g.Anchor, g.RMax);
+            return keepIn ? new SDInvertedDonut(g.Anchor, g.RMin, g.RMax) : new SDDonut(g.Anchor, g.RMin, g.RMax);
+        }
+        return keepIn
+            ? new SDInvertedDonutSector(g.Anchor, g.RMin, g.RMax, g.CenterDir, g.HalfWidth)
+            : new SDDonutSector(g.Anchor, g.RMin, g.RMax, g.CenterDir, g.HalfWidth);
+    }
 
     private static WPos? ResolveWaymark(CoordinationValue v, BossModule module)
     {
@@ -30,5 +70,42 @@ public static class CoordinationResolve
             return null;
         var forward = boss.Rotation.ToDirection();
         return boss.Position + forward.OrthoR() * v.Offset1 + forward * v.Offset2;
+    }
+
+    private static WPos? ResolveBossFixed(CoordinationValue v, BossModule module)
+    {
+        var boss = module.PrimaryActor;
+        return boss.IsDeadOrDestroyed ? null : boss.Position + new WDir(v.Offset1, v.Offset2);
+    }
+
+    private static WPos? ResolvePartyRole(CoordinationValue v, BossModule module)
+    {
+        if (v.RefParam is < 0 or >= (int)PartyRolesConfig.Assignment.Unassigned)
+            return null;
+        var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
+        if (spa.Length == 0)
+            return null;
+        var actor = module.Raid[spa[v.RefParam]];
+        return actor == null || actor.IsDeadOrDestroyed ? null : actor.Position + new WDir(v.Offset1, v.Offset2);
+    }
+
+    private static WPos? ResolveEnemyByOID(CoordinationValue v, BossModule module, WPos near)
+    {
+        Actor? best = null;
+        var bestDistSq = float.MaxValue;
+        var enemies = module.Enemies((uint)v.RefParam);
+        for (var i = 0; i < enemies.Count; ++i)
+        {
+            var e = enemies[i];
+            if (e.IsDeadOrDestroyed)
+                continue;
+            var distSq = (e.Position - near).LengthSq();
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                best = e;
+            }
+        }
+        return best == null ? null : best.Position + new WDir(v.Offset1, v.Offset2);
     }
 }
