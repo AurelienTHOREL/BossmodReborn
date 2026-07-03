@@ -12,6 +12,7 @@ namespace BossMod;
 public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
 {
     public bool Modified;
+    public int ModCount { get; private set; } // bumped on every edit so the editor can detect in-place mutations
     public CoordinationPlan Plan; // private copy of the database plan
     private readonly StateMachineTree _tree;
     private readonly List<int> _phaseBranches;
@@ -60,7 +61,11 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             ImportFromClipboard();
         ImGui.SameLine();
         ImGui.SetNextItemWidth(150);
-        Modified |= ImGui.InputText("Name", ref Plan.Name, 255);
+        if (ImGui.InputText("Name", ref Plan.Name, 255))
+        {
+            Modified = true;
+            ++ModCount;
+        }
 
         using (var popup = ImRaii.Popup("columns"))
         {
@@ -102,6 +107,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             foreach (var col in _colsConstraint)
                 col.UpdateAllElements();
             Modified = true;
+            ++ModCount;
         }
 
         ImGui.SameLine();
@@ -130,6 +136,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             }
             plan.Guid = Plan.Guid;
             Modified = true;
+            ++ModCount;
             Plan = plan;
             SyncCreateImport();
         }
@@ -188,11 +195,13 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             OnModified(kind, role);
         }
         Modified = true;
+        ++ModCount;
     }
 
     private void OnModified(CoordinationLane kind, int lane)
     {
         Modified = true;
+        ++ModCount;
         var entries = kind == CoordinationLane.Movement ? Plan.Movement[lane] : Plan.Constraint[lane];
         var col = kind == CoordinationLane.Movement ? _colsMovement[lane] : _colsConstraint[lane];
         entries.Clear();
