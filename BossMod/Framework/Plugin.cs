@@ -325,7 +325,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             list.SelectedIndex = list.Plans.Count - 1;
             db.ModifyManifest(module.GetType());
         }
-        _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine);
+        _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _ws);
     }
 
     private static void ResetColors()

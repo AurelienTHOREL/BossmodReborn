@@ -10,12 +10,14 @@ public sealed class UICoordinationPlanEditorWindow : UIWindow
     private readonly ColumnStateMachineBranch _colStates;
     private readonly CoordinationPlannerColumns _planner;
     private int _selectedPhase;
+    private readonly WorldState? _ws;
 
-    public UICoordinationPlanEditorWindow(CoordinationPlanDatabase db, CoordinationPlan plan, StateMachine sm)
+    public UICoordinationPlanEditorWindow(CoordinationPlanDatabase db, CoordinationPlan plan, StateMachine sm, WorldState? ws = null)
         : base($"Coordination planner: {plan.Guid}", true, new(1200, 900))
     {
         _db = db;
         _original = plan;
+        _ws = ws;
 
         var tree = new StateMachineTree(sm);
         var phaseBranches = Enumerable.Repeat(0, tree.Phases.Count).ToList();
@@ -39,6 +41,9 @@ public sealed class UICoordinationPlanEditorWindow : UIWindow
         _planner.DrawCommonControls();
 
         _selectedPhase = _planner.DrawPhaseControls(_selectedPhase);
+
+        foreach (var warning in CoordinationValidator.Validate(_planner.Plan, _ws))
+            ImGui.TextColored(new Vector4(1f, 0.8f, 0.3f, 1f), warning);
 
         _timeline.MaxTime = _colStates.Tree.TotalMaxTime;
         _timeline.Draw();
