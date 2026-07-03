@@ -107,7 +107,7 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         foreach (var js in jlane.EnumerateArray())
         {
             var optName = js.GetProperty(nameof(CoordinationValue.Option)).GetString() ?? "";
-            if (!Enum.TryParse<CoordinationDirective>(optName, out var opt) || !Enum.IsDefined(opt) || !opt.IsValidFor(lane))
+            if (!Enum.TryParse<CoordinationDirective>(optName, out var opt) || !Enum.IsDefined(opt) || (opt != CoordinationDirective.Disabled && !opt.IsValidFor(lane)))
             {
                 Service.Log($"Error while deserializing coordination plan {planName}: invalid directive {optName} in {laneKey} lane for {roleName}");
                 continue;
