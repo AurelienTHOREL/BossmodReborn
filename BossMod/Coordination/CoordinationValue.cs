@@ -1,0 +1,102 @@
+using System.Text.Json;
+using BossMod.Autorotation;
+
+namespace BossMod.Coordination;
+
+// directive types for the per-role movement lane; serialized by name - append only, never reorder
+public enum CoordinationDirective
+{
+    Disabled, // no opinion
+    GoTo,     // move to the resolved position; window end = arrival deadline
+}
+
+// reference frame for resolving a directive's position from live world state each frame
+public enum PositionRef
+{
+    Absolute,    // world coordinates in Offset1/Offset2
+    ArenaCenter, // module arena center + world-frame offset
+    Waymark,     // waymark RefParam (A..4) + world-frame offset; inert while unplaced
+    Boss,        // primary actor, offsets in its facing frame (Offset1 = right, Offset2 = forward)
+}
+
+// payload of one coordination plan entry; plays the role StrategyValueTrack plays for
+// cooldown plans (spec 2026-07-02-coordination-planner-design.md par.4). Fields past Weight are
+// reserved for phase B (constraints/facing) - serialized now so later phases need no converter.
+public sealed record class CoordinationValue : StrategyValue
+{
+    public CoordinationDirective Option;
+    public PositionRef Ref;
+    public int RefParam;      // waymark index for PositionRef.Waymark
+    public float Offset1;     // x (world frame) or right (boss frame)
+    public float Offset2;     // z (world frame) or forward (boss frame)
+    public float Radius = 2f; // acceptance radius for hard directives
+    public bool Hard;         // true = inverted forbidden zone (must reach), false = soft attraction
+    public float Weight = 2f; // soft-goal weight (AssignmentHintBridge.DefaultSoftWeight)
+    public float RangeMin;
+    public float RangeMax;
+    public float SectorDir;
+    public float SectorWidth;
+    public float FacingDeg = float.NaN;
+
+    public override bool IsDefault() => Option == CoordinationDirective.Disabled;
+
+    public override void DeserializeFields(JsonElement js)
+    {
+        if (js.TryGetProperty(nameof(Ref), out var jref))
+            Ref = Enum.Parse<PositionRef>(jref.GetString() ?? "");
+        if (js.TryGetProperty(nameof(RefParam), out var jrp))
+            RefParam = jrp.GetInt32();
+        if (js.TryGetProperty(nameof(Offset1), out var joff1))
+            Offset1 = joff1.GetSingle();
+        if (js.TryGetProperty(nameof(Offset2), out var joff2))
+            Offset2 = joff2.GetSingle();
+        if (js.TryGetProperty(nameof(Radius), out var jrad))
+            Radius = jrad.GetSingle();
+        if (js.TryGetProperty(nameof(Hard), out var jhard))
+            Hard = jhard.GetBoolean();
+        if (js.TryGetProperty(nameof(Weight), out var jweight))
+            Weight = jweight.GetSingle();
+        if (js.TryGetProperty(nameof(RangeMin), out var jrmin))
+            RangeMin = jrmin.GetSingle();
+        if (js.TryGetProperty(nameof(RangeMax), out var jrmax))
+            RangeMax = jrmax.GetSingle();
+        if (js.TryGetProperty(nameof(SectorDir), out var jsdir))
+            SectorDir = jsdir.GetSingle();
+        if (js.TryGetProperty(nameof(SectorWidth), out var jswidth))
+            SectorWidth = jswidth.GetSingle();
+        if (js.TryGetProperty(nameof(FacingDeg), out var jfacing))
+            FacingDeg = jfacing.GetSingle();
+        if (js.TryGetProperty(nameof(Comment), out var jcomment))
+            Comment = jcomment.GetString() ?? "";
+    }
+
+    public override void SerializeFields(Utf8JsonWriter writer)
+    {
+        if (Ref != PositionRef.Absolute)
+            writer.WriteString(nameof(Ref), Ref.ToString());
+        if (RefParam != 0)
+            writer.WriteNumber(nameof(RefParam), RefParam);
+        if (Offset1 != 0)
+            writer.WriteNumber(nameof(Offset1), Offset1);
+        if (Offset2 != 0)
+            writer.WriteNumber(nameof(Offset2), Offset2);
+        if (Radius != 2f)
+            writer.WriteNumber(nameof(Radius), Radius);
+        if (Hard)
+            writer.WriteBoolean(nameof(Hard), Hard);
+        if (Weight != 2f)
+            writer.WriteNumber(nameof(Weight), Weight);
+        if (RangeMin != 0)
+            writer.WriteNumber(nameof(RangeMin), RangeMin);
+        if (RangeMax != 0)
+            writer.WriteNumber(nameof(RangeMax), RangeMax);
+        if (SectorDir != 0)
+            writer.WriteNumber(nameof(SectorDir), SectorDir);
+        if (SectorWidth != 0)
+            writer.WriteNumber(nameof(SectorWidth), SectorWidth);
+        if (!float.IsNaN(FacingDeg))
+            writer.WriteNumber(nameof(FacingDeg), FacingDeg);
+        if (Comment.Length > 0)
+            writer.WriteString(nameof(Comment), Comment);
+    }
+}
