@@ -134,10 +134,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         ActionDefinitions.Instance.UnlockCheck = QuestUnlocked; // ensure action definitions are initialized and set unlock check functor (we don't really store the quest progress in clientstate, for now at least)
 
         var qpf = (ulong)FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance()->PerformanceCounterFrequency;
-        _rotationDB = new(new(dalamud.ConfigDirectory.FullName + "/autorot"), new(dalamud.AssemblyLocation.DirectoryName! + "/DefaultRotationPresets.json"));
-        Assignments.AssignmentManager.Initialize(dalamud.ConfigDirectory.FullName + "/assignments");
-        _ws = new(qpf, gameVersion);
-        _rsr = new(dalamud);
+        Assignments.AssignmentManager.Initialize(_dalamud.ConfigDirectory.FullName + "/assignments");
+        Coordination.CoordinationManager.Initialize(_dalamud.ConfigDirectory.FullName + "/coordination");
+        _ws = new(qpf, _gameVersion);
+        _rsr = new(_dalamud);
         _hints = new();
         _bossmod = new(_ws);
         _zonemod = new(_ws);
@@ -222,7 +222,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _hintsBuilder.Dispose();
         _zonemod.Dispose();
         _bossmod.Dispose();
-        ActionDefinitions.Instance.Dispose();
         CommandManager.RemoveHandler("/bmr");
         GarbageCollection();
     }
@@ -272,6 +271,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "MBOX":
                 HandleMultiboxCommand(split);
                 break;
+            case "COORD":
+                HandleCoordinationCommand();
+                break;
         }
     }
 
@@ -297,6 +299,32 @@ public sealed class Plugin : IAsyncDalamudPlugin
             }
         }
         return false;
+    }
+
+    private void HandleCoordinationCommand()
+    {
+        var module = _bossmod.ActiveModule;
+        if (module == null)
+        {
+            Service.ChatGui.Print("[BMR] Coordination planner: enter the encounter first (no active boss module).");
+            return;
+        }
+        var db = Coordination.CoordinationManager.Database;
+        if (db == null)
+        {
+            Service.ChatGui.Print("[BMR] Coordination planner: database not initialized.");
+            return;
+        }
+        var list = db.GetPlans(module.GetType());
+        var plan = list.SelectedIndex >= 0 && list.SelectedIndex < list.Plans.Count ? list.Plans[list.SelectedIndex] : null;
+        if (plan == null)
+        {
+            plan = new Coordination.CoordinationPlan("New coordination plan", module.GetType()) { Guid = System.Guid.NewGuid().ToString() };
+            db.ModifyPlan(null, plan);
+            list.SelectedIndex = list.Plans.Count - 1;
+            db.ModifyManifest(module.GetType());
+        }
+        _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _ws);
     }
 
     private static void ResetColors()
@@ -355,6 +383,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _bossmod.Update();
         _zonemod.ActiveModule?.Update();
         _hintsBuilder.Update(_hints, PartyState.PlayerSlot, moveImminent);
+        Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints);
         _amex.QueueManualActions();
         _rotation.Update(_amex.AnimationLockDelayEstimate, _movementOverride.IsMoving(), Service.Condition[ConditionFlag.DutyRecorderPlayback]);
         UpdateMultiboxSyncAlt();
