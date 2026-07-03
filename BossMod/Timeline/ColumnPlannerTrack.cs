@@ -208,7 +208,7 @@ public abstract class ColumnPlannerTrack(Timeline timeline, StateMachineTree tre
         }
     }
 
-    protected abstract StrategyValueTrack GetDefaultValue();
+    protected abstract StrategyValue GetDefaultValue();
     protected abstract void RefreshElement(Element e);
     protected abstract bool EditElement(Element e);
     protected abstract List<string> DescribeElement(Element e);
