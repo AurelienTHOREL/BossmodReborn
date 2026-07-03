@@ -58,7 +58,7 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         {
             foreach (var jrole in jlanes.EnumerateObject())
             {
-                if (!Enum.TryParse<PartyRolesConfig.Assignment>(jrole.Name, out var role) || role >= PartyRolesConfig.Assignment.Unassigned)
+                if (!Enum.TryParse<PartyRolesConfig.Assignment>(jrole.Name, out var role) || role is < PartyRolesConfig.Assignment.MT or >= PartyRolesConfig.Assignment.Unassigned)
                 {
                     Service.Log($"Error while deserializing coordination plan {name}: unknown role {jrole.Name}");
                     continue;
@@ -69,7 +69,7 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
                     foreach (var js in jmovement.EnumerateArray())
                     {
                         var optName = js.GetProperty(nameof(CoordinationValue.Option)).GetString() ?? "";
-                        if (!Enum.TryParse<CoordinationDirective>(optName, out var opt))
+                        if (!Enum.TryParse<CoordinationDirective>(optName, out var opt) || !Enum.IsDefined(opt))
                         {
                             Service.Log($"Error while deserializing coordination plan {name}: unknown directive {optName} for {jrole.Name}");
                             continue;
