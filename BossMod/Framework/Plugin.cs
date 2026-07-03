@@ -272,6 +272,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "MBOX":
                 HandleMultiboxCommand(split);
                 break;
+            case "COORD":
+                HandleCoordinationCommand();
+                break;
         }
     }
 
@@ -297,6 +300,32 @@ public sealed class Plugin : IAsyncDalamudPlugin
             }
         }
         return false;
+    }
+
+    private void HandleCoordinationCommand()
+    {
+        var module = _bossmod.ActiveModule;
+        if (module == null)
+        {
+            Service.ChatGui.Print("[BMR] Coordination planner: enter the encounter first (no active boss module).");
+            return;
+        }
+        var db = Coordination.CoordinationManager.Database;
+        if (db == null)
+        {
+            Service.ChatGui.Print("[BMR] Coordination planner: database not initialized.");
+            return;
+        }
+        var list = db.GetPlans(module.GetType());
+        var plan = list.SelectedIndex >= 0 && list.SelectedIndex < list.Plans.Count ? list.Plans[list.SelectedIndex] : null;
+        if (plan == null)
+        {
+            plan = new Coordination.CoordinationPlan("New coordination plan", module.GetType()) { Guid = System.Guid.NewGuid().ToString() };
+            db.ModifyPlan(null, plan);
+            list.SelectedIndex = list.Plans.Count - 1;
+            db.ModifyManifest(module.GetType());
+        }
+        _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine);
     }
 
     private static void ResetColors()
