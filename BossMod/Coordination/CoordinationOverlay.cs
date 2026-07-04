@@ -63,6 +63,9 @@ public static class CoordinationOverlay
             if (isSelf && exec.ActiveConstraint(role) is { } zone && CoordinationResolve.ResolveZoneGeometry(zone.Value, module, actor.Position) is { } g)
                 DrawZoneOutline(module, g, zone.Value.Option == CoordinationDirective.KeepIn ? Colors.Safe : Colors.Danger);
         }
+
+        if (config.EnableBossLane && exec.ActiveBoss() is { } bossActive)
+            DrawBossDirective(module, bossActive.Value, pcSlot);
     }
 
     private static void DrawPreview(BossModule module, CoordinationPlanExecution exec, float t, PartyRolesConfig.Assignment[] roles)
@@ -86,6 +89,31 @@ public static class CoordinationOverlay
             if (exec.PreviewConstraintAt(role, t) is { } zone && CoordinationResolve.ResolveZoneGeometry(zone, module, near) is { } g)
                 DrawZoneOutline(module, g, zone.Option == CoordinationDirective.KeepIn ? Colors.Safe : Colors.Danger);
         }
+
+        if (exec.PreviewBossAt(t) is { } bossVal && CoordinationResolve.ResolveHoldAt(bossVal, module, module.Center) is { } bossGeo)
+        {
+            module.Arena.AddCircle(bossGeo.BossDest, bossGeo.Tolerance, Colors.Safe);
+            module.Arena.AddLine(bossGeo.BossDest, bossGeo.BossDest + bossGeo.Facing.ToDirection() * 3f, Colors.Safe);
+            module.Arena.TextWorld(bossGeo.BossDest, "Boss", Colors.Safe, 12f);
+        }
+    }
+
+    // destination circle (red while dragging, green once the boss is in position), drag line,
+    // facing tick, and the acting tank's stand spot
+    private static void DrawBossDirective(BossModule module, CoordinationValue v, int pcSlot)
+    {
+        var boss = module.PrimaryActor;
+        var actingSlot = module.Raid.FindSlot(boss.TargetID);
+        var tankPos = (actingSlot >= 0 ? module.Raid[actingSlot] : null)?.Position ?? module.Raid[pcSlot]?.Position ?? boss.Position;
+        if (CoordinationResolve.ResolveHoldAt(v, module, tankPos) is not { } g)
+            return;
+
+        var color = g.InPosition ? Colors.Safe : Colors.Danger;
+        module.Arena.AddCircle(g.BossDest, g.Tolerance, color, 2f);
+        module.Arena.AddLine(boss.Position, g.BossDest, color);
+        module.Arena.AddLine(g.BossDest, g.BossDest + g.Facing.ToDirection() * 3f, color);
+        module.Arena.TextWorld(g.BossDest, "Boss", color, 12f);
+        module.Arena.AddCircle(g.TankSpot, 1f, Colors.Safe);
     }
 
     private static void DrawZoneOutline(BossModule module, CoordinationResolve.ZoneGeometry g, uint color)
