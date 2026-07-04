@@ -10,7 +10,15 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
 {
     public readonly CoordinationLane Lane = lane;
 
-    protected override StrategyValue GetDefaultValue() => new CoordinationValue() { Option = Lane == CoordinationLane.Movement ? CoordinationDirective.GoTo : CoordinationDirective.KeepIn };
+    protected override StrategyValue GetDefaultValue() => new CoordinationValue()
+    {
+        Option = Lane switch
+        {
+            CoordinationLane.Movement => CoordinationDirective.GoTo,
+            CoordinationLane.Constraint => CoordinationDirective.KeepIn,
+            _ => CoordinationDirective.HoldAt,
+        }
+    };
 
     protected override void RefreshElement(Element e)
     {
@@ -23,6 +31,7 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
                 CoordinationDirective.KnockbackSpot => Timeline.Colors.PlannerWindow[2 % Timeline.Colors.PlannerWindow.Length],
                 CoordinationDirective.KeepIn => Timeline.Colors.PlannerWindow[3 % Timeline.Colors.PlannerWindow.Length],
                 CoordinationDirective.KeepOut => Timeline.Colors.PlannerWindow[4 % Timeline.Colors.PlannerWindow.Length],
+                CoordinationDirective.HoldAt => Timeline.Colors.PlannerWindow[5 % Timeline.Colors.PlannerWindow.Length],
                 _ => Timeline.Colors.PlannerFallback
             };
             e.EffectLength = 0;

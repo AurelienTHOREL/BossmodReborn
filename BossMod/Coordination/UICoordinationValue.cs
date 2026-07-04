@@ -11,7 +11,9 @@ public static class UICoordinationValue
         $"Position: {DescribeRef(v)}",
         v.Option.IsConstraint()
             ? $"Zone: range {v.RangeMin:f1}-{(v.RangeMax > v.RangeMin ? v.RangeMax : 0):f1}, sector {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°"
-            : $"Mode: {(v.Hard ? $"hard, radius {v.Radius:f1}" : $"soft, weight {v.Weight:f1}")}",
+            : v.Option.IsBoss()
+                ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
+                : $"Mode: {(v.Hard ? $"hard, radius {v.Radius:f1}" : $"soft, weight {v.Weight:f1}")}",
         $"Comment: {v.Comment}"
     ];
 
@@ -94,6 +96,18 @@ public static class UICoordinationValue
             modified |= ImGui.DragFloat("Range max (0 = unbounded)", ref v.RangeMax, 0.5f, 0, 50);
             modified |= ImGui.DragFloat("Sector direction (deg, 0=S, CCW+)", ref v.SectorDir, 1f, -180, 180);
             modified |= ImGui.DragFloat("Sector width (deg, 0 = full circle)", ref v.SectorWidth, 1f, 0, 360);
+        }
+        else if (v.Option.IsBoss())
+        {
+            modified |= ImGui.DragFloat("Position tolerance (drag until boss is this close)", ref v.Radius, 0.1f, 1f, 10f);
+            var hasFacing = !float.IsNaN(v.FacingDeg);
+            if (ImGui.Checkbox("Set boss facing", ref hasFacing))
+            {
+                v.FacingDeg = hasFacing ? 0f : float.NaN;
+                modified = true;
+            }
+            if (hasFacing)
+                modified |= ImGui.DragFloat("Facing (deg, 0=S, CCW+)", ref v.FacingDeg, 1f, -180, 180);
         }
         else
         {
