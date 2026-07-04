@@ -12,20 +12,28 @@ public enum CoordinationDirective
     KnockbackSpot, // movement lane: same behavior as GoTo, semantically "stand here before the knockback"
     KeepIn,        // constraint lane: confined to sector∩annulus around the anchor
     KeepOut,       // constraint lane: forbidden to enter that region
+    HoldAt,        // boss lane: boss should stand at the resolved point, optionally facing FacingDeg
 }
 
-// which per-role lane an entry lives in
+// which lane an entry lives in (Movement/Constraint are per-role; Boss is a single shared lane)
 public enum CoordinationLane
 {
     Movement,
     Constraint,
+    Boss,
 }
 
 public static class CoordinationDirectives
 {
     public static bool IsMovement(this CoordinationDirective d) => d is CoordinationDirective.GoTo or CoordinationDirective.Drop or CoordinationDirective.KnockbackSpot;
     public static bool IsConstraint(this CoordinationDirective d) => d is CoordinationDirective.KeepIn or CoordinationDirective.KeepOut;
-    public static bool IsValidFor(this CoordinationDirective d, CoordinationLane lane) => lane == CoordinationLane.Movement ? d.IsMovement() : d.IsConstraint();
+    public static bool IsBoss(this CoordinationDirective d) => d is CoordinationDirective.HoldAt;
+    public static bool IsValidFor(this CoordinationDirective d, CoordinationLane lane) => lane switch
+    {
+        CoordinationLane.Movement => d.IsMovement(),
+        CoordinationLane.Constraint => d.IsConstraint(),
+        _ => d.IsBoss(),
+    };
 }
 
 // reference frame for resolving a directive's position from live world state each frame
@@ -50,14 +58,14 @@ public sealed record class CoordinationValue : StrategyValue
     public int RefParam;      // waymark index for PositionRef.Waymark
     public float Offset1;     // x (world frame) or right (boss frame)
     public float Offset2;     // z (world frame) or forward (boss frame)
-    public float Radius = 2f; // acceptance radius for hard directives
+    public float Radius = 2f; // acceptance radius for hard directives; HoldAt: boss position tolerance (drag until closer than this)
     public bool Hard;         // true = inverted forbidden zone (must reach), false = soft attraction
     public float Weight = 2f; // soft-goal weight (AssignmentHintBridge.DefaultSoftWeight)
     public float RangeMin;
     public float RangeMax;
     public float SectorDir;
     public float SectorWidth;
-    public float FacingDeg = float.NaN;
+    public float FacingDeg = float.NaN; // HoldAt: desired boss facing (NaN = keep the tank's current bearing); reserved on role lanes
 
     public override bool IsDefault() => Option == CoordinationDirective.Disabled;
 

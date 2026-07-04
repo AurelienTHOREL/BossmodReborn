@@ -17,6 +17,7 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
     public List<float> PhaseDurations = [];
     public List<Plan.Entry>[] Movement = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
     public List<Plan.Entry>[] Constraint = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
+    public List<Plan.Entry> BossLane = []; // single shared lane for the encounter's primary target (HoldAt)
 
     private static List<Plan.Entry>[] MakeLanes()
     {
@@ -30,7 +31,8 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
     {
         PhaseDurations = [.. PhaseDurations],
         Movement = [.. Movement.Select(l => new List<Plan.Entry>([.. l]))],
-        Constraint = [.. Constraint.Select(l => new List<Plan.Entry>([.. l]))]
+        Constraint = [.. Constraint.Select(l => new List<Plan.Entry>([.. l]))],
+        BossLane = [.. BossLane]
     };
 }
 
@@ -70,6 +72,10 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
                 ReadLane(jrole.Value, "Constraint", CoordinationLane.Constraint, res.Constraint[(int)role], name, jrole.Name);
             }
         }
+
+        if (jdoc.RootElement.TryGetProperty("Boss", out var jboss))
+            ReadLaneEntries(jboss, CoordinationLane.Boss, res.BossLane, name, "Boss lane");
+
         return res;
     }
 
@@ -96,20 +102,24 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
             writer.WriteEndObject();
         }
         writer.WriteEndObject();
+        WriteLane(writer, "Boss", value.BossLane);
         writer.WriteEndObject();
     }
 
     private static void ReadLane(JsonElement jrole, string laneKey, CoordinationLane lane, List<Plan.Entry> dest, string planName, string roleName)
     {
-        if (!jrole.TryGetProperty(laneKey, out var jlane))
-            return;
+        if (jrole.TryGetProperty(laneKey, out var jlane))
+            ReadLaneEntries(jlane, lane, dest, planName, $"{laneKey} lane for {roleName}");
+    }
 
+    private static void ReadLaneEntries(JsonElement jlane, CoordinationLane lane, List<Plan.Entry> dest, string planName, string laneDesc)
+    {
         foreach (var js in jlane.EnumerateArray())
         {
             var optName = js.GetProperty(nameof(CoordinationValue.Option)).GetString() ?? "";
             if (!Enum.TryParse<CoordinationDirective>(optName, out var opt) || !Enum.IsDefined(opt) || (opt != CoordinationDirective.Disabled && !opt.IsValidFor(lane)))
             {
-                Service.Log($"Error while deserializing coordination plan {planName}: invalid directive {optName} in {laneKey} lane for {roleName}");
+                Service.Log($"Error while deserializing coordination plan {planName}: invalid directive {optName} in {laneDesc}");
                 continue;
             }
 
