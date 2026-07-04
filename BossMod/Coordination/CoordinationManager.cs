@@ -95,7 +95,7 @@ public static class CoordinationManager
         var actingSlot = module.Raid.FindSlot(boss.TargetID);
         if (actingSlot < 0)
         {
-            // boss not targeting a party member (pre-pull, downtime): the assigned MT pre-positions
+            // boss target is not a party member (pre-pull, downtime, NPC/pet target): the assigned MT pre-positions
             var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
             actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
         }
@@ -126,7 +126,7 @@ public static class CoordinationManager
         }
         else
         {
-            // hold phase: stand on the facing bearing so the boss stays put and faces FacingDeg
+            // hold phase: stand on the facing bearing so the boss stays put and faces the resolved direction
             AssignmentHintBridge.Apply(new PlayerPlan(targetPos: g.TankSpot, radius: 1f, hard: true), hints);
         }
     }

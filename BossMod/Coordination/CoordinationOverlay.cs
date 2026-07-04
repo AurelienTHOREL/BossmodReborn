@@ -65,7 +65,7 @@ public static class CoordinationOverlay
         }
 
         if (config.EnableBossLane && exec.ActiveBoss() is { } bossActive)
-            DrawBossDirective(module, bossActive.Value, pcSlot);
+            DrawBossDirective(module, bossActive.Value);
     }
 
     private static void DrawPreview(BossModule module, CoordinationPlanExecution exec, float t, PartyRolesConfig.Assignment[] roles)
@@ -100,11 +100,17 @@ public static class CoordinationOverlay
 
     // destination circle (red while dragging, green once the boss is in position), drag line,
     // facing tick, and the acting tank's stand spot
-    private static void DrawBossDirective(BossModule module, CoordinationValue v, int pcSlot)
+    private static void DrawBossDirective(BossModule module, CoordinationValue v)
     {
         var boss = module.PrimaryActor;
         var actingSlot = module.Raid.FindSlot(boss.TargetID);
-        var tankPos = (actingSlot >= 0 ? module.Raid[actingSlot] : null)?.Position ?? module.Raid[pcSlot]?.Position ?? boss.Position;
+        if (actingSlot < 0)
+        {
+            // mirror CoordinationManager.ApplyBossLane: fall back to the assigned MT, not the local player
+            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
+            actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
+        }
+        var tankPos = (actingSlot >= 0 ? module.Raid[actingSlot] : null)?.Position ?? boss.Position;
         if (CoordinationResolve.ResolveHoldAt(v, module, tankPos) is not { } g)
             return;
 

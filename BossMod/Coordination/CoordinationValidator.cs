@@ -15,7 +15,37 @@ public static class CoordinationValidator
             ValidateLane(res, role, "constraint", plan.Constraint[i], ws);
         }
         ValidateBossLane(res, plan.BossLane, ws);
+        ValidateCrossLaneConflicts(res, plan);
         return res;
+    }
+
+    // an enabled MT/OT movement entry overlapping an enabled boss HoldAt window means both tank
+    // clients can end up acting tank while the pathfinder gets contradictory hard goals
+    private static void ValidateCrossLaneConflicts(List<string> res, CoordinationPlan plan)
+    {
+        foreach (var role in new[] { PartyRolesConfig.Assignment.MT, PartyRolesConfig.Assignment.OT })
+        {
+            var movement = plan.Movement[(int)role];
+            for (var i = 0; i < movement.Count; ++i)
+            {
+                var m = movement[i];
+                if (m.Disabled || m.Value is not CoordinationValue mv || mv.Option == CoordinationDirective.Disabled)
+                    continue;
+
+                for (var j = 0; j < plan.BossLane.Count; ++j)
+                {
+                    var b = plan.BossLane[j];
+                    if (b.Disabled || b.Value is not CoordinationValue bv || bv.Option == CoordinationDirective.Disabled)
+                        continue;
+
+                    if (Overlaps(m, b))
+                    {
+                        res.Add($"{role} movement overlaps a boss HoldAt window - the acting tank cannot satisfy both");
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     private static void ValidateLane(List<string> res, PartyRolesConfig.Assignment role, string laneName, List<Plan.Entry> lane, WorldState? ws)
@@ -90,6 +120,10 @@ public static class CoordinationValidator
                         res.Add($"Boss lane: entry references invalid waymark index {v.RefParam}");
                     else if (ws != null && ws.Waymarks[(Waymark)v.RefParam] == null)
                         res.Add($"Boss lane: waymark {(Waymark)v.RefParam} is not placed");
+                    break;
+                case PositionRef.EnemyByOID:
+                    if (v.RefParam <= 0)
+                        res.Add("Boss lane: entry has no enemy OID set");
                     break;
             }
 

@@ -50,7 +50,8 @@ public enum PositionRef
 
 // payload of one coordination plan entry; plays the role StrategyValueTrack plays for
 // cooldown plans (spec 2026-07-02-coordination-planner-design.md par.4). RangeMin/RangeMax/SectorDir/SectorWidth are
-// constraint-zone parameters (KeepIn/KeepOut): annulus [RangeMin, RangeMax] ∩ sector SectorDir±SectorWidth/2; FacingDeg reserved for a later phase.
+// constraint-zone parameters (KeepIn/KeepOut): annulus [RangeMin, RangeMax] ∩ sector SectorDir±SectorWidth/2; FacingDeg
+// is the HoldAt boss-facing field (still reserved on role lanes).
 public sealed record class CoordinationValue : StrategyValue
 {
     public CoordinationDirective Option;
