@@ -10,6 +10,39 @@ public static class CoordinationResolve
     // sector∩annulus zone parameters resolved to world space; consumed by the shape builder and the arena overlay
     public readonly record struct ZoneGeometry(WPos Anchor, float RMin, float RMax, Angle CenterDir, Angle HalfWidth, bool FullCircle);
 
+    public const float MeleeBuffer = 2f; // tank stands this far outside the boss hitbox at the hold point
+
+    // everything needed to execute/draw a HoldAt directive; null = boss dead or anchor unresolvable.
+    // The boss faces its aggro target, so the tank standing at TankSpot (on the Facing bearing from
+    // BossDest) IS the facing control - no actor manipulation (spec par.5.1).
+    public readonly record struct HoldAtGeometry(WPos BossDest, Angle Facing, WPos TankSpot, float Tolerance, bool InPosition);
+
+    public static HoldAtGeometry? ResolveHoldAt(CoordinationValue v, BossModule module, WPos tankPos)
+    {
+        var boss = module.PrimaryActor;
+        if (boss.IsDeadOrDestroyed)
+            return null;
+        if (ResolvePosition(v, module, boss.Position) is not { } dest)
+            return null;
+
+        Angle facing;
+        if (!float.IsNaN(v.FacingDeg))
+        {
+            facing = v.FacingDeg.Degrees();
+        }
+        else
+        {
+            // no authored facing: keep the tank's current bearing from the boss (or the boss's own rotation while stacked)
+            var fromBoss = tankPos - boss.Position;
+            facing = fromBoss.LengthSq() > 0.01f ? Angle.FromDirection(fromBoss) : boss.Rotation;
+        }
+
+        var tol = Math.Max(1f, v.Radius); // <1 would make the tank jitter between drag and hold
+        var tankSpot = dest + facing.ToDirection() * (boss.HitboxRadius + MeleeBuffer);
+        var inPosition = (boss.Position - dest).LengthSq() <= tol * tol;
+        return new(dest, facing, tankSpot, tol, inPosition);
+    }
+
     public static WPos? ResolvePosition(CoordinationValue v, BossModule module, WPos near) => v.Ref switch
     {
         PositionRef.Absolute => new WPos(v.Offset1, v.Offset2),
