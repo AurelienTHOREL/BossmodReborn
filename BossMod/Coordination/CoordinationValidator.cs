@@ -14,6 +14,7 @@ public static class CoordinationValidator
             ValidateLane(res, role, "movement", plan.Movement[i], ws);
             ValidateLane(res, role, "constraint", plan.Constraint[i], ws);
         }
+        ValidateBossLane(res, plan.BossLane, ws);
         return res;
     }
 
@@ -62,6 +63,43 @@ public static class CoordinationValidator
                 if (!lane[j].Disabled && Overlaps(e, lane[j]))
                 {
                     res.Add($"{role} {laneName}: overlapping enabled entries (latest-start-wins applies)");
+                    break;
+                }
+        }
+    }
+
+    private static void ValidateBossLane(List<string> res, List<Plan.Entry> lane, WorldState? ws)
+    {
+        for (var i = 0; i < lane.Count; ++i)
+        {
+            var e = lane[i];
+            if (e.Disabled || e.Value is not CoordinationValue v || v.Option == CoordinationDirective.Disabled)
+                continue;
+
+            switch (v.Ref)
+            {
+                case PositionRef.Boss:
+                case PositionRef.BossFixed:
+                    res.Add("Boss lane: destination anchored on the boss itself - the drag target moves with the boss and never converges");
+                    break;
+                case PositionRef.PartyRole:
+                    res.Add("Boss lane: destination anchored on a moving player - prefer a fixed reference");
+                    break;
+                case PositionRef.Waymark:
+                    if (v.RefParam is < 0 or >= (int)Waymark.Count)
+                        res.Add($"Boss lane: entry references invalid waymark index {v.RefParam}");
+                    else if (ws != null && ws.Waymarks[(Waymark)v.RefParam] == null)
+                        res.Add($"Boss lane: waymark {(Waymark)v.RefParam} is not placed");
+                    break;
+            }
+
+            if (v.Radius < 1f)
+                res.Add("Boss lane: position tolerance below 1 makes the tank jitter between drag and hold (runtime clamps to 1)");
+
+            for (var j = i + 1; j < lane.Count; ++j)
+                if (!lane[j].Disabled && Overlaps(e, lane[j]))
+                {
+                    res.Add("Boss lane: overlapping enabled entries (latest-start-wins applies)");
                     break;
                 }
         }
