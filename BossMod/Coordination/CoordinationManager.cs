@@ -45,7 +45,8 @@ public static class CoordinationManager
     // called once per frame after boss module components have populated hints
     public static void Apply(BossModule? module, AIHints hints)
     {
-        if (module == null || !Service.Config.Get<CoordinationConfig>().Enabled)
+        var config = Service.Config.Get<CoordinationConfig>();
+        if (module == null || !config.Enabled)
         {
             _exec = null;
             return;
@@ -77,5 +78,56 @@ public static class CoordinationManager
 
         if (exec.ActiveConstraint(role) is { } constraint && CoordinationResolve.ResolveZone(constraint.Value, module, player.Position) is { } zone)
             hints.AddForbiddenZone(zone); // immediate activation: in force for the whole active window
+
+        if (config.EnableBossLane)
+            ApplyBossLane(module, hints, exec);
+    }
+
+    // boss lane (HoldAt, spec par.5.1): every client computes the intent (feeds Enemy.DesiredPosition/
+    // DesiredRotation for the visualizer and overlay), but only the acting tank's client - the player
+    // the boss currently targets, or the assigned MT before pull - emits movement hints.
+    private static void ApplyBossLane(BossModule module, AIHints hints, CoordinationPlanExecution exec)
+    {
+        if (exec.ActiveBoss() is not { } active)
+            return;
+
+        var boss = module.PrimaryActor;
+        var actingSlot = module.Raid.FindSlot(boss.TargetID);
+        if (actingSlot < 0)
+        {
+            // boss not targeting a party member (pre-pull, downtime): the assigned MT pre-positions
+            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
+            actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
+        }
+        if (actingSlot < 0)
+            return;
+
+        var actingTank = module.Raid[actingSlot];
+        if (actingTank == null || actingTank.IsDead)
+            return;
+
+        if (CoordinationResolve.ResolveHoldAt(active.Value, module, actingTank.Position) is not { } g)
+            return;
+
+        // publish the intent on every client - the debug visualizer and future consumers see it
+        if (hints.FindEnemy(boss) is { } enemy)
+        {
+            enemy.DesiredPosition = g.BossDest;
+            enemy.DesiredRotation = g.Facing;
+        }
+
+        if (actingSlot != PartyState.PlayerSlot)
+            return;
+
+        if (!g.InPosition)
+        {
+            // drag phase: walk toward a point past the destination so the boss follows
+            hints.GoalZones.Add(hints.PullTargetToLocation(boss, g.BossDest, g.Tolerance));
+        }
+        else
+        {
+            // hold phase: stand on the facing bearing so the boss stays put and faces FacingDeg
+            AssignmentHintBridge.Apply(new PlayerPlan(targetPos: g.TankSpot, radius: 1f, hard: true), hints);
+        }
     }
 }

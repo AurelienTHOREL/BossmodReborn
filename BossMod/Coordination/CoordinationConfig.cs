@@ -6,6 +6,9 @@ public sealed class CoordinationConfig : ConfigNode
     [PropertyDisplay("Enable coordination planner", tooltip: "Drives AI movement from the selected coordination plan for this encounter. Requires party role assignments; author plans via /bmr coord while a boss module is active.")]
     public bool Enabled = false;
 
+    [PropertyDisplay("Enable boss positioning lane (HoldAt)", tooltip: "Lets the coordination plan steer where the boss is tanked. Only the player currently holding aggro (or the assigned MT before pull) acts on it. Best-effort: bosses move at their own speed, some cast-root or leash - author windows with drag time to spare.")]
+    public bool EnableBossLane = false;
+
     [PropertyDisplay("Draw directives on the arena", tooltip: "Shows your active movement/constraint directive on the boss module arena. Works for human-controlled players too - AI mode is not required.")]
     public bool ShowOverlay = true;
 
