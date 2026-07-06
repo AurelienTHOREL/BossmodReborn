@@ -12,14 +12,80 @@ public abstract class AIBase<TValues>(RotationModuleManager manager, Actor playe
     internal bool ShouldInterrupt(AIHints.Enemy e) => e.Actor.InCombat && e.ShouldBeInterrupted;
     internal bool ShouldStun(AIHints.Enemy e) => e.Actor.InCombat && e.ShouldBeStunned;
 
-    internal IEnumerable<AIHints.Enemy> EnemiesAutoingMe => Hints.PotentialTargets.Where(x => x.Actor.CastInfo == null && x.Actor.TargetID == Player.InstanceID && Player.DistanceToHitbox(x.Actor) <= 6);
+    internal int NumEnemiesAutoingMe
+    {
+        get
+        {
+            var targets = Hints.PotentialTargets;
+            var len = targets.Count;
+            var count = 0;
+            for (var i = 0; i < len; ++i)
+            {
+                var x = targets[i];
+                if (x.Actor.CastInfo == null && x.Actor.TargetID == Player.InstanceID && Player.DistanceToHitbox(x.Actor) <= 6)
+                {
+                    ++count;
+                }
+            }
+            return count;
+        }
+    }
 
-    internal IEnumerable<DateTime> Raidwides => Hints.PredictedDamage.Where(d => d.Type is AIHints.PredictedDamageType.Raidwide or AIHints.PredictedDamageType.Shared).Select(d => d.Activation);
-    internal IEnumerable<(Actor, DateTime)> Tankbusters => Hints.PredictedDamage
-        .Where(p => p.Type == AIHints.PredictedDamageType.Tankbuster)
-        .SelectMany(d => World.Party.WithSlot()
-            .IncludedInMask(d.Players)
-            .Select(player => (player.Item2, d.Activation)));
+    private readonly List<DateTime> _raidwides = [];
+    internal List<DateTime> Raidwides
+    {
+        get
+        {
+            _raidwides.Clear();
+            var pd = Hints.PredictedDamage;
+            var count = pd.Count;
+            for (var i = 0; i < count; ++i)
+            {
+                var d = pd[i];
+                if (d.Type is AIHints.PredictedDamageType.Raidwide or AIHints.PredictedDamageType.Shared)
+                {
+                    _raidwides.Add(d.Activation);
+                }
+            }
+            return _raidwides;
+        }
+    }
+
+    private readonly List<(Actor, DateTime)> _tankbusters = [];
+    internal List<(Actor, DateTime)> Tankbusters
+    {
+        get
+        {
+            _tankbusters.Clear();
+            var pd = Hints.PredictedDamage;
+            var count = pd.Count;
+            for (var i = 0; i < count; ++i)
+            {
+                var d = pd[i];
+                if (d.Type != AIHints.PredictedDamageType.Tankbuster)
+                {
+                    continue;
+                }
+
+                for (var slot = 0; slot < PartyState.MaxAllies; ++slot)
+                {
+                    if (!d.Players[slot])
+                    {
+                        continue;
+                    }
+
+                    var p = World.Party[slot];
+                    if (p == null || p.IsDead)
+                    {
+                        continue;
+                    }
+
+                    _tankbusters.Add((p, d.Activation));
+                }
+            }
+            return _tankbusters;
+        }
+    }
 }
 
 public enum HintedStrategy

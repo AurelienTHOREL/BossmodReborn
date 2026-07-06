@@ -66,11 +66,18 @@ public sealed class RolePvPUtility(RotationModuleManager manager, Actor player) 
         StatusDetails(target, ClassShared.SID.SilencePvP, Player.InstanceID, 5).Left,
         StatusDetails(target, ClassShared.SID.DeepFreezePvP, Player.InstanceID, 5).Left,
         StatusDetails(target, WHM.SID.MiracleOfNaturePvP, Player.InstanceID, 5).Left);
-    private bool TargetsNearby(float range) => Hints.PriorityTargets.Any(h =>
-            !h.Actor.IsDeadOrDestroyed &&
-            !h.Actor.IsFriendlyNPC &&
-            !h.Actor.IsAlly &&
-            h.Actor.DistanceToHitbox(Player) <= range);
+    private bool TargetsNearby(float range)
+    {
+        foreach (var h in Hints.PriorityTargets)
+        {
+            if (!h.Actor.IsDeadOrDestroyed &&
+                !h.Actor.IsFriendlyNPC &&
+                !h.Actor.IsAlly &&
+                h.Actor.DistanceToHitbox(Player) <= range)
+                return true;
+        }
+        return false;
+    }
 
     public override void Execute(StrategyValues strategy, Actor? primaryTarget, float estimatedAnimLockDelay, bool isMoving)
     {

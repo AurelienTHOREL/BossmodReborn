@@ -143,9 +143,9 @@ public sealed class PhantomAI(RotationModuleManager manager, Actor player) : AIB
 
             var bestTarget = primaryTarget?.IsAlly == false ? primaryTarget : null;
             var bestCount = bestTarget == null ? 0 : Hints.NumPriorityTargetsInAOECircle(bestTarget.Position, 5);
-            foreach (var tar in Hints.PriorityTargets.Where(x => Player.DistanceToHitbox(x.Actor) <= 30))
+            foreach (var tar in Hints.PriorityTargets)
             {
-                if (tar.Actor == bestTarget)
+                if (Player.DistanceToHitbox(tar.Actor) > 30 || tar.Actor == bestTarget)
                     continue;
 
                 var cnt = Hints.NumPriorityTargetsInAOECircle(tar.Actor.Position, 5);
@@ -230,7 +230,7 @@ public sealed class PhantomAI(RotationModuleManager manager, Actor player) : AIB
             var prio = strategy.Monk.Priority(ActionQueue.Priority.Low);
 
             var counterLeft = SelfStatusDetails(PhantomSID.Counterstance, 60).Left;
-            if (counterLeft <= 30 && !Hints.PriorityTargets.Any())
+            if (counterLeft <= 30 && Hints.PriorityTargets.Length == 0)
                 UseAction(PhantomID.Counterstance, Player, prio);
 
             if (primaryTarget?.IsAlly == false)
@@ -311,7 +311,20 @@ public sealed class PhantomAI(RotationModuleManager manager, Actor player) : AIB
 
         if (strategy.Gladiator.IsEnabled())
         {
-            if (Hints.PredictedDamage.Any(p => p.Players[0] && p.Activation < World.FutureTime(4)) || EnemiesAutoingMe.Any())
+            var incomingDamage = false;
+            var pd = Hints.PredictedDamage;
+            var numPredicted = pd.Count;
+            var deadline = World.FutureTime(4);
+            for (var i = 0; i < numPredicted; ++i)
+            {
+                var p = pd[i];
+                if (p.Players[0] && p.Activation < deadline)
+                {
+                    incomingDamage = true;
+                    break;
+                }
+            }
+            if (incomingDamage || NumEnemiesAutoingMe > 0)
                 UseAction(PhantomID.Defend, Player, ActionQueue.Priority.High);
 
             if (primaryTarget?.IsAlly == false)

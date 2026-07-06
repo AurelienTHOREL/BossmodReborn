@@ -17,6 +17,8 @@ public sealed class AIHintsBuilder : IDisposable
     private readonly Dictionary<ulong, (Actor Caster, Actor? Target, AOEShape Shape)> _activeGazes = [];
     private readonly List<Actor> _invincible = [];
     private ArenaBoundsCircle? _activeFateBounds;
+    private ArenaBoundsRect? _obstacleMapBounds;
+    private (int Width, int Height, float Resolution) _obstacleMapBoundsKey;
 
     private static readonly uint[] invincibleStatuses =
     [
@@ -202,7 +204,12 @@ public sealed class AIHintsBuilder : IDisposable
             originZ = Math.Max(originZ, e.ViewHeight);
             // TODO: consider quantizing even more, to reduce jittering when player moves?..
             hints.PathfindMapCenter = e.Origin + resolution * new WDir(originX, originZ);
-            hints.PathfindMapBounds = new ArenaBoundsRect(e.ViewWidth * resolution, e.ViewHeight * resolution, mapResolution: resolution); // note: we don't bother caching these bounds, they are very lightweight
+            if (_obstacleMapBounds == null || _obstacleMapBoundsKey != (e.ViewWidth, e.ViewHeight, resolution))
+            {
+                _obstacleMapBounds = new ArenaBoundsRect(e.ViewWidth * resolution, e.ViewHeight * resolution, mapResolution: resolution);
+                _obstacleMapBoundsKey = (e.ViewWidth, e.ViewHeight, resolution);
+            }
+            hints.PathfindMapBounds = _obstacleMapBounds;
             hints.PathfindMapObstacles = new(bitmap, new(originX - e.ViewWidth, originZ - e.ViewHeight, originX + e.ViewWidth, originZ + e.ViewHeight));
         }
         else

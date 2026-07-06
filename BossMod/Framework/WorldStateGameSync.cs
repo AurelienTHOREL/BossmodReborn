@@ -68,7 +68,8 @@ sealed class WorldStateGameSync : IDisposable
     private readonly Hook<ProcessMapEffectNDelegate> _processMapEffect2Hook;
     private readonly Hook<ProcessMapEffectNDelegate> _processMapEffect3Hook;
 
-    private readonly Hook<EventFramework.Delegates.SetDirectorData> _processLegacyMapEffectHook;
+    public unsafe delegate byte ProcessLegacyMapEffectDelegate(EventFramework* fwk, EventId eventId, byte seq, byte unk, void* data, ulong length);
+    private readonly Hook<ProcessLegacyMapEffectDelegate> _processLegacyMapEffectHook;
 
     private unsafe delegate void ProcessPacketRSVDataDelegate(byte* packet);
     private readonly Hook<ProcessPacketRSVDataDelegate> _processPacketRSVDataHook;
@@ -170,7 +171,7 @@ sealed class WorldStateGameSync : IDisposable
         _calculateMoveSpeedMulti = (delegate* unmanaged<ContainerInterface*, float>)Service.SigScanner.ScanText("E8 ?? ?? ?? ?? 44 0F 28 D8 45 0F 57 D2");
         Service.Log($"[WSG] CalculateMovementSpeedMultiplier address = 0x{(nint)_calculateMoveSpeedMulti:X}");
 
-        _processLegacyMapEffectHook = Service.Hook.HookFromAddress<EventFramework.Delegates.SetDirectorData>(EventFramework.Addresses.SetDirectorData.Value, ProcessLegacyMapEffectDetour);
+        _processLegacyMapEffectHook = Service.Hook.HookFromSignature<ProcessLegacyMapEffectDelegate>("89 54 24 10 48 89 4C 24 ?? 53 56 57 41 55 41 57 48 83 EC 30 48 8B 99 ?? ?? ?? ??", ProcessLegacyMapEffectDetour);
         _processLegacyMapEffectHook.Enable();
         Service.Log($"[WSG] LegacyMapEffect address = {_processLegacyMapEffectHook.Address:X}");
 
@@ -959,23 +960,23 @@ sealed class WorldStateGameSync : IDisposable
         }
 
         var contentKeyValue = uiState->PlayerState.ContentKeyValueData;
-        var ckArray = new uint[]
-        {
+        Span<uint> ckValues =
+        [
             contentKeyValue[0].Item1,
             contentKeyValue[0].Item2,
             contentKeyValue[1].Item1,
             contentKeyValue[1].Item2,
             contentKeyValue[2].Item1,
             contentKeyValue[2].Item2
-        };
-        if (!MemoryExtensions.SequenceEqual(ckArray, _ws.Client.ContentKeyValueData))
+        ];
+        if (!MemoryExtensions.SequenceEqual(ckValues, _ws.Client.ContentKeyValueData))
         {
-            _ws.Execute(new ClientState.OpContentKVDataChange(ckArray));
+            _ws.Execute(new ClientState.OpContentKVDataChange(ckValues.ToArray()));
         }
 
         var hate = uiState->Hate;
         var hatePrimary = hate.HateTargetId;
-        var hateTargets = new ClientState.Hate[32];
+        Span<ClientState.Hate> hateTargets = stackalloc ClientState.Hate[ClientState.NumHateTargets];
         for (var i = 0; i < hate.HateArrayLength; ++i)
         {
             hateTargets[i] = new(hate.HateInfo[i].EntityId, hate.HateInfo[i].Enmity);
@@ -983,7 +984,7 @@ sealed class WorldStateGameSync : IDisposable
 
         if (hatePrimary != _ws.Client.CurrentTargetHate.InstanceID || !MemoryExtensions.SequenceEqual(hateTargets, _ws.Client.CurrentTargetHate.Targets))
         {
-            _ws.Execute(new ClientState.OpHateChange(hatePrimary, hateTargets));
+            _ws.Execute(new ClientState.OpHateChange(hatePrimary, hateTargets.ToArray()));
         }
 
         var timers = actionManager->ProcTimers[1..];
@@ -1354,10 +1355,11 @@ sealed class WorldStateGameSync : IDisposable
         }
     }
 
-    private unsafe void ProcessLegacyMapEffectDetour(EventFramework* fwk, EventId eventId, byte seq, byte unk, byte* data, ulong length)
+    private unsafe byte ProcessLegacyMapEffectDetour(EventFramework* fwk, EventId eventId, byte seq, byte unk, void* data, ulong length)
     {
-        _processLegacyMapEffectHook.Original(fwk, eventId, seq, unk, data, length);
+        var res = _processLegacyMapEffectHook.Original(fwk, eventId, seq, unk, data, length);
         _globalOps.Add(new WorldState.OpLegacyMapEffect(seq, unk, new Span<byte>(data, (int)length).ToArray()));
+        return res;
     }
 
     private unsafe void InventoryAckDetour(InventoryManager* mgr, uint a1, void* a2)

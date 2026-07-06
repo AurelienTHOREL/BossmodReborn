@@ -172,8 +172,8 @@ public sealed class RotationModuleManager : IDisposable
     {
         StrategyTarget.Self => Player,
         StrategyTarget.PartyByAssignment => _prc.SlotsPerAssignment(WorldState.Party) is var spa && param < spa.Length ? WorldState.Party[spa[param]] : null,
-        StrategyTarget.PartyWithLowestHP => FilteredPartyMembers((StrategyPartyFiltering)param).MinBy(a => a.HPMP.CurHP),
-        StrategyTarget.EnemyWithHighestPriority => Hints.PriorityTargets.MaxBy(RateEnemy((StrategyEnemySelection)param))?.Actor,
+        StrategyTarget.PartyWithLowestHP => LowestHPPartyMember((StrategyPartyFiltering)param),
+        StrategyTarget.EnemyWithHighestPriority => HighestRatedPriorityTarget((StrategyEnemySelection)param),
         StrategyTarget.EnemyByOID => Player != null && (uint)param is var oid && oid != 0 ? Hints.PotentialTargets.Where(e => e.Actor.OID == oid).MinBy(e => (e.Actor.Position - Player.Position).LengthSq())?.Actor : null,
         _ => null
     };
@@ -188,33 +188,63 @@ public sealed class RotationModuleManager : IDisposable
 
     public override string ToString() => string.Join(", ", ActiveModules?.Select(m => m.Module.GetType().Name) ?? []);
 
-    private IEnumerable<Actor> FilteredPartyMembers(StrategyPartyFiltering filter)
+    private Actor? LowestHPPartyMember(StrategyPartyFiltering filter)
     {
-        var fullMask = new BitMask(~0ul);
-        var allowedMask = fullMask;
+        var allowedMask = new BitMask(~0ul);
         if (!filter.HasFlag(StrategyPartyFiltering.IncludeSelf))
             allowedMask.Clear(PlayerSlot);
         if (filter.HasFlag(StrategyPartyFiltering.ExcludeNoPredictedDamage))
         {
-            var predictedDamage = Hints.PredictedDamage.Aggregate(default(BitMask), (s, p) => s | p.Players);
+            var predictedDamage = default(BitMask);
+            var pd = Hints.PredictedDamage;
+            var numPredicted = pd.Count;
+            for (var i = 0; i < numPredicted; ++i)
+                predictedDamage |= pd[i].Players;
             allowedMask &= predictedDamage;
         }
 
         if (allowedMask.None())
-            return [];
-        var players = allowedMask != fullMask ? WorldState.Party.WithSlot().IncludedInMask(allowedMask).Actors() : WorldState.Party.WithoutSlot();
-        if ((filter & (StrategyPartyFiltering.ExcludeTanks | StrategyPartyFiltering.ExcludeHealers | StrategyPartyFiltering.ExcludeMelee | StrategyPartyFiltering.ExcludeRanged)) != StrategyPartyFiltering.None)
+            return null;
+
+        Actor? best = null;
+        for (var slot = 0; slot < PartyState.MaxAllies; ++slot)
         {
-            players = players.Where(p => p.Role switch
+            if (!allowedMask[slot])
+                continue;
+            var player = WorldState.Party[slot];
+            if (player == null || player.IsDead)
+                continue;
+            var excluded = player.Role switch
             {
-                Role.Tank => !filter.HasFlag(StrategyPartyFiltering.ExcludeTanks),
-                Role.Healer => !filter.HasFlag(StrategyPartyFiltering.ExcludeHealers),
-                Role.Melee => !filter.HasFlag(StrategyPartyFiltering.ExcludeMelee),
-                Role.Ranged => !filter.HasFlag(StrategyPartyFiltering.ExcludeRanged),
-                _ => true,
-            });
+                Role.Tank => filter.HasFlag(StrategyPartyFiltering.ExcludeTanks),
+                Role.Healer => filter.HasFlag(StrategyPartyFiltering.ExcludeHealers),
+                Role.Melee => filter.HasFlag(StrategyPartyFiltering.ExcludeMelee),
+                Role.Ranged => filter.HasFlag(StrategyPartyFiltering.ExcludeRanged),
+                _ => false,
+            };
+            if (excluded)
+                continue;
+            if (best == null || player.HPMP.CurHP < best.HPMP.CurHP)
+                best = player;
         }
-        return players;
+        return best;
+    }
+
+    private Actor? HighestRatedPriorityTarget(StrategyEnemySelection criterion)
+    {
+        var rate = RateEnemy(criterion);
+        AIHints.Enemy? best = null;
+        var bestRating = default(float);
+        foreach (var e in Hints.PriorityTargets)
+        {
+            var rating = rate(e);
+            if (best == null || rating > bestRating)
+            {
+                bestRating = rating;
+                best = e;
+            }
+        }
+        return best?.Actor;
     }
 
     private Func<AIHints.Enemy, float> RateEnemy(StrategyEnemySelection criterion) => criterion switch

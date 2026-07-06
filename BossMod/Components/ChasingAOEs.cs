@@ -28,6 +28,7 @@ public class GenericChasingAOEs(BossModule module, float moveDistance, uint aid 
     }
 
     public List<Chaser> Chasers = [];
+    private readonly List<AOEInstance> _aoes = [];
 
     public bool IsChaserTarget(Actor? actor)
     {
@@ -50,15 +51,15 @@ public class GenericChasingAOEs(BossModule module, float moveDistance, uint aid 
             return [];
         }
 
-        var aoes = new AOEInstance[count];
+        _aoes.Clear();
         for (var i = 0; i < count; ++i)
         {
             var c = Chasers[i];
             var pos = c.PredictedPosition();
             var off = pos - c.PrevPos;
-            aoes[i] = new(c.Shape, pos, off.LengthSq() > 0f ? Angle.FromDirection(off) : default, c.NextActivation);
+            _aoes.Add(new(c.Shape, pos, off.LengthSq() > 0f ? Angle.FromDirection(off) : default, c.NextActivation));
         }
-        return aoes;
+        return CollectionsMarshal.AsSpan(_aoes);
     }
 
     public override PlayerPriority CalcPriority(int pcSlot, Actor pc, int playerSlot, Actor player, ref uint customColor)

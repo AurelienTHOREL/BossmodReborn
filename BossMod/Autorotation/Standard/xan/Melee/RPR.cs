@@ -199,10 +199,22 @@ public sealed class RPR(RotationModuleManager manager, Actor player) : Attackxan
         {
             case AOEStrategy.AOE:
             case AOEStrategy.ForceAOE:
-                var nearbyDD = Hints.PriorityTargets.Where(x => TargetInAOECircle(x.Actor, Player.Position, 5f)).Select(DDLeft);
                 var minNeeded = strategy.AOE.Value == AOEStrategy.ForceAOE ? 1 : 3;
-                if (MinIfEnoughElements(nearbyDD.Where(x => x < 30), minNeeded) is float m)
-                    ShortestNearbyDDLeft = m;
+                var numNearby = 0;
+                var minDDLeft = float.MaxValue;
+                foreach (var x in Hints.PriorityTargets)
+                {
+                    if (!TargetInAOECircle(x.Actor, Player.Position, 5f))
+                        continue;
+                    var left = DDLeft(x);
+                    if (left < 30)
+                    {
+                        ++numNearby;
+                        minDDLeft = Math.Min(left, minDDLeft);
+                    }
+                }
+                if (numNearby >= minNeeded)
+                    ShortestNearbyDDLeft = minDDLeft;
                 break;
         }
 
@@ -575,16 +587,4 @@ public sealed class RPR(RotationModuleManager manager, Actor player) : Attackxan
             ? float.MaxValue
             : StatusDetails(target?.Actor, SID.DeathsDesign, Player.InstanceID, 30).Left;
 
-    private float? MinIfEnoughElements(IEnumerable<float> collection, int minElements)
-    {
-        float min = float.MaxValue;
-        var elements = 0;
-        foreach (var flt in collection)
-        {
-            ++elements;
-            min = Math.Min(flt, min);
-        }
-
-        return elements >= minElements ? min : null;
-    }
 }

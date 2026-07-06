@@ -11,15 +11,16 @@ public class Voidzone(BossModule module, float radius, Func<BossModule, IEnumera
     public readonly float MovementHintLength = moveHintLength;
     public readonly AOEShape Shape = moveHintLength == default ? new AOEShapeCircle(radius) : new AOEShapeCapsule(radius, moveHintLength);
     public readonly Func<BossModule, IEnumerable<Actor>> Sources = sources;
+    private readonly List<AOEInstance> _aoes = [];
 
     public override ReadOnlySpan<AOEInstance> ActiveAOEs(int slot, Actor actor)
     {
-        var aoes = new List<AOEInstance>();
+        _aoes.Clear();
         foreach (var source in Sources(Module))
         {
-            aoes.Add(new(Shape, source.Position, source.Rotation));
+            _aoes.Add(new(Shape, source.Position, source.Rotation));
         }
-        return CollectionsMarshal.AsSpan(aoes);
+        return CollectionsMarshal.AsSpan(_aoes);
     }
 
     public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
@@ -207,6 +208,8 @@ public class PersistentInvertibleVoidzone(BossModule module, float radius, Func<
     public readonly AOEShapeCircle Shape = new(radius);
     public readonly Func<BossModule, IEnumerable<Actor>> Sources = sources;
     public DateTime InvertResolveAt;
+    private readonly List<ShapeDistance> _shapes = [];
+    private ShapeDistance[] _shapeArray = [];
 
     public bool Inverted => InvertResolveAt != default;
 
@@ -230,19 +233,23 @@ public class PersistentInvertibleVoidzone(BossModule module, float radius, Func<
 
     public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
     {
-        var shapes = new List<ShapeDistance>();
-
+        _shapes.Clear();
         foreach (var source in Sources(Module))
         {
-            var shape = Shape.Distance(source.Position.Quantized(), source.Rotation);
-            shapes.Add(shape);
+            _shapes.Add(Shape.Distance(source.Position.Quantized(), source.Rotation));
         }
-        if (shapes.Count == 0)
+        var count = _shapes.Count;
+        if (count == 0)
         {
             return;
         }
 
-        hints.AddForbiddenZone(Inverted ? new SDInvertedUnion([.. shapes]) : new SDUnion([.. shapes]), InvertResolveAt);
+        if (_shapeArray.Length != count)
+        {
+            _shapeArray = new ShapeDistance[count];
+        }
+        _shapes.CopyTo(_shapeArray);
+        hints.AddForbiddenZone(Inverted ? new SDInvertedUnion(_shapeArray) : new SDUnion(_shapeArray), InvertResolveAt);
     }
 
     // TODO: reconsider - draw foreground circles instead?

@@ -192,7 +192,15 @@ public abstract class AkechiTools<AID, TraitID>(RotationModuleManager manager, A
         var currentTarget = primaryTarget?.Actor;
         if (currentTarget == null || Player.DistanceToHitbox(currentTarget) > range)
         {
-            var newTarget = Hints.PriorityTargets.FirstOrDefault(x => Player.DistanceToHitbox(x.Actor) <= range);
+            Enemy? newTarget = null;
+            foreach (var x in Hints.PriorityTargets)
+            {
+                if (Player.DistanceToHitbox(x.Actor) <= range)
+                {
+                    newTarget = x;
+                    break;
+                }
+            }
             if (newTarget != null)
             {
                 if (strategy.AutoTargeting())
@@ -280,14 +288,37 @@ public abstract class AkechiTools<AID, TraitID>(RotationModuleManager manager, A
         return !Framework.Instance()->BGCollisionModule->RaycastMaterialFilter(&hit, &sourcePos, &direction, distance, 1, flags);
     }
     public bool EnemiesTargetingSelf(int numEnemies)
-        => Hints.PotentialTargets.Count(x => !x.Actor.IsDeadOrDestroyed && x.Actor.TargetID == Player.InstanceID) >= numEnemies;
+    {
+        var count = 0;
+        var targets = Hints.PotentialTargets;
+        var len = targets.Count;
+        for (var i = 0; i < len; ++i)
+        {
+            var x = targets[i];
+            if (!x.Actor.IsDeadOrDestroyed && x.Actor.TargetID == Player.InstanceID && ++count >= numEnemies)
+                return true;
+        }
+        return false;
+    }
     protected void GetPvPTarget(float range)
     {
         Actor? RetrieveTarget(Func<Enemy, bool> conditions)
-            => Hints.PriorityTargets
-                .Where(x => conditions(x) && HasLOS(x.Actor) && Player.DistanceToHitbox(x.Actor) <= range)
-                .OrderBy(x => (float)x.Actor.HPMP.CurHP / x.Actor.HPMP.MaxHP)
-                .FirstOrDefault()?.Actor;
+        {
+            Actor? best = null;
+            var bestRatio = float.MaxValue;
+            foreach (var x in Hints.PriorityTargets)
+            {
+                if (!conditions(x) || !HasLOS(x.Actor) || Player.DistanceToHitbox(x.Actor) > range)
+                    continue;
+                var ratio = (float)x.Actor.HPMP.CurHP / x.Actor.HPMP.MaxHP;
+                if (ratio < bestRatio)
+                {
+                    bestRatio = ratio;
+                    best = x.Actor;
+                }
+            }
+            return best;
+        }
 
         //high priority - full checks for invulnerable/resistant statuses
         var high = RetrieveTarget(x =>
@@ -309,10 +340,21 @@ public abstract class AkechiTools<AID, TraitID>(RotationModuleManager manager, A
         //low priority - just in range and line of sight
         var low = RetrieveTarget(x => true);
 
-        Hints.ForcedTarget =
-            (Player.Class == Class.MCH && Player.FindStatus(MCH.SID.WildfirePlayerPvP) != null) //special case for MCH - prioritize Wildfire debuffed targets
-                ? Hints.PriorityTargets.FirstOrDefault(x => HasLOS(x.Actor) && Player.DistanceToHitbox(x.Actor) <= range && x.Actor.FindStatus(MCH.SID.WildfireTargetPvP) != null)?.Actor
-            : high ?? medium ?? low;
+        if (Player.Class == Class.MCH && Player.FindStatus(MCH.SID.WildfirePlayerPvP) != null) //special case for MCH - prioritize Wildfire debuffed targets
+        {
+            Actor? wildfireTarget = null;
+            foreach (var x in Hints.PriorityTargets)
+            {
+                if (HasLOS(x.Actor) && Player.DistanceToHitbox(x.Actor) <= range && x.Actor.FindStatus(MCH.SID.WildfireTargetPvP) != null)
+                {
+                    wildfireTarget = x.Actor;
+                    break;
+                }
+            }
+            Hints.ForcedTarget = wildfireTarget;
+        }
+        else
+            Hints.ForcedTarget = high ?? medium ?? low;
     }
     #endregion
 

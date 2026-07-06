@@ -153,7 +153,7 @@ public sealed class TankAI(RotationModuleManager manager, Actor player) : AIBase
                 Hints.ActionsToExecute.Push(ActionID.MakeSpell(ClassShared.AID.LowBlow), stunnableEnemy.Actor, ActionQueue.Priority.VeryLow);
         }
 
-        if (strategy.ArmsLength.IsEnabled() && EnemiesAutoingMe.Count() > 1)
+        if (strategy.ArmsLength.IsEnabled() && NumEnemiesAutoingMe > 1)
             Hints.ActionsToExecute.Push(ActionID.MakeSpell(ClassShared.AID.ArmsLength), Player, ActionQueue.Priority.VeryLow);
 
         if (strategy.Protect.IsEnabled())
@@ -202,12 +202,23 @@ public sealed class TankAI(RotationModuleManager manager, Actor player) : AIBase
 
     private void AutoProtect()
     {
-        var threat = Hints.PotentialTargets.TakeWhile(t => t.Priority >= AIHints.Enemy.PriorityInvincible).FirstOrDefault(x =>
+        AIHints.Enemy? threat = null;
+        var targets = Hints.PotentialTargets;
+        var numTargets = targets.Count;
+        for (var i = 0; i < numTargets; ++i)
+        {
+            var x = targets[i];
+            if (x.Priority < AIHints.Enemy.PriorityInvincible)
+                break;
             // fate mobs are immune to provoke and we probably don't care about this anyway
-            x.Actor.FateID == default
-            && World.Party.FindSlot(x.Actor.TargetID) is var slot && slot >= 0
-            && World.Party[slot]!.Class.GetRole() != Role.Tank
-        );
+            if (x.Actor.FateID == default
+                && World.Party.FindSlot(x.Actor.TargetID) is var slot && slot >= 0
+                && World.Party[slot]!.Class.GetRole() != Role.Tank)
+            {
+                threat = x;
+                break;
+            }
+        }
         if (threat != null)
         {
             // provoke works on invincible mobs
@@ -264,7 +275,7 @@ public sealed class TankAI(RotationModuleManager manager, Actor player) : AIBase
 
     private void ExecuteGNB(in Strategy strategy)
     {
-        if (strategy.Mit.IsEnabled() && EnemiesAutoingMe.Any())
+        if (strategy.Mit.IsEnabled() && NumEnemiesAutoingMe > 0)
         {
             if (Player.PendingHPRatio < 0.8 && Player.FindStatus(BossMod.GNB.SID.Aurora) == null)
                 Hints.ActionsToExecute.Push(ActionID.MakeSpell(BossMod.GNB.AID.Aurora), Player, ActionQueue.Priority.VeryLow);
@@ -273,7 +284,7 @@ public sealed class TankAI(RotationModuleManager manager, Actor player) : AIBase
 
     private void ExecuteWAR(in Strategy strategy)
     {
-        if (strategy.Mit.IsEnabled() && EnemiesAutoingMe.Any())
+        if (strategy.Mit.IsEnabled() && NumEnemiesAutoingMe > 0)
         {
             if (Player.PendingHPRatio < 0.75)
                 Hints.ActionsToExecute.Push(ActionID.MakeSpell(WAR.AID.Bloodwhetting), Player, ActionQueue.Priority.Low, delay: GCD - 1f);

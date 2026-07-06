@@ -268,7 +268,16 @@ public sealed class BLM(RotationModuleManager manager, Actor player) : Castxan<A
             return;
         }
 
-        if (!Hints.PriorityTargets.Any(p => Player.DistanceToHitbox(p.Actor) < 40))
+        var haveTargetInRange = false;
+        foreach (var p in Hints.PriorityTargets)
+        {
+            if (Player.DistanceToHitbox(p.Actor) < 40)
+            {
+                haveTargetInRange = true;
+                break;
+            }
+        }
+        if (!haveTargetInRange)
         {
             if (ReadyIn(AID.Transpose) == 0)
             {

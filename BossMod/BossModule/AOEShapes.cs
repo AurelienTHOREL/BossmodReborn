@@ -218,8 +218,8 @@ public sealed class AOEShapeCapsule(float radius, float length, Angle directionO
     public override void Draw(MiniArena arena, WPos origin, Angle rotation, uint color = default) => arena.ZoneCapsule(origin, (rotation + DirectionOffset).ToDirection(), Radius, Length, color);
     public override void Outline(MiniArena arena, WPos origin, Angle rotation, uint color = default, float thickness = 1f)
     => arena.AddCapsule(origin, (rotation + DirectionOffset).ToDirection(), Radius, Length, color, thickness);
-    public override ShapeDistance Distance(WPos origin, Angle rotation) => !InvertForbiddenZone ? new SDCapsule(origin, rotation, Length, Radius) : new SDInvertedCapsule(origin, rotation, Length, Radius);
-    public override ShapeDistance InvertedDistance(WPos origin, Angle rotation) => new SDInvertedCapsule(origin, rotation, Length, Radius);
+    public override ShapeDistance Distance(WPos origin, Angle rotation) => !InvertForbiddenZone ? new SDCapsule(origin, rotation + DirectionOffset, Length, Radius) : new SDInvertedCapsule(origin, rotation + DirectionOffset, Length, Radius);
+    public override ShapeDistance InvertedDistance(WPos origin, Angle rotation) => new SDInvertedCapsule(origin, rotation + DirectionOffset, Length, Radius);
 }
 
 [SkipLocalsInit]
