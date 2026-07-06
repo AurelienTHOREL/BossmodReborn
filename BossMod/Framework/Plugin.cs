@@ -29,6 +29,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private WorldState _ws = null!;
     private AIHints _hints = null!;
     private BossModuleManager _bossmod = null!;
+    private FightTimeline.FightTimelineRecorder _fightTimeline = null!;
     private ZoneModuleManager _zonemod = null!;
     private AIHintsBuilder _hintsBuilder = null!;
     private MovementOverride _movementOverride = null!;
@@ -140,6 +141,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _rsr = new(_dalamud);
         _hints = new();
         _bossmod = new(_ws);
+        _fightTimeline = new(_ws, _bossmod);
         _zonemod = new(_ws);
         _hintsBuilder = new(_ws, _bossmod, _zonemod, _rsr);
         _movementOverride = new(_dalamud);
@@ -221,6 +223,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _movementOverride.Dispose();
         _hintsBuilder.Dispose();
         _zonemod.Dispose();
+        _fightTimeline.Dispose();
         _bossmod.Dispose();
         CommandManager.RemoveHandler("/bmr");
         GarbageCollection();
@@ -274,6 +277,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "COORD":
                 HandleCoordinationCommand();
                 break;
+            case "TL":
+            case "TIMELINE":
+                HandleFightTimelineCommand();
+                break;
         }
     }
 
@@ -325,6 +332,18 @@ public sealed class Plugin : IAsyncDalamudPlugin
             db.ModifyManifest(module.GetType());
         }
         _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _ws, module);
+    }
+
+    private void HandleFightTimelineCommand()
+    {
+        // prefer the active module; fall back to the last recorded one so the timeline can be reviewed between pulls
+        var moduleType = _bossmod.ActiveModule is BossModule m and not DemoModule ? m.GetType() : _fightTimeline.LastModuleType;
+        if (moduleType == null || BossModuleRegistry.FindByType(moduleType) == null)
+        {
+            Service.ChatGui.Print("[BMR] Fight timeline: no active boss module and no recorded fights yet.");
+            return;
+        }
+        _ = new FightTimeline.FightTimelineWindow(_fightTimeline, moduleType);
     }
 
     private static void ResetColors()
