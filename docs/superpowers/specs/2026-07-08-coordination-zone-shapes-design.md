@@ -107,13 +107,14 @@ fields with concrete labels:
 
 Shape-aware checks replace the blanket constraint checks:
 
-- Donut/DonutSector: empty zone when outer ≤ inner
+- Donut/DonutSector with outer ≤ inner: NOT empty — resolve falls back to the
+  unbounded outer (`DefaultZoneOuter`), preserving legacy behavior; warn that the
+  outer is treated as unbounded
 - Cone/DonutSector: width outside (0, 360]
 - Rect: `RectLenFront + RectLenBack <= 0` or `RectHalfWidth <= 0` → empty zone
-- KeepOut with an effectively unbounded outer edge (Circle with radius 0, or
-  Cone/DonutSector with `RangeMax <= 0`, i.e. anywhere the resolve falls back to
-  `DefaultZoneOuter`): existing "forbids a huge area" warning. Rect and Donut are
-  always bounded (Donut with outer 0 is the empty-zone case above)
+- KeepOut with an effectively unbounded outer edge (Circle/Cone/DonutSector with
+  `RangeMax <= 0`), unless the fallback warning above already fired: "forbids a
+  huge area" warning. Rect is always bounded
 
 ## Out of scope
 

@@ -33,15 +33,16 @@ public static class UICoordinationValue
 
     public static string DescribeZone(CoordinationValue v) => v.Shape switch
     {
-        ZoneShape.Circle => $"circle, radius {DescribeOuter(v)}",
-        ZoneShape.Donut => $"donut {v.RangeMin:f1}-{v.RangeMax:f1}",
-        ZoneShape.Cone => $"cone {v.SectorWidth:f0}° facing {v.SectorDir:f0}°, radius {DescribeOuter(v)}",
-        ZoneShape.DonutSector => $"donut sector {v.RangeMin:f1}-{DescribeOuter(v)}, {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°",
+        ZoneShape.Circle => $"circle, radius {DescribeOuter(v, 0)}",
+        ZoneShape.Donut => $"donut {v.RangeMin:f1}-{DescribeOuter(v, v.RangeMin)}",
+        ZoneShape.Cone => $"cone {v.SectorWidth:f0}° facing {v.SectorDir:f0}°, radius {DescribeOuter(v, 0)}",
+        ZoneShape.DonutSector => $"donut sector {v.RangeMin:f1}-{DescribeOuter(v, v.RangeMin)}, {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°",
         ZoneShape.Rect => $"rect {v.RectLenFront:f1} fwd / {v.RectLenBack:f1} back × ±{v.RectHalfWidth:f1}, rotated {v.SectorDir:f0}°",
         _ => "?"
     };
 
-    private static string DescribeOuter(CoordinationValue v) => v.RangeMax > 0 ? $"{v.RangeMax:f1}" : "unbounded";
+    // mirror resolve: outer <= effective inner falls back to DefaultZoneOuter
+    private static string DescribeOuter(CoordinationValue v, float min) => v.RangeMax > min ? $"{v.RangeMax:f1}" : "unbounded";
 
     public static string DescribeRef(CoordinationValue v) => v.Ref switch
     {
