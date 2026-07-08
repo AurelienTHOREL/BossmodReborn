@@ -7,8 +7,9 @@ public static class CoordinationResolve
 {
     public const float DefaultZoneOuter = 100f; // annulus outer bound when RangeMax is unset; larger than any arena
 
-    // sector∩annulus zone parameters resolved to world space; consumed by the shape builder and the arena overlay
-    public readonly record struct ZoneGeometry(WPos Anchor, float RMin, float RMax, Angle CenterDir, Angle HalfWidth, bool FullCircle);
+    // constraint zone parameters resolved to world space; consumed by the shape builder and the arena overlay.
+    // CenterDir doubles as the rect rotation; RMin/RMax and rect dims are exclusive per Shape
+    public readonly record struct ZoneGeometry(WPos Anchor, ZoneShape Shape, float RMin, float RMax, Angle CenterDir, Angle HalfWidth, float RectLenFront, float RectLenBack, float RectHalfWidth);
 
     public const float MeleeBuffer = 2f; // tank stands this far outside the boss hitbox at the hold point
 
@@ -77,13 +78,13 @@ public static class CoordinationResolve
         if (ResolvePosition(v, module, near) is not { } anchor)
             return null;
 
-        var rMin = Math.Max(0, v.RangeMin);
+        // the shape strictly selects which stored params are read; stale values in unused fields are ignored
+        var rMin = v.Shape is ZoneShape.Donut or ZoneShape.DonutSector ? Math.Max(0, v.RangeMin) : 0;
         var rMax = v.RangeMax > rMin ? v.RangeMax : DefaultZoneOuter;
-        var fullCircle = v.SectorWidth <= 0 || v.SectorWidth >= 360;
-        // sector bisector: boss-facing-relative for the rotating Boss frame, world-absolute otherwise
+        // sector bisector / rect rotation: boss-facing-relative for the rotating Boss frame, world-absolute otherwise
         var centerDir = v.SectorDir.Degrees() + (v.Ref == PositionRef.Boss ? module.PrimaryActor.Rotation : default);
-        var halfWidth = fullCircle ? 180f.Degrees() : (v.SectorWidth * 0.5f).Degrees();
-        return new(anchor, rMin, rMax, centerDir, halfWidth, fullCircle);
+        var halfWidth = v.Shape is ZoneShape.Cone or ZoneShape.DonutSector ? (Math.Clamp(v.SectorWidth, 0f, 360f) * 0.5f).Degrees() : 180f.Degrees();
+        return new(anchor, v.Shape, rMin, rMax, centerDir, halfWidth, v.RectLenFront, v.RectLenBack, v.RectHalfWidth);
     }
 
     // KeepIn: forbid everywhere OUTSIDE the region (inverted shape); KeepOut: forbid the region itself.
@@ -93,15 +94,21 @@ public static class CoordinationResolve
             return null;
 
         var keepIn = v.Option == CoordinationDirective.KeepIn;
-        if (g.FullCircle)
+        switch (g.Shape)
         {
-            if (g.RMin <= 0)
+            case ZoneShape.Circle:
                 return keepIn ? new SDInvertedCircle(g.Anchor, g.RMax) : new SDCircle(g.Anchor, g.RMax);
-            return keepIn ? new SDInvertedDonut(g.Anchor, g.RMin, g.RMax) : new SDDonut(g.Anchor, g.RMin, g.RMax);
+            case ZoneShape.Donut:
+                return keepIn ? new SDInvertedDonut(g.Anchor, g.RMin, g.RMax) : new SDDonut(g.Anchor, g.RMin, g.RMax);
+            case ZoneShape.Rect:
+                return keepIn
+                    ? new SDInvertedRect(g.Anchor, g.CenterDir, g.RectLenFront, g.RectLenBack, g.RectHalfWidth)
+                    : new SDRect(g.Anchor, g.CenterDir, g.RectLenFront, g.RectLenBack, g.RectHalfWidth);
+            default: // Cone (RMin forced 0 by ResolveZoneGeometry), DonutSector
+                return keepIn
+                    ? new SDInvertedDonutSector(g.Anchor, g.RMin, g.RMax, g.CenterDir, g.HalfWidth)
+                    : new SDDonutSector(g.Anchor, g.RMin, g.RMax, g.CenterDir, g.HalfWidth);
         }
-        return keepIn
-            ? new SDInvertedDonutSector(g.Anchor, g.RMin, g.RMax, g.CenterDir, g.HalfWidth)
-            : new SDDonutSector(g.Anchor, g.RMin, g.RMax, g.CenterDir, g.HalfWidth);
     }
 
     private static WPos? ResolveWaymark(CoordinationValue v, BossModule module)

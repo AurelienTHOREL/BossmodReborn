@@ -187,16 +187,21 @@ public static class CoordinationOverlay
 
     private static void DrawZoneOutline(BossModule module, CoordinationResolve.ZoneGeometry g, uint color)
     {
-        if (g.FullCircle)
+        switch (g.Shape)
         {
-            if (g.RMin > 0)
-                module.Arena.AddCircle(g.Anchor, g.RMin, color);
-            if (g.RMax < CoordinationResolve.DefaultZoneOuter)
-                module.Arena.AddCircle(g.Anchor, g.RMax, color);
-        }
-        else
-        {
-            module.Arena.AddDonutCone(g.Anchor, g.RMin, Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter), g.CenterDir, g.HalfWidth, color);
+            case ZoneShape.Circle:
+            case ZoneShape.Donut:
+                if (g.RMin > 0)
+                    module.Arena.AddCircle(g.Anchor, g.RMin, color);
+                if (g.RMax < CoordinationResolve.DefaultZoneOuter)
+                    module.Arena.AddCircle(g.Anchor, g.RMax, color);
+                break;
+            case ZoneShape.Rect:
+                module.Arena.AddRect(g.Anchor, g.CenterDir.ToDirection(), g.RectLenFront, g.RectLenBack, g.RectHalfWidth, color);
+                break;
+            default: // Cone, DonutSector
+                module.Arena.AddDonutCone(g.Anchor, g.RMin, Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter), g.CenterDir, g.HalfWidth, color);
+                break;
         }
     }
 
@@ -229,22 +234,44 @@ public static class CoordinationOverlay
         if (module != CoordinationManager.LiveModule || Camera.Instance is not { } cam)
             return;
         var center = g.Anchor.ToVec3(pc.PosRot.Y);
-        if (g.FullCircle)
+        switch (g.Shape)
         {
-            if (g.RMin > 0)
-                cam.DrawWorldCircle(center, g.RMin, color, 2f);
-            if (g.RMax < CoordinationResolve.DefaultZoneOuter)
-                cam.DrawWorldCircle(center, g.RMax, color, 2f);
-            return;
+            case ZoneShape.Circle:
+            case ZoneShape.Donut:
+                if (g.RMin > 0)
+                    cam.DrawWorldCircle(center, g.RMin, color, 2f);
+                if (g.RMax < CoordinationResolve.DefaultZoneOuter)
+                    cam.DrawWorldCircle(center, g.RMax, color, 2f);
+                break;
+            case ZoneShape.Rect:
+            {
+                var dir = g.CenterDir.ToDirection();
+                var side = g.RectHalfWidth * dir.OrthoR();
+                var front = g.Anchor + g.RectLenFront * dir;
+                var back = g.Anchor - g.RectLenBack * dir;
+                var y = pc.PosRot.Y;
+                var c1 = (front + side).ToVec3(y);
+                var c2 = (front - side).ToVec3(y);
+                var c3 = (back - side).ToVec3(y);
+                var c4 = (back + side).ToVec3(y);
+                cam.DrawWorldLine(c1, c2, color, 2f);
+                cam.DrawWorldLine(c2, c3, color, 2f);
+                cam.DrawWorldLine(c3, c4, color, 2f);
+                cam.DrawWorldLine(c4, c1, color, 2f);
+                break;
+            }
+            default: // Cone, DonutSector
+            {
+                var rMax = Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter);
+                DrawWorldArc(cam, center, g.RMin, g.CenterDir, g.HalfWidth, color);
+                DrawWorldArc(cam, center, rMax, g.CenterDir, g.HalfWidth, color);
+                var edge1 = (g.CenterDir - g.HalfWidth).ToDirection().ToVec3();
+                var edge2 = (g.CenterDir + g.HalfWidth).ToDirection().ToVec3();
+                cam.DrawWorldLine(center + g.RMin * edge1, center + rMax * edge1, color, 2f);
+                cam.DrawWorldLine(center + g.RMin * edge2, center + rMax * edge2, color, 2f);
+                break;
+            }
         }
-
-        var rMax = Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter);
-        DrawWorldArc(cam, center, g.RMin, g.CenterDir, g.HalfWidth, color);
-        DrawWorldArc(cam, center, rMax, g.CenterDir, g.HalfWidth, color);
-        var edge1 = (g.CenterDir - g.HalfWidth).ToDirection().ToVec3();
-        var edge2 = (g.CenterDir + g.HalfWidth).ToDirection().ToVec3();
-        cam.DrawWorldLine(center + g.RMin * edge1, center + rMax * edge1, color, 2f);
-        cam.DrawWorldLine(center + g.RMin * edge2, center + rMax * edge2, color, 2f);
     }
 
     private static void DrawWorldArc(Camera cam, Vector3 center, float radius, Angle dir, Angle halfWidth, uint color)
