@@ -81,12 +81,14 @@ public static class CoordinationValidator
 
             if (v.Option.IsConstraint())
             {
-                if (v.RangeMax > 0 && v.RangeMax <= v.RangeMin)
-                    res.Add($"{role} {laneName}: empty zone (range max {v.RangeMax:f1} <= range min {v.RangeMin:f1})");
-                if (v.SectorWidth is < 0 or > 360)
-                    res.Add($"{role} {laneName}: sector width {v.SectorWidth:f0} outside [0, 360]");
-                if (v.Option == CoordinationDirective.KeepOut && v.RangeMax <= 0)
-                    res.Add($"{role} {laneName}: keep-out without range max forbids a huge area (set range max)");
+                if (v.Shape is ZoneShape.Donut or ZoneShape.DonutSector && v.RangeMax <= v.RangeMin)
+                    res.Add($"{role} {laneName}: empty zone (outer {v.RangeMax:f1} <= inner {v.RangeMin:f1})");
+                if (v.Shape is ZoneShape.Cone or ZoneShape.DonutSector && v.SectorWidth is <= 0 or > 360)
+                    res.Add($"{role} {laneName}: sector width {v.SectorWidth:f0} outside (0, 360]");
+                if (v.Shape == ZoneShape.Rect && (v.RectLenFront + v.RectLenBack <= 0 || v.RectHalfWidth <= 0))
+                    res.Add($"{role} {laneName}: empty rect zone (lengths {v.RectLenFront:f1}+{v.RectLenBack:f1}, half-width {v.RectHalfWidth:f1})");
+                if (v.Option == CoordinationDirective.KeepOut && v.Shape is ZoneShape.Circle or ZoneShape.Cone or ZoneShape.DonutSector && v.RangeMax <= 0)
+                    res.Add($"{role} {laneName}: unbounded keep-out forbids a huge area (set the radius)");
             }
 
             if (v.Condition != CoordinationCondition.None && v.CondStatus == 0)
