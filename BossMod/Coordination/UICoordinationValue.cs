@@ -12,7 +12,7 @@ public static class UICoordinationValue
             $"Directive: {v.Option}",
             $"Position: {DescribeRef(v)}",
             v.Option.IsConstraint()
-                ? $"Zone: range {v.RangeMin:f1}-{(v.RangeMax > v.RangeMin ? v.RangeMax : 0):f1}, sector {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°"
+                ? $"Zone: {DescribeZone(v)}"
                 : v.Option.IsBoss()
                     ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
                     : $"Mode: {(v.Hard ? "hard" : $"soft, weight {v.Weight:f1}")}, radius {v.Radius:f2}{(v.Teleport ? ", teleport" : "")}{(v.Randomize ? $", random ±{v.RandomRadius:f2}" : "")}",
@@ -30,6 +30,18 @@ public static class UICoordinationValue
             : ((PartyRolesConfig.Assignment)Math.Clamp(v.CondRole, 0, (int)PartyRolesConfig.Assignment.Unassigned - 1)).ToString();
         return $"{subject} {(v.CondInvert ? "does NOT have" : "has")} status {v.CondStatus}";
     }
+
+    public static string DescribeZone(CoordinationValue v) => v.Shape switch
+    {
+        ZoneShape.Circle => $"circle, radius {DescribeOuter(v)}",
+        ZoneShape.Donut => $"donut {v.RangeMin:f1}-{v.RangeMax:f1}",
+        ZoneShape.Cone => $"cone {v.SectorWidth:f0}° facing {v.SectorDir:f0}°, radius {DescribeOuter(v)}",
+        ZoneShape.DonutSector => $"donut sector {v.RangeMin:f1}-{DescribeOuter(v)}, {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°",
+        ZoneShape.Rect => $"rect {v.RectLenFront:f1} fwd / {v.RectLenBack:f1} back × ±{v.RectHalfWidth:f1}, rotated {v.SectorDir:f0}°",
+        _ => "?"
+    };
+
+    private static string DescribeOuter(CoordinationValue v) => v.RangeMax > 0 ? $"{v.RangeMax:f1}" : "unbounded";
 
     public static string DescribeRef(CoordinationValue v) => v.Ref switch
     {
@@ -106,10 +118,37 @@ public static class UICoordinationValue
 
         if (v.Option.IsConstraint())
         {
-            modified |= ImGui.DragFloat("Range min", ref v.RangeMin, 0.5f, 0, 50);
-            modified |= ImGui.DragFloat("Range max (0 = unbounded)", ref v.RangeMax, 0.5f, 0, 50);
-            modified |= ImGui.DragFloat("Sector direction (deg, 0=S, CCW+)", ref v.SectorDir, 1f, -180, 180);
-            modified |= ImGui.DragFloat("Sector width (deg, 0 = full circle)", ref v.SectorWidth, 1f, 0, 360);
+            modified |= UICombo.Enum("Shape", ref v.Shape);
+            using (ImRaii.PushIndent())
+            {
+                switch (v.Shape)
+                {
+                    case ZoneShape.Circle:
+                        modified |= ImGui.DragFloat("Radius (0 = unbounded)", ref v.RangeMax, 0.5f, 0, 50);
+                        break;
+                    case ZoneShape.Donut:
+                        modified |= ImGui.DragFloat("Inner radius", ref v.RangeMin, 0.5f, 0, 50);
+                        modified |= ImGui.DragFloat("Outer radius", ref v.RangeMax, 0.5f, 0, 50);
+                        break;
+                    case ZoneShape.Cone:
+                        modified |= ImGui.DragFloat("Direction (deg, 0=S, CCW+)", ref v.SectorDir, 1f, -180, 180);
+                        modified |= ImGui.DragFloat("Width (deg)", ref v.SectorWidth, 1f, 1, 360);
+                        modified |= ImGui.DragFloat("Radius (0 = unbounded)", ref v.RangeMax, 0.5f, 0, 50);
+                        break;
+                    case ZoneShape.DonutSector:
+                        modified |= ImGui.DragFloat("Direction (deg, 0=S, CCW+)", ref v.SectorDir, 1f, -180, 180);
+                        modified |= ImGui.DragFloat("Width (deg)", ref v.SectorWidth, 1f, 1, 360);
+                        modified |= ImGui.DragFloat("Inner radius", ref v.RangeMin, 0.5f, 0, 50);
+                        modified |= ImGui.DragFloat("Outer radius (0 = unbounded)", ref v.RangeMax, 0.5f, 0, 50);
+                        break;
+                    case ZoneShape.Rect:
+                        modified |= ImGui.DragFloat("Rotation (deg, 0=S, CCW+)", ref v.SectorDir, 1f, -180, 180);
+                        modified |= ImGui.DragFloat("Length forward", ref v.RectLenFront, 0.5f, 0, 60);
+                        modified |= ImGui.DragFloat("Length backward", ref v.RectLenBack, 0.5f, 0, 60);
+                        modified |= ImGui.DragFloat("Half-width", ref v.RectHalfWidth, 0.5f, 0, 30);
+                        break;
+                }
+            }
         }
         else if (v.Option.IsBoss())
         {
