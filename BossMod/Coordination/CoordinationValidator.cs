@@ -89,10 +89,17 @@ public static class CoordinationValidator
                     res.Add($"{role} {laneName}: keep-out without range max forbids a huge area (set range max)");
             }
 
+            if (v.Condition != CoordinationCondition.None && v.CondStatus == 0)
+                res.Add($"{role} {laneName}: conditioned entry has no status id set");
+
+            // overlap is the intended way to author if/else branches, so only warn when both
+            // overlapping entries are unconditioned - there the ambiguity is likely accidental
             for (var j = i + 1; j < lane.Count; ++j)
-                if (!lane[j].Disabled && Overlaps(e, lane[j]))
+                if (!lane[j].Disabled && Overlaps(e, lane[j])
+                    && v.Condition == CoordinationCondition.None
+                    && lane[j].Value is CoordinationValue v2 && v2.Condition == CoordinationCondition.None)
                 {
-                    res.Add($"{role} {laneName}: overlapping enabled entries (latest-start-wins applies)");
+                    res.Add($"{role} {laneName}: overlapping unconditioned entries (latest-start-wins applies)");
                     break;
                 }
         }
@@ -130,10 +137,15 @@ public static class CoordinationValidator
             if (v.Radius < 1f)
                 res.Add("Boss lane: position tolerance below 1 makes the tank jitter between drag and hold (runtime clamps to 1)");
 
+            if (v.Condition != CoordinationCondition.None && v.CondStatus == 0)
+                res.Add("Boss lane: conditioned entry has no status id set");
+
             for (var j = i + 1; j < lane.Count; ++j)
-                if (!lane[j].Disabled && Overlaps(e, lane[j]))
+                if (!lane[j].Disabled && Overlaps(e, lane[j])
+                    && v.Condition == CoordinationCondition.None
+                    && lane[j].Value is CoordinationValue v2 && v2.Condition == CoordinationCondition.None)
                 {
-                    res.Add("Boss lane: overlapping enabled entries (latest-start-wins applies)");
+                    res.Add("Boss lane: overlapping unconditioned entries (latest-start-wins applies)");
                     break;
                 }
         }

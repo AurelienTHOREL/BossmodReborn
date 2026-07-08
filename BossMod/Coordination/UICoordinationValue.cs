@@ -6,16 +6,30 @@ namespace BossMod.Coordination;
 // entry properties popup + tooltip preview for coordination directives
 public static class UICoordinationValue
 {
-    public static List<string> Preview(CoordinationValue v) => [
-        $"Directive: {v.Option}",
-        $"Position: {DescribeRef(v)}",
-        v.Option.IsConstraint()
-            ? $"Zone: range {v.RangeMin:f1}-{(v.RangeMax > v.RangeMin ? v.RangeMax : 0):f1}, sector {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°"
-            : v.Option.IsBoss()
-                ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
-                : $"Mode: {(v.Hard ? "hard" : $"soft, weight {v.Weight:f1}")}, radius {v.Radius:f2}{(v.Teleport ? ", teleport" : "")}{(v.Randomize ? $", random ±{v.RandomRadius:f2}" : "")}",
-        $"Comment: {v.Comment}"
-    ];
+    public static List<string> Preview(CoordinationValue v)
+    {
+        List<string> res = [
+            $"Directive: {v.Option}",
+            $"Position: {DescribeRef(v)}",
+            v.Option.IsConstraint()
+                ? $"Zone: range {v.RangeMin:f1}-{(v.RangeMax > v.RangeMin ? v.RangeMax : 0):f1}, sector {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°"
+                : v.Option.IsBoss()
+                    ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
+                    : $"Mode: {(v.Hard ? "hard" : $"soft, weight {v.Weight:f1}")}, radius {v.Radius:f2}{(v.Teleport ? ", teleport" : "")}{(v.Randomize ? $", random ±{v.RandomRadius:f2}" : "")}",
+            $"Comment: {v.Comment}"
+        ];
+        if (v.Condition != CoordinationCondition.None)
+            res.Insert(1, $"Condition: {DescribeCondition(v)}");
+        return res;
+    }
+
+    public static string DescribeCondition(CoordinationValue v)
+    {
+        var subject = v.Condition == CoordinationCondition.SelfHasStatus
+            ? "self"
+            : ((PartyRolesConfig.Assignment)Math.Clamp(v.CondRole, 0, (int)PartyRolesConfig.Assignment.Unassigned - 1)).ToString();
+        return $"{subject} {(v.CondInvert ? "does NOT have" : "has")} status {v.CondStatus}";
+    }
 
     public static string DescribeRef(CoordinationValue v) => v.Ref switch
     {
@@ -119,6 +133,46 @@ public static class UICoordinationValue
             modified |= ImGui.Checkbox("Randomize destination (random offset, rolled once per activation)", ref v.Randomize);
             if (v.Randomize)
                 modified |= ImGui.DragFloat("Max random offset", ref v.RandomRadius, 0.05f, 0.05f, 2f);
+        }
+
+        // condition gate: while false the entry is inert, and an overlapping unconditioned entry
+        // in the same lane (considered after conditioned ones) acts as the "else" branch
+        modified |= UICombo.Enum("Condition", ref v.Condition);
+        if (v.Condition != CoordinationCondition.None)
+        {
+            using (ImRaii.PushIndent())
+            {
+                if (v.Condition == CoordinationCondition.RoleHasStatus)
+                {
+                    var condRole = (PartyRolesConfig.Assignment)Math.Clamp(v.CondRole, 0, (int)PartyRolesConfig.Assignment.Unassigned - 1);
+                    if (UICombo.Enum("Subject role", ref condRole, filter: r => r != PartyRolesConfig.Assignment.Unassigned))
+                    {
+                        v.CondRole = (int)condRole;
+                        modified = true;
+                    }
+                }
+
+                if (moduleInfo?.StatusIDType != null)
+                {
+                    var sid = (Enum)Enum.ToObject(moduleInfo.StatusIDType, v.CondStatus);
+                    if (UICombo.Enum("Status", ref sid))
+                    {
+                        v.CondStatus = (uint)(object)sid;
+                        modified = true;
+                    }
+                }
+                else
+                {
+                    var rawSid = (int)v.CondStatus;
+                    if (ImGui.InputInt("Status ID", ref rawSid))
+                    {
+                        v.CondStatus = (uint)Math.Max(0, rawSid);
+                        modified = true;
+                    }
+                }
+
+                modified |= ImGui.Checkbox("Invert (activate while the status is ABSENT)", ref v.CondInvert);
+            }
         }
 
         modified |= ImGui.InputText("Comment", ref v.Comment, 256);

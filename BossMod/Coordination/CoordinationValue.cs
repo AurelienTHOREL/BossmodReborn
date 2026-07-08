@@ -36,6 +36,16 @@ public static class CoordinationDirectives
     };
 }
 
+// optional per-entry gate, evaluated every frame; a gated entry is inert while its condition is
+// false, letting an overlapping unconditioned entry in the same lane act as the "else" branch.
+// serialized by name - append only, never reorder
+public enum CoordinationCondition
+{
+    None,          // always active
+    SelfHasStatus, // the lane's own player has status CondStatus (boss lane: the assigned MT)
+    RoleHasStatus, // the player assigned role CondRole has status CondStatus
+}
+
 // reference frame for resolving a directive's position from live world state each frame
 public enum PositionRef
 {
@@ -70,6 +80,10 @@ public sealed record class CoordinationValue : StrategyValue
     public float SectorDir;
     public float SectorWidth;
     public float FacingDeg = float.NaN; // HoldAt: desired boss facing (NaN = keep the tank's current bearing); reserved on role lanes
+    public CoordinationCondition Condition; // gate: the entry is inert while this evaluates false
+    public int CondRole;              // subject role for RoleHasStatus
+    public uint CondStatus;           // status id to test
+    public bool CondInvert;           // true = require the status to be ABSENT
 
     public override bool IsDefault() => Option == CoordinationDirective.Disabled;
 
@@ -105,6 +119,14 @@ public sealed record class CoordinationValue : StrategyValue
             SectorWidth = jswidth.GetSingle();
         if (js.TryGetProperty(nameof(FacingDeg), out var jfacing))
             FacingDeg = jfacing.GetSingle();
+        if (js.TryGetProperty(nameof(Condition), out var jcond))
+            Condition = Enum.Parse<CoordinationCondition>(jcond.GetString() ?? "");
+        if (js.TryGetProperty(nameof(CondRole), out var jcrole))
+            CondRole = jcrole.GetInt32();
+        if (js.TryGetProperty(nameof(CondStatus), out var jcstatus))
+            CondStatus = jcstatus.GetUInt32();
+        if (js.TryGetProperty(nameof(CondInvert), out var jcinv))
+            CondInvert = jcinv.GetBoolean();
         if (js.TryGetProperty(nameof(Comment), out var jcomment))
             Comment = jcomment.GetString() ?? "";
     }
@@ -141,6 +163,14 @@ public sealed record class CoordinationValue : StrategyValue
             writer.WriteNumber(nameof(SectorWidth), SectorWidth);
         if (!float.IsNaN(FacingDeg))
             writer.WriteNumber(nameof(FacingDeg), FacingDeg);
+        if (Condition != CoordinationCondition.None)
+            writer.WriteString(nameof(Condition), Condition.ToString());
+        if (CondRole != 0)
+            writer.WriteNumber(nameof(CondRole), CondRole);
+        if (CondStatus != 0)
+            writer.WriteNumber(nameof(CondStatus), CondStatus);
+        if (CondInvert)
+            writer.WriteBoolean(nameof(CondInvert), CondInvert);
         if (Comment.Length > 0)
             writer.WriteString(nameof(Comment), Comment);
     }

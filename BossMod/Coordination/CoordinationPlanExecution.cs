@@ -28,41 +28,57 @@ public sealed class CoordinationPlanExecution
     }
 
     // active movement directive for a role, plus seconds until its window ends (= arrival deadline);
-    // overlapping entries resolve latest-start-wins, same as cooldown plan tracks
+    // see Select for how overlapping/conditioned entries resolve
     public (CoordinationValue Value, float ExpireIn)? ActiveMovement(PartyRolesConfig.Assignment role)
-        => role < PartyRolesConfig.Assignment.Unassigned ? ActiveIn(_movement[(int)role], static d => d.IsMovement()) : null;
+        => role < PartyRolesConfig.Assignment.Unassigned ? ActiveIn(_movement[(int)role], static d => d.IsMovement(), role) : null;
 
     // active constraint directive for a role (KeepIn/KeepOut), plus seconds until its window ends
     public (CoordinationValue Value, float ExpireIn)? ActiveConstraint(PartyRolesConfig.Assignment role)
-        => role < PartyRolesConfig.Assignment.Unassigned ? ActiveIn(_constraint[(int)role], static d => d.IsConstraint()) : null;
+        => role < PartyRolesConfig.Assignment.Unassigned ? ActiveIn(_constraint[(int)role], static d => d.IsConstraint(), role) : null;
 
-    // active boss directive (HoldAt), plus seconds until its window ends
-    public (CoordinationValue Value, float ExpireIn)? ActiveBoss() => ActiveIn(_boss, static d => d.IsBoss());
+    // active boss directive (HoldAt), plus seconds until its window ends; "self" for conditions = the assigned MT
+    public (CoordinationValue Value, float ExpireIn)? ActiveBoss() => ActiveIn(_boss, static d => d.IsBoss(), PartyRolesConfig.Assignment.MT);
 
-    private (CoordinationValue Value, float ExpireIn)? ActiveIn(List<PlanExecution.EntryData> lane, Func<CoordinationDirective, bool> laneFilter)
+    private (CoordinationValue Value, float ExpireIn)? ActiveIn(List<PlanExecution.EntryData> lane, Func<CoordinationDirective, bool> laneFilter, PartyRolesConfig.Assignment role)
     {
         var s = _timeline.FindCurrentStateData();
         var t = _timeline.GetVirtualTime(s);
-        var entry = _timeline.GetEntryAt(lane, t, s);
-        return entry?.Value is CoordinationValue v && laneFilter(v.Option)
-            ? (v, entry.WindowEnd - t)
-            : null;
+        var entry = Select(lane, e => e.IsActive(t, s), laneFilter, role);
+        return entry?.Value is CoordinationValue v ? (v, entry.WindowEnd - t) : null;
     }
 
     // preview accessors: evaluate the plan at an arbitrary virtual time, ignoring branch filtering
-    // (the editor preview has no live branch context; latest-start-wins is preserved)
+    // (the editor preview has no live branch context). Conditions are evaluated best-effort against
+    // the module's CURRENT world state - exact in replays, approximate while authoring out of combat
     public CoordinationValue? PreviewMovementAt(PartyRolesConfig.Assignment role, float t)
-        => role < PartyRolesConfig.Assignment.Unassigned ? PreviewIn(_movement[(int)role], t, static d => d.IsMovement()) : null;
+        => role < PartyRolesConfig.Assignment.Unassigned ? PreviewIn(_movement[(int)role], t, static d => d.IsMovement(), role) : null;
     public CoordinationValue? PreviewConstraintAt(PartyRolesConfig.Assignment role, float t)
-        => role < PartyRolesConfig.Assignment.Unassigned ? PreviewIn(_constraint[(int)role], t, static d => d.IsConstraint()) : null;
-    public CoordinationValue? PreviewBossAt(float t) => PreviewIn(_boss, t, static d => d.IsBoss());
+        => role < PartyRolesConfig.Assignment.Unassigned ? PreviewIn(_constraint[(int)role], t, static d => d.IsConstraint(), role) : null;
+    public CoordinationValue? PreviewBossAt(float t) => PreviewIn(_boss, t, static d => d.IsBoss(), PartyRolesConfig.Assignment.MT);
 
-    private static CoordinationValue? PreviewIn(List<PlanExecution.EntryData> lane, float t, Func<CoordinationDirective, bool> laneFilter)
+    private CoordinationValue? PreviewIn(List<PlanExecution.EntryData> lane, float t, Func<CoordinationDirective, bool> laneFilter, PartyRolesConfig.Assignment role)
+        => Select(lane, e => t >= e.WindowStart && t <= e.WindowEnd, laneFilter, role)?.Value as CoordinationValue;
+
+    // entry selection among active candidates: entries whose condition evaluates false are inert;
+    // conditioned entries are considered before unconditioned ones, so an unconditioned entry
+    // overlapping a conditioned one acts as the "else" branch; latest window start wins within a group
+    private PlanExecution.EntryData? Select(List<PlanExecution.EntryData> lane, Func<PlanExecution.EntryData, bool> isActive, Func<CoordinationDirective, bool> laneFilter, PartyRolesConfig.Assignment role)
     {
         PlanExecution.EntryData? best = null;
+        var bestConditioned = false;
         foreach (var e in lane)
-            if (t >= e.WindowStart && t <= e.WindowEnd && (best == null || e.WindowStart > best.WindowStart))
+        {
+            if (!isActive(e) || e.Value is not CoordinationValue v || !laneFilter(v.Option))
+                continue;
+            var conditioned = v.Condition != CoordinationCondition.None;
+            if (conditioned && !CoordinationResolve.EvaluateCondition(v, Module, role))
+                continue;
+            if (best == null || conditioned && !bestConditioned || conditioned == bestConditioned && e.WindowStart > best.WindowStart)
+            {
                 best = e;
-        return best?.Value is CoordinationValue v && laneFilter(v.Option) ? v : null;
+                bestConditioned = conditioned;
+            }
+        }
+        return best;
     }
 }

@@ -10,14 +10,12 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
 {
     public readonly CoordinationLane Lane = lane;
 
-    protected override StrategyValue GetDefaultValue() => new CoordinationValue()
+    protected override StrategyValue GetDefaultValue() => Lane switch
     {
-        Option = Lane switch
-        {
-            CoordinationLane.Movement => CoordinationDirective.GoTo,
-            CoordinationLane.Constraint => CoordinationDirective.KeepIn,
-            _ => CoordinationDirective.HoldAt,
-        }
+        CoordinationLane.Movement => new CoordinationValue() { Option = CoordinationDirective.GoTo },
+        CoordinationLane.Constraint => new CoordinationValue() { Option = CoordinationDirective.KeepIn },
+        // HoldAt tolerance is floored to 1 at resolve time; the tight movement default (0.01) would just trip the validator
+        _ => new CoordinationValue() { Option = CoordinationDirective.HoldAt, Radius = 2f },
     };
 
     protected override void RefreshElement(Element e)

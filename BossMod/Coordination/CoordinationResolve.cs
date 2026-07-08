@@ -43,6 +43,23 @@ public static class CoordinationResolve
         return new(dest, facing, tankSpot, tol, inPosition);
     }
 
+    // per-frame condition gate; selfRole = the lane's own role (boss lane passes MT). Subject
+    // missing/dead counts as "no status", so an inverted condition still fires and a plain one
+    // falls through to the unconditioned "else" entry
+    public static bool EvaluateCondition(CoordinationValue v, BossModule module, PartyRolesConfig.Assignment selfRole)
+    {
+        if (v.Condition == CoordinationCondition.None)
+            return true;
+
+        var subjectRole = v.Condition == CoordinationCondition.SelfHasStatus
+            ? selfRole
+            : (PartyRolesConfig.Assignment)Math.Clamp(v.CondRole, 0, (int)PartyRolesConfig.Assignment.Unassigned - 1);
+        var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
+        var subject = subjectRole < PartyRolesConfig.Assignment.Unassigned && spa.Length > 0 ? module.Raid[spa[(int)subjectRole]] : null;
+        var has = subject != null && !subject.IsDeadOrDestroyed && subject.FindStatus(v.CondStatus) != null;
+        return has != v.CondInvert;
+    }
+
     public static WPos? ResolvePosition(CoordinationValue v, BossModule module, WPos near) => v.Ref switch
     {
         PositionRef.Absolute => new WPos(v.Offset1, v.Offset2),
