@@ -206,6 +206,11 @@ sealed class ReplayDetailsWindow : UIWindow
                 }
             }
 
+            if (_mgr.ActiveModule != null && Coordination.CoordinationManager.Database is { } coordDB)
+            {
+                DrawCoordinationPlanControls(_mgr.ActiveModule, coordDB);
+            }
+
             // TODO: more fancy action history/queue...
             ImGui.TextUnformatted($"Modules: {_rmm}");
             ImGui.TextUnformatted($"GCD={_mgr.WorldState.Client.Cooldowns[ActionDefinitions.GCDGroup].Remaining:f3}, AnimLock={_mgr.WorldState.Client.AnimationLock:f3}, Combo={_mgr.WorldState.Client.ComboState.Remaining:f3}, RBIn={_mgr.RaidCooldowns.NextDamageBuffIn():f3}");
@@ -239,6 +244,42 @@ sealed class ReplayDetailsWindow : UIWindow
         if (resetPF)
         {
             ResetPF();
+        }
+    }
+
+    // coordination plan selection + editor entry point for the replayed encounter; the editor's
+    // preview-at-cursor and entry popup draw on the replay arena via the same overlay as the live one
+    private void DrawCoordinationPlanControls(BossModule module, Coordination.CoordinationPlanDatabase db)
+    {
+        var plans = db.GetPlans(module.GetType());
+        ImGui.SetNextItemWidth(200);
+        using (var combo = ImRaii.Combo("###coordplan", plans.SelectedIndex >= 0 ? plans.Plans[plans.SelectedIndex].Name : "<no coordination plan>"))
+        {
+            if (combo)
+            {
+                for (var i = 0; i < plans.Plans.Count; ++i)
+                {
+                    if (ImGui.Selectable(plans.Plans[i].Name, i == plans.SelectedIndex))
+                    {
+                        plans.SelectedIndex = i;
+                        db.ModifyManifest(module.GetType());
+                    }
+                }
+            }
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button(plans.SelectedIndex >= 0 ? "Edit coordination plan" : "New coordination plan"))
+        {
+            var plan = plans.SelectedIndex >= 0 ? plans.Plans[plans.SelectedIndex] : null;
+            if (plan == null)
+            {
+                plan = new Coordination.CoordinationPlan("New coordination plan", module.GetType()) { Guid = Guid.NewGuid().ToString() };
+                db.ModifyPlan(null, plan);
+                plans.SelectedIndex = plans.Plans.Count - 1;
+                db.ModifyManifest(module.GetType());
+            }
+            _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _player.WorldState, module);
         }
     }
 

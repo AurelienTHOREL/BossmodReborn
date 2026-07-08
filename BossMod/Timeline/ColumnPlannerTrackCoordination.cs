@@ -45,7 +45,13 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
 
     protected override bool EditElement(Element e)
     {
-        var modified = (e.Value is CoordinationValue v && UICoordinationValue.DrawEditor(v, Lane, moduleInfo)) | EditElementWindow(e);
+        var modified = false;
+        if (e.Value is CoordinationValue v)
+        {
+            modified = UICoordinationValue.DrawEditor(v, Lane, moduleInfo);
+            CoordinationOverlay.ShowEditedValue(v, moduleInfo?.ModuleType); // live radar + in-world preview while the popup is open
+        }
+        modified |= EditElementWindow(e);
         if (StampRoles != null)
         {
             ImGui.Separator();

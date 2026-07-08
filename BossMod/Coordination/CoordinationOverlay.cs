@@ -1,3 +1,5 @@
+using Dalamud.Bindings.ImGui;
+
 namespace BossMod.Coordination;
 
 // draws the coordination plan on the live arena: the local player's active directive (and optionally
@@ -10,23 +12,41 @@ public static class CoordinationOverlay
     public static CoordinationPlan? PreviewPlan;
 
     private static CoordinationPlanExecution? _previewExec;
+    private static CoordinationPlanExecution? _replayExec;
+
+    // entry currently open in the planner's properties popup; re-stamped every frame the popup draws,
+    // so it expires by itself the frame after the popup closes
+    private static CoordinationValue? _editedValue;
+    private static Type? _editedEncounter;
+    private static int _editedFrame = -1;
+
+    public static void ShowEditedValue(CoordinationValue v, Type? encounter)
+    {
+        _editedValue = v;
+        _editedEncounter = encounter;
+        _editedFrame = ImGui.GetFrameCount();
+    }
 
     public static void DrawArenaOverlay(BossModule module, int pcSlot, Actor pc)
     {
-        var config = Service.Config.Get<CoordinationConfig>();
-        if (!config.Enabled || !config.ShowOverlay)
-            return;
+        DrawEditedValue(module, pc);
 
         var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlot(module.Raid);
 
+        // editor preview draws regardless of config (and on replay modules of the matching encounter):
+        // the editor's preview checkbox is explicit intent
         if (PreviewTime is { } previewTime && PreviewPlan is { } previewPlan && previewPlan.Encounter == module.GetType())
         {
             if (_previewExec == null || _previewExec.Module != module || _previewExec.Plan != previewPlan)
                 _previewExec = new(module, previewPlan);
-            DrawPreview(module, _previewExec, previewTime, roles);
+            DrawPreview(module, pc, _previewExec, previewTime, roles);
             return;
         }
         _previewExec = null;
+
+        var config = Service.Config.Get<CoordinationConfig>();
+        if (!config.Enabled || !config.ShowOverlay)
+            return;
 
         if (roles.Length == 0)
         {
@@ -35,7 +55,9 @@ public static class CoordinationOverlay
             return;
         }
 
-        var exec = CoordinationManager.GetExecution(module);
+        // the manager's cache only tracks the live module (and is cleared while none is active);
+        // replay windows draw their own module instances, so those get an overlay-local cache
+        var exec = module == CoordinationManager.LiveModule ? CoordinationManager.GetExecution(module) : GetReplayExecution(module);
         if (exec == null)
             return;
 
@@ -54,7 +76,8 @@ public static class CoordinationOverlay
 
             if (exec.ActiveMovement(role) is { } move && CoordinationResolve.ResolvePosition(move.Value, module, actor.Position) is { } pos)
             {
-                module.Arena.AddCircle(pos, move.Value.Radius, color, isSelf ? 2f : 1f);
+                // visual clamp only: tight acceptance radii (default 0.01) would draw an invisible dot
+                module.Arena.AddCircle(pos, Math.Max(0.5f, move.Value.Radius), color, isSelf ? 2f : 1f);
                 module.Arena.AddLine(actor.Position, pos, color);
                 if (!isSelf || move.Value.Option != CoordinationDirective.GoTo)
                     module.Arena.TextWorld(pos, isSelf ? move.Value.Option.ToString() : role.ToString(), color, 12f);
@@ -68,7 +91,7 @@ public static class CoordinationOverlay
             DrawBossDirective(module, bossActive.Value);
     }
 
-    private static void DrawPreview(BossModule module, CoordinationPlanExecution exec, float t, PartyRolesConfig.Assignment[] roles)
+    private static void DrawPreview(BossModule module, Actor pc, CoordinationPlanExecution exec, float t, PartyRolesConfig.Assignment[] roles)
     {
         for (var i = 0; i < CoordinationPlan.NumRoles; ++i)
         {
@@ -82,12 +105,18 @@ public static class CoordinationOverlay
 
             if (exec.PreviewMovementAt(role, t) is { } move && CoordinationResolve.ResolvePosition(move, module, near) is { } pos)
             {
-                module.Arena.AddCircle(pos, move.Radius, Colors.Safe);
+                var r = Math.Max(0.5f, move.Radius); // visual clamp for tight acceptance radii
+                module.Arena.AddCircle(pos, r, Colors.Safe);
                 module.Arena.TextWorld(pos, role.ToString(), Colors.Safe, 12f);
+                DrawWorldMarker(module, pc, pos, r, Colors.Safe);
             }
 
             if (exec.PreviewConstraintAt(role, t) is { } zone && CoordinationResolve.ResolveZoneGeometry(zone, module, near) is { } g)
-                DrawZoneOutline(module, g, zone.Option == CoordinationDirective.KeepIn ? Colors.Safe : Colors.Danger);
+            {
+                var zoneColor = zone.Option == CoordinationDirective.KeepIn ? Colors.Safe : Colors.Danger;
+                DrawZoneOutline(module, g, zoneColor);
+                DrawWorldZone(module, pc, g, zoneColor);
+            }
         }
 
         if (exec.PreviewBossAt(t) is { } bossVal && CoordinationResolve.ResolveHoldAt(bossVal, module, module.Center) is { } bossGeo)
@@ -95,6 +124,40 @@ public static class CoordinationOverlay
             module.Arena.AddCircle(bossGeo.BossDest, bossGeo.Tolerance, Colors.Safe);
             module.Arena.AddLine(bossGeo.BossDest, bossGeo.BossDest + bossGeo.Facing.ToDirection() * 3f, Colors.Safe);
             module.Arena.TextWorld(bossGeo.BossDest, "Boss", Colors.Safe, 12f);
+            DrawWorldMarker(module, pc, bossGeo.BossDest, bossGeo.Tolerance, Colors.Safe);
+        }
+    }
+
+    // highlights the entry currently open in the planner popup on the radar and in the game world;
+    // not gated on config - an open properties popup is explicit intent to see where the point lands
+    private static void DrawEditedValue(BossModule module, Actor pc)
+    {
+        if (_editedValue is not { } v || ImGui.GetFrameCount() - _editedFrame > 1)
+            return;
+        if (_editedEncounter != null && _editedEncounter != module.GetType())
+            return;
+
+        var color = Colors.Vulnerable;
+        if (v.Option.IsMovement() && CoordinationResolve.ResolvePosition(v, module, pc.Position) is { } pos)
+        {
+            var r = Math.Max(1f, v.Radius);
+            module.Arena.AddCircle(pos, r, color, 2f);
+            module.Arena.AddLine(pos - new WDir(r, 0f), pos + new WDir(r, 0f), color);
+            module.Arena.AddLine(pos - new WDir(0f, r), pos + new WDir(0f, r), color);
+            module.Arena.TextWorld(pos, v.Option.ToString(), color, 12f);
+            DrawWorldMarker(module, pc, pos, r, color);
+        }
+        else if (v.Option.IsConstraint() && CoordinationResolve.ResolveZoneGeometry(v, module, pc.Position) is { } g)
+        {
+            DrawZoneOutline(module, g, color);
+            DrawWorldZone(module, pc, g, color);
+        }
+        else if (v.Option.IsBoss() && CoordinationResolve.ResolveHoldAt(v, module, pc.Position) is { } bg)
+        {
+            module.Arena.AddCircle(bg.BossDest, bg.Tolerance, color, 2f);
+            module.Arena.AddLine(bg.BossDest, bg.BossDest + bg.Facing.ToDirection() * 3f, color);
+            module.Arena.TextWorld(bg.BossDest, "Boss", color, 12f);
+            DrawWorldMarker(module, pc, bg.BossDest, bg.Tolerance, color);
         }
     }
 
@@ -134,6 +197,68 @@ public static class CoordinationOverlay
         else
         {
             module.Arena.AddDonutCone(g.Anchor, g.RMin, Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter), g.CenterDir, g.HalfWidth, color);
+        }
+    }
+
+    private static CoordinationPlanExecution? GetReplayExecution(BossModule module)
+    {
+        if (CoordinationManager.SelectedPlan(module.GetType()) is not { } plan)
+        {
+            _replayExec = null;
+            return null;
+        }
+        if (_replayExec == null || _replayExec.Module != module || _replayExec.Plan != plan)
+            _replayExec = new(module, plan);
+        return _replayExec;
+    }
+
+    // in-game 3D marker: ground circle + vertical beacon, drawn at the local player's altitude;
+    // suppressed for replay modules - their coordinates belong to the replayed zone, not the one we stand in
+    private static void DrawWorldMarker(BossModule module, Actor pc, WPos pos, float radius, uint color)
+    {
+        if (module != CoordinationManager.LiveModule || Camera.Instance is not { } cam)
+            return;
+        var center = pos.ToVec3(pc.PosRot.Y);
+        cam.DrawWorldCircle(center, radius, color, 2f);
+        cam.DrawWorldLine(center, center + new Vector3(0f, 3f, 0f), color, 2f);
+    }
+
+    // in-game 3D outline of a constraint zone, mirroring DrawZoneOutline; suppressed for replay modules
+    private static void DrawWorldZone(BossModule module, Actor pc, CoordinationResolve.ZoneGeometry g, uint color)
+    {
+        if (module != CoordinationManager.LiveModule || Camera.Instance is not { } cam)
+            return;
+        var center = g.Anchor.ToVec3(pc.PosRot.Y);
+        if (g.FullCircle)
+        {
+            if (g.RMin > 0)
+                cam.DrawWorldCircle(center, g.RMin, color, 2f);
+            if (g.RMax < CoordinationResolve.DefaultZoneOuter)
+                cam.DrawWorldCircle(center, g.RMax, color, 2f);
+            return;
+        }
+
+        var rMax = Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter);
+        DrawWorldArc(cam, center, g.RMin, g.CenterDir, g.HalfWidth, color);
+        DrawWorldArc(cam, center, rMax, g.CenterDir, g.HalfWidth, color);
+        var edge1 = (g.CenterDir - g.HalfWidth).ToDirection().ToVec3();
+        var edge2 = (g.CenterDir + g.HalfWidth).ToDirection().ToVec3();
+        cam.DrawWorldLine(center + g.RMin * edge1, center + rMax * edge1, color, 2f);
+        cam.DrawWorldLine(center + g.RMin * edge2, center + rMax * edge2, color, 2f);
+    }
+
+    private static void DrawWorldArc(Camera cam, Vector3 center, float radius, Angle dir, Angle halfWidth, uint color)
+    {
+        if (radius <= 0)
+            return;
+        var numSegments = CurveApprox.CalculateCircleSegments(radius, halfWidth, 1 / 90f);
+        var delta = halfWidth / numSegments;
+        var prev = center + radius * (dir - halfWidth).ToDirection().ToVec3();
+        for (var i = -numSegments + 1; i <= numSegments; ++i)
+        {
+            var curr = center + radius * (dir + delta * i).ToDirection().ToVec3();
+            cam.DrawWorldLine(prev, curr, color, 2f);
+            prev = curr;
         }
     }
 }

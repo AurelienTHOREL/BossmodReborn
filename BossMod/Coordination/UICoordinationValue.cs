@@ -13,7 +13,7 @@ public static class UICoordinationValue
             ? $"Zone: range {v.RangeMin:f1}-{(v.RangeMax > v.RangeMin ? v.RangeMax : 0):f1}, sector {v.SectorDir:f0}° ±{v.SectorWidth * 0.5f:f0}°"
             : v.Option.IsBoss()
                 ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
-                : $"Mode: {(v.Hard ? $"hard, radius {v.Radius:f1}" : $"soft, weight {v.Weight:f1}")}",
+                : $"Mode: {(v.Hard ? "hard" : $"soft, weight {v.Weight:f1}")}, radius {v.Radius:f2}{(v.Teleport ? ", teleport" : "")}{(v.Randomize ? $", random ±{v.RandomRadius:f2}" : "")}",
         $"Comment: {v.Comment}"
     ];
 
@@ -111,11 +111,14 @@ public static class UICoordinationValue
         }
         else
         {
+            modified |= ImGui.DragFloat("Acceptance radius", ref v.Radius, 0.05f, 0.01f, 10f);
             modified |= ImGui.Checkbox("Hard (must reach, costs uptime)", ref v.Hard);
-            if (v.Hard)
-                modified |= ImGui.DragFloat("Acceptance radius", ref v.Radius, 0.1f, 0.5f, 10f);
-            else
+            if (!v.Hard)
                 modified |= ImGui.DragFloat("Attraction weight", ref v.Weight, 0.1f, 0.1f, 20f);
+            modified |= ImGui.Checkbox("Teleport (snap to the spot instead of walking)", ref v.Teleport);
+            modified |= ImGui.Checkbox("Randomize destination (random offset, rolled once per activation)", ref v.Randomize);
+            if (v.Randomize)
+                modified |= ImGui.DragFloat("Max random offset", ref v.RandomRadius, 0.05f, 0.05f, 2f);
         }
 
         modified |= ImGui.InputText("Comment", ref v.Comment, 256);

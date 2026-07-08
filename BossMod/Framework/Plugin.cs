@@ -402,7 +402,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _bossmod.Update();
         _zonemod.ActiveModule?.Update();
         _hintsBuilder.Update(_hints, PartyState.PlayerSlot, moveImminent);
-        Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints);
+        Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints, _amex);
         _amex.QueueManualActions();
         _rotation.Update(_amex.AnimationLockDelayEstimate, _movementOverride.IsMoving(), Service.Condition[ConditionFlag.DutyRecorderPlayback]);
         UpdateMultiboxSyncAlt();

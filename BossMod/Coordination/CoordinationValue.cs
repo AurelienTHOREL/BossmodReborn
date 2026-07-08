@@ -59,9 +59,12 @@ public sealed record class CoordinationValue : StrategyValue
     public int RefParam;      // waymark index for PositionRef.Waymark
     public float Offset1;     // x (world frame) or right (boss frame)
     public float Offset2;     // z (world frame) or forward (boss frame)
-    public float Radius = 2f; // acceptance radius for hard directives; HoldAt: boss position tolerance (drag until closer than this)
-    public bool Hard;         // true = inverted forbidden zone (must reach), false = soft attraction
-    public float Weight = 2f; // soft-goal weight (AssignmentHintBridge.DefaultSoftWeight)
+    public float Radius = 0.01f;      // acceptance radius for movement directives (exact placement by default); HoldAt: boss position tolerance, floored to 1 at resolve time
+    public bool Hard;                 // true = inverted forbidden zone (must reach), false = soft attraction
+    public float Weight = 2f;         // soft-goal weight (AssignmentHintBridge.DefaultSoftWeight)
+    public bool Teleport;             // movement lane: snap to the resolved position (raw SetPosition) instead of pathfinding there
+    public bool Randomize;            // movement lane: offset the destination by a random amount, rolled once per activation
+    public float RandomRadius = 0.5f; // max random offset distance when Randomize is on
     public float RangeMin;
     public float RangeMax;
     public float SectorDir;
@@ -86,6 +89,12 @@ public sealed record class CoordinationValue : StrategyValue
             Hard = jhard.GetBoolean();
         if (js.TryGetProperty(nameof(Weight), out var jweight))
             Weight = jweight.GetSingle();
+        if (js.TryGetProperty(nameof(Teleport), out var jtp))
+            Teleport = jtp.GetBoolean();
+        if (js.TryGetProperty(nameof(Randomize), out var jrand))
+            Randomize = jrand.GetBoolean();
+        if (js.TryGetProperty(nameof(RandomRadius), out var jrrad))
+            RandomRadius = jrrad.GetSingle();
         if (js.TryGetProperty(nameof(RangeMin), out var jrmin))
             RangeMin = jrmin.GetSingle();
         if (js.TryGetProperty(nameof(RangeMax), out var jrmax))
@@ -110,12 +119,18 @@ public sealed record class CoordinationValue : StrategyValue
             writer.WriteNumber(nameof(Offset1), Offset1);
         if (Offset2 != 0)
             writer.WriteNumber(nameof(Offset2), Offset2);
-        if (Radius != 2f)
+        if (Radius != 0.01f)
             writer.WriteNumber(nameof(Radius), Radius);
         if (Hard)
             writer.WriteBoolean(nameof(Hard), Hard);
         if (Weight != 2f)
             writer.WriteNumber(nameof(Weight), Weight);
+        if (Teleport)
+            writer.WriteBoolean(nameof(Teleport), Teleport);
+        if (Randomize)
+            writer.WriteBoolean(nameof(Randomize), Randomize);
+        if (RandomRadius != 0.5f)
+            writer.WriteNumber(nameof(RandomRadius), RandomRadius);
         if (RangeMin != 0)
             writer.WriteNumber(nameof(RangeMin), RangeMin);
         if (RangeMax != 0)

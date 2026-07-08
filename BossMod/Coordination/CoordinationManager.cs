@@ -8,6 +8,9 @@ namespace BossMod.Coordination;
 public static class CoordinationManager
 {
     public static CoordinationPlanDatabase? Database { get; private set; }
+    // the module the live game is running right now; replay windows draw other module instances,
+    // and world-space (3D) overlay markers are only meaningful for the live one
+    public static BossModule? LiveModule { get; private set; }
     private static CoordinationPlanExecution? _exec;
 
     public static void Initialize(string rootPath)
@@ -43,8 +46,9 @@ public static class CoordinationManager
     }
 
     // called once per frame after boss module components have populated hints
-    public static void Apply(BossModule? module, AIHints hints)
+    public static void Apply(BossModule? module, AIHints hints, ActionManagerEx? amex = null)
     {
+        LiveModule = module;
         var config = Service.Config.Get<CoordinationConfig>();
         if (module == null || !config.Enabled)
         {
@@ -67,13 +71,25 @@ public static class CoordinationManager
         var role = roles[PartyState.PlayerSlot];
         if (exec.ActiveMovement(role) is { } active && CoordinationResolve.ResolvePosition(active.Value, module, player.Position) is { } pos)
         {
-            var playerPlan = new PlayerPlan(
-                targetPos: pos,
-                radius: active.Value.Radius,
-                activation: module.WorldState.CurrentTime.AddSeconds(active.ExpireIn),
-                hard: active.Value.Hard,
-                weight: active.Value.Weight);
-            AssignmentHintBridge.Apply(playerPlan, hints);
+            var dest = pos + GetJitter(active.Value);
+            if (active.Value.Teleport)
+            {
+                // snap to the spot while outside the acceptance radius; re-snaps if the anchor moves.
+                // radius floor prevents per-frame TP jitter on moving anchors (boss/party frames)
+                var r = Math.Max(0.5f, active.Value.Radius);
+                if (amex != null && (player.Position - dest).LengthSq() > r * r)
+                    amex.TeleportTo(dest.ToVec3(player.PosRot.Y));
+            }
+            else
+            {
+                var playerPlan = new PlayerPlan(
+                    targetPos: dest,
+                    radius: active.Value.Radius,
+                    activation: module.WorldState.CurrentTime.AddSeconds(active.ExpireIn),
+                    hard: active.Value.Hard,
+                    weight: active.Value.Weight);
+                AssignmentHintBridge.Apply(playerPlan, hints);
+            }
         }
 
         if (exec.ActiveConstraint(role) is { } constraint && CoordinationResolve.ResolveZone(constraint.Value, module, player.Position) is { } zone)
@@ -81,6 +97,25 @@ public static class CoordinationManager
 
         if (config.EnableBossLane)
             ApplyBossLane(module, hints, exec);
+    }
+
+    // random destination offset, rolled ONCE per directive activation (keyed on the value instance) -
+    // a fresh roll each frame would make the pathfinding target dance and the teleport re-snap forever.
+    // uniform over the disc of radius RandomRadius (sqrt-distributed distance)
+    private static CoordinationValue? _jitterSource;
+    private static WDir _jitterOffset;
+
+    private static WDir GetJitter(CoordinationValue v)
+    {
+        if (!v.Randomize)
+            return default;
+        if (!ReferenceEquals(_jitterSource, v))
+        {
+            _jitterSource = v;
+            var dist = Math.Max(0f, v.RandomRadius) * MathF.Sqrt(Random.Shared.NextSingle());
+            _jitterOffset = (Random.Shared.NextSingle() * 360f).Degrees().ToDirection() * dist;
+        }
+        return _jitterOffset;
     }
 
     // boss lane (HoldAt, spec par.5.1): every client computes the intent (feeds Enemy.DesiredPosition/
