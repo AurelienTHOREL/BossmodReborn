@@ -177,7 +177,11 @@ public sealed class ConfigUI : IDisposable
         ( "r", "Opens the replay menu." ),
         ( "r on/off", "Starts/stops recording a replay." ),
         ( "gc", "Triggers the garbage collection." ),
-        ( "cfg", "Lists all configs." )
+        ( "cfg", "Lists all configs." ),
+        ( "toggleanticheat", "Toggles the animation lock anticheat." ),
+        ( "coord", "Opens the coordination plan editor for the active boss module." ),
+        ( "tl", "Opens the fight timeline window for the active or last recorded boss module." ),
+        ( "timeline", "Same as tl." )
     ];
 
     private static void DrawAvailableCommands()
@@ -210,7 +214,7 @@ public sealed class ConfigUI : IDisposable
         ImGui.Separator();
         ImGui.Text("Other commands:");
         ImGui.Separator();
-        for (var i = 0; i < 7; ++i)
+        for (var i = 0; i < _availableOtherCommands.Length; ++i)
         {
             ref readonly var text = ref _availableOtherCommands[i];
             ImGui.Text($"/bmr {text.Item1}: {text.Item2}");
