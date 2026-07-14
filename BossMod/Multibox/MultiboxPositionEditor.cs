@@ -249,13 +249,14 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
         ImGui.SameLine();
         if (ImGui.Button("DE Off"))
             setDiveEndFlags(2);
-        var tpOn = AI.AIManager.Instance?.Controller.UseTeleport == true;
+        var aiMoveCfg = Service.Config.Get<AI.AIConfig>();
+        var tpOn = aiMoveCfg.UseTeleportMovement;
         ImGui.SameLine();
         if (ImGui.Button(tpOn ? "TP Off" : "TP On"))
         {
-            if (AI.AIManager.Instance != null)
-                AI.AIManager.Instance.Controller.UseTeleport = !tpOn;
-            setCommandFlags((byte)(tpOn ? 0x40 : 0x20));
+            aiMoveCfg.UseTeleportMovement = !tpOn;
+            aiMoveCfg.Modified.Fire();
+            setCommandFlags((byte)(tpOn ? 0x40 : 0x20)); // broadcast pulse semantics unchanged (spec)
         }
         ImGui.SameLine();
         if (ImGui.Button("Leave"))
