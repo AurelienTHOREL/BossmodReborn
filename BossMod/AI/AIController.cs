@@ -52,6 +52,7 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
 
         // TODO this checks whether movement keys are pressed, we need a better solution
         var moveRequested = _movement.IsMoveRequested();
+        var castInProgress = player.CastInfo != null && !player.CastInfo.EventHappened;
 
         // teleport mode: replace walk input with a position write. User keyboard input always wins.
         // Gate on the same cast-interruption signal walking uses - it clears at the slidecast window,
@@ -59,15 +60,16 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
         // overrides the cast gate; HoldTeleport (pending zone, not yet imminent) delays for uptime.
         if (UseTeleport)
         {
+            // ForceCancelCast is false in TP mode today (gaze/pyretic disables TP mode), but keep the
+            // cancel path live in case a future branch sets both flags
+            hints.ForceCancelCast |= ForceCancelCast && castInProgress;
             if (NaviTargetPos != null && !moveRequested && (NaviTargetPos.Value - player.Position).LengthSq() > 0.04f
                 && (ForceTeleport || !HoldTeleport && !_amex.MoveMightInterruptCast))
             {
                 _amex.TeleportTo(NaviTargetPos.Value.ToVec3(NaviTargetVertical != null && IsVerticalAllowed ? NaviTargetVertical.Value : player.PosRot.Y));
             }
-            return; // never emit walk input or cast cancels in teleport mode
+            return; // never emit walk input in teleport mode
         }
-
-        var castInProgress = player.CastInfo != null && !player.CastInfo.EventHappened;
         var forbidMovement = moveRequested || !AllowInterruptingCastByMovement && _amex.MoveMightInterruptCast;
         if (NaviTargetPos != null && !forbidMovement && (NaviTargetPos.Value - player.Position).LengthSq() > 0.001f)
         {

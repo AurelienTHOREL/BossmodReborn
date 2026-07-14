@@ -175,7 +175,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                     _pendingDiveEndEnable = true;
                 if ((flags & 2) != 0)
                     _pendingDiveEndDisable = true;
-            });
+            },
+            cmd => _mboxCmdWriter?.WriteCommand(cmd));
         _mboxPositionalTp = new(_ws, _hints, _amex, _mboxConfig);
         _partyRoles = new(_ws);
         _wndBossmod = new(_bossmod, _zonemod);
