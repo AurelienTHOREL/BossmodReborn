@@ -6,7 +6,7 @@ using System.Threading;
 namespace BossMod;
 
 // Alt client TCP reader: connects to main's TCP server and receives MultiboxSyncState
-sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter
+sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter, IMultiboxPlanSyncReader, IMultiboxCmdSyncReader
 {
     private readonly string _address;
     private readonly int _port;
@@ -21,6 +21,8 @@ sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter
     private MultiboxAltReportSlot _pendingReport;
     private int _pendingSlotIndex = -1;
     private bool _hasReport;
+    private string? _pendingPlanJson; // latest-wins, drained by TryRead(out string)
+    private string? _pendingCmd; // latest-wins, drained by TryReadCommand
 
     public TcpSyncClient(string address, int port)
     {
@@ -50,6 +52,26 @@ sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter
 
         _lastSequence = state.FrameSequence;
         return true;
+    }
+
+    public bool TryRead(out string planJson)
+    {
+        lock (_stateLock)
+        {
+            planJson = _pendingPlanJson ?? "";
+            _pendingPlanJson = null;
+        }
+        return planJson.Length != 0;
+    }
+
+    public bool TryReadCommand(out string command)
+    {
+        lock (_stateLock)
+        {
+            command = _pendingCmd ?? "";
+            _pendingCmd = null;
+        }
+        return command.Length != 0;
     }
 
     public void Write(ref MultiboxAltReportSlot slot, int slotIndex)
@@ -128,6 +150,20 @@ sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter
                                     _accumulatedCommandFlags |= state.CommandFlags;
                                     _latestState = state;
                                 }
+                                break;
+                            }
+                            case MultiboxMessageType.CoordinationPlan:
+                            {
+                                var json = Encoding.UTF8.GetString(payloadBuf, 1, (int)payloadLen - 1);
+                                lock (_stateLock)
+                                    _pendingPlanJson = json;
+                                break;
+                            }
+                            case MultiboxMessageType.TextCommand:
+                            {
+                                var command = Encoding.UTF8.GetString(payloadBuf, 1, (int)payloadLen - 1);
+                                lock (_stateLock)
+                                    _pendingCmd = command;
                                 break;
                             }
                         }

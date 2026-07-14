@@ -17,6 +17,7 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
     public List<float> PhaseDurations = [];
     public List<Plan.Entry>[] Movement = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
     public List<Plan.Entry>[] Constraint = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
+    public List<Plan.Entry> Utility = []; // single shared lane: DiveEnd invuln for the whole party
     public List<Plan.Entry> BossLane = []; // single shared lane for the encounter's primary target (HoldAt)
 
     private static List<Plan.Entry>[] MakeLanes()
@@ -32,6 +33,7 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
         PhaseDurations = [.. PhaseDurations],
         Movement = [.. Movement.Select(l => new List<Plan.Entry>([.. l]))],
         Constraint = [.. Constraint.Select(l => new List<Plan.Entry>([.. l]))],
+        Utility = [.. Utility],
         BossLane = [.. BossLane]
     };
 }
@@ -76,6 +78,9 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         if (jdoc.RootElement.TryGetProperty("Boss", out var jboss))
             ReadLaneEntries(jboss, CoordinationLane.Boss, res.BossLane, name, "Boss lane");
 
+        if (jdoc.RootElement.TryGetProperty("Utility", out var jutility))
+            ReadLaneEntries(jutility, CoordinationLane.Utility, res.Utility, name, "Utility lane");
+
         return res;
     }
 
@@ -103,6 +108,7 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         }
         writer.WriteEndObject();
         WriteLane(writer, "Boss", value.BossLane);
+        WriteLane(writer, "Utility", value.Utility);
         writer.WriteEndObject();
     }
 

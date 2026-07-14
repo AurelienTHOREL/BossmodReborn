@@ -55,8 +55,7 @@ public static class CoordinationResolve
         var subjectRole = v.Condition == CoordinationCondition.SelfHasStatus
             ? selfRole
             : (PartyRolesConfig.Assignment)Math.Clamp(v.CondRole, 0, (int)PartyRolesConfig.Assignment.Unassigned - 1);
-        var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
-        var subject = subjectRole < PartyRolesConfig.Assignment.Unassigned && spa.Length > 0 ? module.Raid[spa[(int)subjectRole]] : null;
+        var subject = FindRoleActor(module, subjectRole);
         var has = subject != null && !subject.IsDeadOrDestroyed && subject.FindStatus(v.CondStatus) != null;
         return has != v.CondInvert;
     }
@@ -139,11 +138,20 @@ public static class CoordinationResolve
     {
         if (v.RefParam is < 0 or >= (int)PartyRolesConfig.Assignment.Unassigned)
             return null;
-        var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
+        var actor = FindRoleActor(module, (PartyRolesConfig.Assignment)v.RefParam);
+        return actor == null || actor.IsDeadOrDestroyed ? null : actor.Position + new WDir(v.Offset1, v.Offset2);
+    }
+
+    // party member currently holding a role; null if unassigned, absent (partial party) or invalid
+    private static Actor? FindRoleActor(BossModule module, PartyRolesConfig.Assignment role)
+    {
+        if (role >= PartyRolesConfig.Assignment.Unassigned)
+            return null;
+        var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignmentPartial(module.Raid);
         if (spa.Length == 0)
             return null;
-        var actor = module.Raid[spa[v.RefParam]];
-        return actor == null || actor.IsDeadOrDestroyed ? null : actor.Position + new WDir(v.Offset1, v.Offset2);
+        var slot = spa[(int)role];
+        return slot >= 0 ? module.Raid[slot] : null;
     }
 
     private static WPos? ResolveEnemyByOID(CoordinationValue v, BossModule module, WPos near)

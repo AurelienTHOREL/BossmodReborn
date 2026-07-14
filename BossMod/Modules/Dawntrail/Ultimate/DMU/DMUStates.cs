@@ -618,6 +618,12 @@ sealed class DMUStates : StateMachineBuilder {
     private void Phase1(uint id) {
         Phase1RevoltingRuinIII(id, 10.1f);
         Phase1GravenImage(id + 0x1000, 7.7f);
+    }
+
+    // stack/spread fork target: the rest of P1 lives in a per-variant subsequence (0x10 = stack,
+    // 0x11 = spread), so plans can anchor variant-specific entries to the branch's state ids
+    private void Phase1StackSpreadBranch(uint id) {
+        Phase1GravenImageResolve(id + 0x1000);
         Phase1Gravitas(id + 0x2000, 4.0f);
         Phase1TeleTrouncing(id + 0x3000, 6.8f);
     }
@@ -640,7 +646,17 @@ sealed class DMUStates : StateMachineBuilder {
         ComponentCondition<BlizzardSafeSpots>(id + 0x40, 2.3f, o => o.NumCasts > 0, "Blizzard safe spots")
             .DeactivateOnExit<BlizzardSafeSpots>();
 
-        ComponentCondition<StackSpreadOrbs>(id + 0x40, 0.8f, o => !o.Active, "Stack / Spread")
+        // both icons land before the blizzard resolve, so this dispatches immediately
+        ComponentConditionFork<StackSpreadOrbs, bool>(id + 0x41, 0f,
+            o => o.ResolvedSpread != null, o => o.ResolvedSpread!.Value,
+            new() {
+                [false] = (0x10u, Phase1StackSpreadBranch),
+                [true] = (0x11u, Phase1StackSpreadBranch),
+            }, "Stack or Spread?");
+    }
+
+    void Phase1GravenImageResolve(uint id) {
+        ComponentCondition<StackSpreadOrbs>(id + 0x41, 0.8f, o => !o.Active, "Stack / Spread")
             .DeactivateOnExit<StackSpreadOrbs>()
             .ActivateOnEnter<WaveCannon>()
             .ActivateOnExit<DoubleTroubleTrapKnockback>()

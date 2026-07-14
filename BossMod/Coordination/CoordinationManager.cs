@@ -49,24 +49,31 @@ public static class CoordinationManager
     public static void Apply(BossModule? module, AIHints hints, ActionManagerEx? amex = null)
     {
         LiveModule = module;
+        UpdateDiveEnd(ApplyDirectives(module, hints, amex), amex);
+    }
+
+    // applies the local player's directives to hints; returns the player if a DiveEnd utility
+    // directive is active for them this frame (null on every other path, so the invuln releases)
+    private static Actor? ApplyDirectives(BossModule? module, AIHints hints, ActionManagerEx? amex)
+    {
         var config = Service.Config.Get<CoordinationConfig>();
         if (module == null || !config.Enabled)
         {
             _exec = null;
-            return;
+            return null;
         }
 
         var exec = GetExecution(module);
         if (exec == null)
-            return;
+            return null;
 
-        var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlot(module.Raid);
+        var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlotPartial(module.Raid);
         if (roles.Length == 0)
-            return; // roles unassigned/duplicated; the arena overlay surfaces this
+            return null; // roles unassigned/duplicated; the arena overlay surfaces this
 
         var player = module.Raid[PartyState.PlayerSlot];
         if (player == null || player.IsDead)
-            return;
+            return null;
 
         var role = roles[PartyState.PlayerSlot];
         if (exec.ActiveMovement(role) is { } active && CoordinationResolve.ResolvePosition(active.Value, module, player.Position) is { } pos)
@@ -82,11 +89,16 @@ public static class CoordinationManager
             }
             else
             {
+                var now = module.WorldState.CurrentTime;
+                // safety wins: never *pin* (hard) onto a spot already inside a live mechanic - that
+                // would forbid every cell around it and strand the AI in the AOE. Degrade to a soft
+                // attractor so it keeps dodging and only drifts on-assignment while the spot is safe.
+                var hard = active.Value.Hard && !SpotInLiveForbiddenZone(hints, dest, now);
                 var playerPlan = new PlayerPlan(
                     targetPos: dest,
                     radius: active.Value.Radius,
-                    activation: module.WorldState.CurrentTime.AddSeconds(active.ExpireIn),
-                    hard: active.Value.Hard,
+                    activation: now.AddSeconds(active.ExpireIn),
+                    hard: hard,
                     weight: active.Value.Weight);
                 AssignmentHintBridge.Apply(playerPlan, hints);
             }
@@ -97,6 +109,36 @@ public static class CoordinationManager
 
         if (config.EnableBossLane)
             ApplyBossLane(module, hints, exec);
+
+        return config.EnableDiveEnd && exec.ActiveUtility(role) != null ? player : null;
+    }
+
+    // edge-triggered DiveEnd invuln (same command sequence as the multibox 'mbox de' pulse):
+    // asserted while a utility-lane window is active, released the frame it stops being - including
+    // death, wipe, plan deselection and module teardown, since ApplyDirectives returns null there
+    private static bool _diveEndActive;
+
+    private static void UpdateDiveEnd(Actor? player, ActionManagerEx? amex)
+    {
+        var want = player != null;
+        if (amex == null || want == _diveEndActive)
+            return;
+        _diveEndActive = want;
+        if (want)
+        {
+            if (!amex.BlockTerritoryTransport) // already invulnerable (manual/multibox toggle): don't re-send, but release at window end
+            {
+                amex.BlockTerritoryTransport = true;
+                amex.ExecuteCommandComplexLocation(ExecuteCommandComplexFlag.DiveEnd, new Vector3(player!.PosRot.X, player.PosRot.Y, player.PosRot.Z));
+                Service.Log("[Coordination] DiveEnd invuln enabled by plan");
+            }
+        }
+        else if (amex.BlockTerritoryTransport)
+        {
+            amex.BlockTerritoryTransport = false;
+            amex.ExecuteCommand(201, 0);
+            Service.Log("[Coordination] DiveEnd invuln released by plan");
+        }
     }
 
     // random destination offset, rolled ONCE per directive activation (keyed on the value instance) -
@@ -118,6 +160,18 @@ public static class CoordinationManager
         return _jitterOffset;
     }
 
+    // true if 'p' sits inside a forbidden zone that is already live (or imminent within the
+    // pathfinder's activation cushion) - pinning the player there would trap them in a mechanic.
+    // Apply runs after boss components populate hints, so ForbiddenZones here are the encounter AOEs.
+    private static bool SpotInLiveForbiddenZone(AIHints hints, WPos p, DateTime now)
+    {
+        var cutoff = now.AddSeconds(Pathfinding.NavigationDecision.ActivationTimeCushion);
+        foreach (var (shape, activation, _) in hints.ForbiddenZones)
+            if (activation <= cutoff && shape.Contains(p))
+                return true;
+        return false;
+    }
+
     // boss lane (HoldAt, spec par.5.1): every client computes the intent (feeds Enemy.DesiredPosition/
     // DesiredRotation for the visualizer and overlay), but only the acting tank's client - the player
     // the boss currently targets, or the assigned MT before pull - emits movement hints.
@@ -131,7 +185,7 @@ public static class CoordinationManager
         if (actingSlot < 0)
         {
             // boss target is not a party member (pre-pull, downtime, NPC/pet target): the assigned MT pre-positions
-            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(module.Raid);
+            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignmentPartial(module.Raid);
             actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
         }
         if (actingSlot < 0)

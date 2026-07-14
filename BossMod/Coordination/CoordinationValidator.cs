@@ -15,6 +15,7 @@ public static class CoordinationValidator
             ValidateLane(res, role, "constraint", plan.Constraint[i], ws);
         }
         ValidateBossLane(res, plan.BossLane, ws);
+        ValidateUtilityLane(res, plan.Utility);
         ValidateCrossLaneConflicts(res, plan);
         return res;
     }
@@ -76,8 +77,8 @@ public static class CoordinationValidator
                     break;
             }
 
-            if (v.Option.IsMovement() && v.Hard && v.Radius <= 0)
-                res.Add($"{role} {laneName}: hard entry with non-positive acceptance radius");
+            if (v.Option.IsMovement() && v.Hard && v.Radius < Assignments.AssignmentHintBridge.MinHardRadiusFallback)
+                res.Add($"{role} {laneName}: hard entry radius {v.Radius:f2} is below the pathfinder grid ({Assignments.AssignmentHintBridge.MinHardRadiusFallback:f1}) and will be floored");
 
             if (v.Option.IsConstraint())
             {
@@ -152,6 +153,35 @@ public static class CoordinationValidator
                     break;
                 }
         }
+    }
+
+    // shared party-wide DiveEnd lane: no position/zone to validate, only the condition gate,
+    // overlap ambiguity and the runtime config switch
+    private static void ValidateUtilityLane(List<string> res, List<Plan.Entry> lane)
+    {
+        var anyEnabled = false;
+        for (var i = 0; i < lane.Count; ++i)
+        {
+            var e = lane[i];
+            if (e.Disabled || e.Value is not CoordinationValue v || v.Option == CoordinationDirective.Disabled)
+                continue;
+            anyEnabled = true;
+
+            if (v.Condition != CoordinationCondition.None && v.CondStatus == 0)
+                res.Add("Invuln lane: conditioned entry has no status id set");
+
+            for (var j = i + 1; j < lane.Count; ++j)
+                if (!lane[j].Disabled && Overlaps(e, lane[j])
+                    && v.Condition == CoordinationCondition.None
+                    && lane[j].Value is CoordinationValue v2 && v2.Condition == CoordinationCondition.None)
+                {
+                    res.Add("Invuln lane: overlapping unconditioned entries (latest-start-wins applies)");
+                    break;
+                }
+        }
+
+        if (anyEnabled && !Service.Config.Get<CoordinationConfig>().EnableDiveEnd)
+            res.Add("Plan has DiveEnd entries, but the DiveEnd invuln lane is disabled in the coordination config");
     }
 
     // conservative same-state overlap check; entries on different states are not compared

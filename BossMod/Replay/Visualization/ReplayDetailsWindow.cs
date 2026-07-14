@@ -137,6 +137,17 @@ sealed class ReplayDetailsWindow : UIWindow
                     _mgr.ActiveModule.Arena.AddLine(from, to, (col & 0xffffff) | 0x80000000);
                     _mgr.ActiveModule.Arena.AddCircle(to, 0.5f, (col & 0xffffff) | 0x80000000);
                 }
+
+                _pfVisu ??= new(_hints, _mgr.WorldState, pc, _pfTargetRadius, _pfCushion);
+                var navi = _pfVisu.GetNavigationDecision();
+                if (navi.Destination is { } naviDest)
+                {
+                    DrawPathfindingArrow(_mgr.ActiveModule.Arena, pc.Position, naviDest);
+                    if (navi.NextWaypoint is { } naviNext)
+                    {
+                        DrawPathfindingArrow(_mgr.ActiveModule.Arena, naviDest, naviNext);
+                    }
+                }
             }
 
             var compListSb = new System.Text.StringBuilder();
@@ -281,6 +292,22 @@ sealed class ReplayDetailsWindow : UIWindow
             }
             _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _player.WorldState, module);
         }
+    }
+
+    // line with a filled triangle head at 'to', showing the pathfinding movement decision
+    private static void DrawPathfindingArrow(MiniArena arena, WPos from, WPos to)
+    {
+        var dir = to - from;
+        var len = dir.Length();
+        if (len < 0.1f)
+        {
+            return;
+        }
+
+        dir /= len;
+        var head = to - 0.8f * dir;
+        arena.AddLine(from, head, Colors.Safe, 2f);
+        arena.AddTriangleFilled(to, head + 0.4f * dir.OrthoL(), head + 0.4f * dir.OrthoR(), Colors.Safe);
     }
 
     private void DrawControlRow()

@@ -12,6 +12,7 @@ public sealed class CoordinationPlanExecution
     private readonly PlanExecution _timeline;
     private readonly List<PlanExecution.EntryData>[] _movement = new List<PlanExecution.EntryData>[CoordinationPlan.NumRoles];
     private readonly List<PlanExecution.EntryData>[] _constraint = new List<PlanExecution.EntryData>[CoordinationPlan.NumRoles];
+    private readonly List<PlanExecution.EntryData> _utility;
     private readonly List<PlanExecution.EntryData> _boss;
 
     public CoordinationPlanExecution(BossModule module, CoordinationPlan? plan)
@@ -24,6 +25,7 @@ public sealed class CoordinationPlanExecution
             _movement[i] = plan != null ? _timeline.BuildEntries(plan.Movement[i]) : [];
             _constraint[i] = plan != null ? _timeline.BuildEntries(plan.Constraint[i]) : [];
         }
+        _utility = plan != null ? _timeline.BuildEntries(plan.Utility) : [];
         _boss = plan != null ? _timeline.BuildEntries(plan.BossLane) : [];
     }
 
@@ -35,6 +37,12 @@ public sealed class CoordinationPlanExecution
     // active constraint directive for a role (KeepIn/KeepOut), plus seconds until its window ends
     public (CoordinationValue Value, float ExpireIn)? ActiveConstraint(PartyRolesConfig.Assignment role)
         => role < PartyRolesConfig.Assignment.Unassigned ? ActiveIn(_constraint[(int)role], static d => d.IsConstraint(), role) : null;
+
+    // active utility directive (DiveEnd) from the shared party-wide lane, plus seconds until its
+    // window ends; conditions evaluate against the querying client's own role, so a status-gated
+    // entry can still apply to only part of the party
+    public (CoordinationValue Value, float ExpireIn)? ActiveUtility(PartyRolesConfig.Assignment role)
+        => role < PartyRolesConfig.Assignment.Unassigned ? ActiveIn(_utility, static d => d.IsUtility(), role) : null;
 
     // active boss directive (HoldAt), plus seconds until its window ends; "self" for conditions = the assigned MT
     public (CoordinationValue Value, float ExpireIn)? ActiveBoss() => ActiveIn(_boss, static d => d.IsBoss(), PartyRolesConfig.Assignment.MT);

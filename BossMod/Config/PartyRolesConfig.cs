@@ -66,6 +66,60 @@ public class PartyRolesConfig : ConfigNode
         return res;
     }
 
+    // relaxed variant for partial parties (solo/light-party testing): empty slots and NPCs (no
+    // content id) simply stay unassigned; real members must still hold pairwise-unique roles.
+    // returns [] if any real member is unassigned or a role is duplicated
+    public Assignment[] AssignmentsPerSlotPartial(PartyState party)
+    {
+        var counts = new int[(int)Assignment.Unassigned];
+        var res = Utils.MakeArray(PartyState.MaxPartySize, Assignment.Unassigned);
+        var anyAssigned = false;
+        for (var i = 0; i < PartyState.MaxPartySize; ++i)
+        {
+            ref var m = ref party.Members[i];
+            if (!m.IsValid() || m.ContentId == 0)
+            {
+                continue;
+            }
+
+            var r = this[m.ContentId];
+            if (r == Assignment.Unassigned)
+            {
+                return [];
+            }
+
+            if (counts[(int)r]++ > 0)
+            {
+                return [];
+            }
+
+            res[i] = r;
+            anyAssigned = true;
+        }
+        return anyAssigned ? res : [];
+    }
+
+    // relaxed variant of SlotsPerAssignment: -1 for roles nobody in the current party holds;
+    // [] if the assignments are invalid (see AssignmentsPerSlotPartial)
+    public int[] SlotsPerAssignmentPartial(PartyState party)
+    {
+        var assignments = AssignmentsPerSlotPartial(party);
+        if (assignments.Length == 0)
+        {
+            return [];
+        }
+
+        var res = Utils.MakeArray((int)Assignment.Unassigned, -1);
+        for (var i = 0; i < assignments.Length; ++i)
+        {
+            if (assignments[i] != Assignment.Unassigned)
+            {
+                res[(int)assignments[i]] = i;
+            }
+        }
+        return res;
+    }
+
     // return array of effective roles per party slot
     public Role[] EffectiveRolePerSlot(PartyState party)
     {

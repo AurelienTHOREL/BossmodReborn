@@ -14,6 +14,7 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
     {
         CoordinationLane.Movement => new CoordinationValue() { Option = CoordinationDirective.GoTo },
         CoordinationLane.Constraint => new CoordinationValue() { Option = CoordinationDirective.KeepIn },
+        CoordinationLane.Utility => new CoordinationValue() { Option = CoordinationDirective.DiveEnd },
         // HoldAt tolerance is floored to 1 at resolve time; the tight movement default (0.01) would just trip the validator
         _ => new CoordinationValue() { Option = CoordinationDirective.HoldAt, Radius = 2f },
     };
@@ -30,6 +31,7 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
                 CoordinationDirective.KeepIn => Timeline.Colors.PlannerWindow[3 % Timeline.Colors.PlannerWindow.Length],
                 CoordinationDirective.KeepOut => Timeline.Colors.PlannerWindow[4 % Timeline.Colors.PlannerWindow.Length],
                 CoordinationDirective.HoldAt => Timeline.Colors.PlannerWindow[5 % Timeline.Colors.PlannerWindow.Length],
+                CoordinationDirective.DiveEnd => Timeline.Colors.PlannerWindow[6 % Timeline.Colors.PlannerWindow.Length],
                 _ => Timeline.Colors.PlannerFallback
             };
             e.EffectLength = 0;

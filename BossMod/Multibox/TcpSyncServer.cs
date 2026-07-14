@@ -10,10 +10,17 @@ namespace BossMod;
 // wakes a background sender thread, which handles all blocking socket I/O off the UI thread.
 // Latest-wins semantics — if the sender is slower than the producer, intermediate frames are
 // dropped (safe for state sync since only the newest frame matters).
-sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader
+sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMultiboxPlanSyncWriter, IMultiboxCmdSyncWriter
 {
+    private sealed class ClientEntry(TcpClient client, long cmdVersion)
+    {
+        public readonly TcpClient Client = client;
+        public long SentPlanVersion; // last plan version delivered to this client (0 = none)
+        public long SentCmdVersion = cmdVersion; // starts at current version: late joiners never replay old commands
+    }
+
     private readonly TcpListener _listener;
-    private readonly List<TcpClient> _clients = [];
+    private readonly List<ClientEntry> _clients = [];
     private readonly CancellationTokenSource _cts = new();
     private readonly Thread _acceptThread;
     private readonly Thread _senderThread;
@@ -28,6 +35,14 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader
     private long _lastSendTicks;
     private readonly object _reportLock = new();
     private MultiboxAltReport _altReport;
+    // Latest coordination plan message (framed: length prefix + type byte + utf8 json).
+    // Versioned so the sender delivers it once per client, including clients that connect later.
+    private byte[]? _latestPlanMessage;
+    private long _planVersion;
+    // Latest one-shot text command (same framing). Versioned so the sender delivers it once per
+    // client, but unlike the plan it is never delivered to clients that connect after it was sent.
+    private byte[]? _latestCmdMessage;
+    private long _cmdVersion;
 
     public event Action<TcpClient>? OnClientConnected;
 
@@ -69,6 +84,50 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader
         _latestReady.Set();
     }
 
+    // Called from the main (UI) thread when a coordination plan should be pushed to alts.
+    public void Write(string planJson)
+    {
+        // The client parses a payload of exactly MultiboxSyncState.TotalSize bytes as a legacy
+        // raw state frame; pad the json so a typed message can never collide with that size.
+        if (1 + Encoding.UTF8.GetByteCount(planJson) == MultiboxSyncState.TotalSize)
+            planJson += " ";
+
+        var payload = Encoding.UTF8.GetBytes(planJson);
+        var message = new byte[4 + 1 + payload.Length];
+        BitConverter.TryWriteBytes(message.AsSpan(0, 4), (uint)(1 + payload.Length));
+        message[4] = MultiboxMessageType.CoordinationPlan;
+        payload.CopyTo(message.AsSpan(5));
+
+        lock (_latestLock)
+        {
+            _latestPlanMessage = message;
+            ++_planVersion;
+        }
+        _latestReady.Set();
+    }
+
+    // Called from the main (UI) thread when a one-shot text command should be executed on alts.
+    public void WriteCommand(string command)
+    {
+        // Same padding guard as plans: a payload of exactly MultiboxSyncState.TotalSize bytes
+        // would be parsed by the client as a legacy raw state frame.
+        if (1 + Encoding.UTF8.GetByteCount(command) == MultiboxSyncState.TotalSize)
+            command += " ";
+
+        var payload = Encoding.UTF8.GetBytes(command);
+        var message = new byte[4 + 1 + payload.Length];
+        BitConverter.TryWriteBytes(message.AsSpan(0, 4), (uint)(1 + payload.Length));
+        message[4] = MultiboxMessageType.TextCommand;
+        payload.CopyTo(message.AsSpan(5));
+
+        lock (_latestLock)
+        {
+            _latestCmdMessage = message;
+            ++_cmdVersion;
+        }
+        _latestReady.Set();
+    }
+
     private void SenderLoop()
     {
         while (!_cts.IsCancellationRequested)
@@ -97,31 +156,54 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader
             }
 
             // Drain latest state atomically into our sender-owned buffer
+            bool sendState;
+            byte[]? planMessage;
+            long planVersion;
+            byte[]? cmdMessage;
+            long cmdVersion;
             lock (_latestLock)
             {
-                if (!_latestDirty)
+                sendState = _latestDirty;
+                if (sendState)
                 {
-                    _latestReady.Reset();
-                    continue;
+                    _latestBuffer.AsSpan().CopyTo(_sendBuffer);
+                    _latestDirty = false;
                 }
-                _latestBuffer.AsSpan().CopyTo(_sendBuffer);
-                _latestDirty = false;
+                planMessage = _latestPlanMessage;
+                planVersion = _planVersion;
+                cmdMessage = _latestCmdMessage;
+                cmdVersion = _cmdVersion;
                 _latestReady.Reset();
             }
+            if (!sendState && planMessage == null && cmdMessage == null)
+                continue;
 
             lock (_clients)
             {
                 for (var i = _clients.Count - 1; i >= 0; --i)
                 {
+                    var entry = _clients[i];
                     try
                     {
-                        _clients[i].GetStream().Write(_sendBuffer);
+                        var stream = entry.Client.GetStream();
+                        if (sendState)
+                            stream.Write(_sendBuffer);
+                        if (planMessage != null && entry.SentPlanVersion != planVersion)
+                        {
+                            stream.Write(planMessage);
+                            entry.SentPlanVersion = planVersion;
+                        }
+                        if (cmdMessage != null && entry.SentCmdVersion != cmdVersion)
+                        {
+                            stream.Write(cmdMessage);
+                            entry.SentCmdVersion = cmdVersion;
+                        }
                         // Non-blocking read of alt reports from this client
-                        ReadAltReport(_clients[i]);
+                        ReadAltReport(entry.Client);
                     }
                     catch
                     {
-                        try { _clients[i].Dispose(); } catch { }
+                        try { entry.Client.Dispose(); } catch { }
                         _clients.RemoveAt(i);
                     }
                 }
@@ -186,7 +268,7 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader
         {
             foreach (var c in _clients)
             {
-                try { c.Dispose(); } catch { }
+                try { c.Client.Dispose(); } catch { }
             }
             _clients.Clear();
         }
@@ -207,8 +289,12 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader
                 var client = _listener.AcceptTcpClient();
                 client.NoDelay = true;
                 client.SendTimeout = 10; // ms — drop frame rather than stall UI thread
+                long cmdVersion;
+                lock (_latestLock)
+                    cmdVersion = _cmdVersion;
                 lock (_clients)
-                    _clients.Add(client);
+                    _clients.Add(new(client, cmdVersion));
+                _latestReady.Set(); // wake the sender so a pending plan message reaches the new client
                 OnClientConnected?.Invoke(client);
                 Service.Log($"[MultiboxSync] TCP client connected: {client.Client.RemoteEndPoint}");
             }

@@ -170,6 +170,13 @@ public sealed class AIHintsVisualizer(AIHints hints, WorldState ws, Actor player
         };
     }
 
+    // build the pathfind map/decision if not done yet this frame and return the result
+    public NavigationDecision GetNavigationDecision()
+    {
+        _pathfindVisualizer ??= BuildPathfindingVisualizer();
+        return _navi;
+    }
+
     private MapVisualizer BuildZoneVisualizer(ShapeDistance shape)
     {
         var map = new Map();

@@ -47,6 +47,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private IMultiboxSyncReader? _mboxReader;
     private IMultiboxAltReportReader? _mboxAltReportReader;
     private IMultiboxAltReportWriter? _mboxAltReportWriter;
+    private IMultiboxPlanSyncWriter? _mboxPlanWriter;
+    private IMultiboxPlanSyncReader? _mboxPlanReader;
+    private IMultiboxCmdSyncWriter? _mboxCmdWriter;
+    private IMultiboxCmdSyncReader? _mboxCmdReader;
+    private EventSubscription? _mboxPlanModifiedSub;
+    private EventSubscription? _mboxPlanListSub;
     private MultiboxAltReport _altReport;
     private MultiboxPositionEditor _mboxPosEditor = null!;
     private MultiboxPositionalTp _mboxPositionalTp = null!;
@@ -206,12 +212,22 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _wndBossmod.Dispose();
         _mboxPosEditor.Dispose();
         _configUI.Dispose();
+        _mboxPlanModifiedSub?.Dispose();
+        _mboxPlanListSub?.Dispose();
         _mboxWriter?.Dispose();
         _mboxReader?.Dispose();
         if (_mboxAltReportReader is IDisposable altReader && altReader != _mboxWriter as IDisposable)
             altReader.Dispose();
         if (_mboxAltReportWriter is IDisposable altWriter && altWriter != _mboxReader as IDisposable)
             altWriter.Dispose();
+        if (_mboxPlanWriter is IDisposable planWriter && planWriter != _mboxWriter as IDisposable)
+            planWriter.Dispose();
+        if (_mboxPlanReader is IDisposable planReader && planReader != _mboxReader as IDisposable)
+            planReader.Dispose();
+        if (_mboxCmdWriter is IDisposable cmdWriter && cmdWriter != _mboxWriter as IDisposable)
+            cmdWriter.Dispose();
+        if (_mboxCmdReader is IDisposable cmdReader && cmdReader != _mboxReader as IDisposable)
+            cmdReader.Dispose();
         _partyRoles.Dispose();
         _mbox.Dispose();
         _dtr.Dispose();
@@ -702,6 +718,32 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 _mboxState.CommandFlags |= 4;
                 Service.ChatGui.Print($"[BMR] Multibox: sent preset sync pulse ({_rotation.Preset?.Name ?? "none"}).");
                 break;
+            case "SYNCPLAN":
+                if (_mboxConfig.Role != MultiboxRole.Main)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox sync commands are only available on Main.");
+                    return;
+                }
+                if (_mboxPlanWriter == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: plan sync transport not initialized.");
+                    return;
+                }
+                var syncPlanModule = _bossmod.ActiveModule;
+                if (syncPlanModule == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: enter the encounter first (no active boss module).");
+                    return;
+                }
+                var syncPlan = Coordination.CoordinationManager.SelectedPlan(syncPlanModule.GetType());
+                if (syncPlan == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: no coordination plan selected for this encounter.");
+                    return;
+                }
+                _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(syncPlan));
+                Service.ChatGui.Print($"[BMR] Multibox: coordination plan '{syncPlan.Name}' pushed to alts.");
+                break;
             case "POSITIONS":
                 if (split.Length > 2)
                 {
@@ -771,6 +813,31 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 _mboxState.CommandFlags |= 0x20;
                 Service.ChatGui.Print("[BMR] Multibox: TP-to-main pulse sent to all alts.");
                 break;
+            case "CMD":
+                if (_mboxConfig.Role != MultiboxRole.Main)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox sync commands are only available on Main.");
+                    return;
+                }
+                if (_mboxCmdWriter == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: command sync transport not initialized.");
+                    return;
+                }
+                if (split.Length < 3 || !split[2].StartsWith('/'))
+                {
+                    Service.ChatGui.Print("[BMR] Usage: /bmr mbox cmd /<command>, eg. /bmr mbox cmd /echo hello.");
+                    return;
+                }
+                var altCommand = string.Join(' ', split, 2, split.Length - 2);
+                if (Encoding.UTF8.GetByteCount(altCommand) > MaxAltCommandBytes)
+                {
+                    Service.ChatGui.Print($"[BMR] Multibox: command too long (max {MaxAltCommandBytes} bytes).");
+                    return;
+                }
+                _mboxCmdWriter.WriteCommand(altCommand);
+                Service.ChatGui.Print($"[BMR] Multibox: sent '{altCommand}' to alts.");
+                break;
             case "CLEAR":
                 _mboxPosEditor.ClearAllPositions();
                 Service.ChatGui.Print("[BMR] Multibox: cleared all position overrides.");
@@ -784,9 +851,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
                     Service.ChatGui.Print($"[BMR] MMF group: {_mboxConfig.SyncGroupName}");
                 Service.ChatGui.Print($"[BMR] Position sync: {(_mboxConfig.SyncPositionOverrides ? "on" : "off")}");
                 Service.ChatGui.Print($"[BMR] DiveEnd sync: {(_mboxConfig.SyncDiveEndInvuln ? "on" : "off")}");
+                Service.ChatGui.Print($"[BMR] Coordination plan sync: {(_mboxConfig.SyncCoordinationPlans ? "on" : "off")}");
                 break;
             default:
-                Service.ChatGui.Print($"[BMR] Unknown mbox command: {split[1]}. Use: ui, syncai, syncpreset, positions, diveend, de, tp, clear, status.");
+                Service.ChatGui.Print($"[BMR] Unknown mbox command: {split[1]}. Use: ui, syncai, syncpreset, syncplan, positions, diveend, de, tp, cmd, clear, status.");
                 break;
         }
     }
@@ -811,6 +879,25 @@ public sealed class Plugin : IAsyncDalamudPlugin
             _amex.ExecuteCommand(201, 0);
             Service.Log("[MultiboxSync] Disabled DiveEnd invuln on alt");
         }
+    }
+
+    internal const int MaxAltCommandBytes = 500; // game chat input limit
+
+    internal static unsafe void ExecuteTextCommand(string command)
+    {
+        // only accept single-line slash commands so a corrupt/malicious payload can never post plain chat
+        if (!command.StartsWith('/') || command.Contains('\n') || command.Contains('\r') || Encoding.UTF8.GetByteCount(command) > MaxAltCommandBytes)
+        {
+            Service.Log($"[MultiboxSync] Rejected text command: '{command}'");
+            return;
+        }
+        var uiModule = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance()->GetUIModule();
+        if (uiModule == null)
+            return;
+        var str = FFXIVClientStructs.FFXIV.Client.System.String.Utf8String.FromString(command);
+        uiModule->ProcessChatBoxEntry(str);
+        str->Dtor(true);
+        Service.Log($"[MultiboxSync] Executed text command: {command}");
     }
 
     internal static unsafe void ExecuteGameMacro(int number)
@@ -855,11 +942,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         var server = new TcpSyncServer(_mboxConfig.TcpAddress, _mboxConfig.TcpPort);
                         _mboxWriter = server;
                         _mboxAltReportReader = server;
+                        _mboxPlanWriter = server;
+                        _mboxCmdWriter = server;
                     }
                     else
                     {
                         _mboxWriter = new MultiboxSyncWriter(_mboxConfig.SyncGroupName);
                         _mboxAltReportReader = new MultiboxAltReportReader(_mboxConfig.SyncGroupName);
+                        _mboxPlanWriter = new MultiboxPlanSyncWriter(_mboxConfig.SyncGroupName);
+                        _mboxCmdWriter = new MultiboxCmdSyncWriter(_mboxConfig.SyncGroupName);
                     }
                     break;
                 case MultiboxRole.Alt:
@@ -868,11 +959,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         var client = new TcpSyncClient(_mboxConfig.TcpAddress, _mboxConfig.TcpPort);
                         _mboxReader = client;
                         _mboxAltReportWriter = client;
+                        _mboxPlanReader = client;
+                        _mboxCmdReader = client;
                     }
                     else
                     {
                         _mboxReader = new MultiboxSyncReader(_mboxConfig.SyncGroupName);
                         _mboxAltReportWriter = new MultiboxAltReportWriter(_mboxConfig.SyncGroupName);
+                        _mboxPlanReader = new MultiboxPlanSyncReader(_mboxConfig.SyncGroupName);
+                        _mboxCmdReader = new MultiboxCmdSyncReader(_mboxConfig.SyncGroupName);
                     }
                     break;
             }
@@ -881,12 +976,48 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             Service.Log($"[MultiboxSync] Failed to initialize: {ex.Message}");
         }
+
+        // Main auto-pushes the selected coordination plan whenever it is saved (editor) or the
+        // selection changes (popup/command); alts consume it in UpdateMultiboxSyncAlt
+        var coordDB = Coordination.CoordinationManager.Database;
+        if (_mboxPlanWriter != null && coordDB != null)
+        {
+            _mboxPlanModifiedSub = coordDB.PlanModified.Subscribe((_, modified) =>
+            {
+                if (modified != null)
+                    SendCoordinationPlanToAlts(modified.Encounter);
+            });
+            _mboxPlanListSub = coordDB.ListModified.Subscribe(SendCoordinationPlanToAlts);
+        }
+    }
+
+    private void SendCoordinationPlanToAlts(Type encounter)
+    {
+        if (!_mboxConfig.SyncCoordinationPlans || _mboxPlanWriter == null)
+            return;
+        var plan = Coordination.CoordinationManager.SelectedPlan(encounter);
+        if (plan == null)
+            return;
+        _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(plan));
+        Service.Log($"[MultiboxSync] Coordination plan '{plan.Name}' pushed to alts");
     }
 
     private void UpdateMultiboxSyncAlt()
     {
         if (_mboxConfig.Role != MultiboxRole.Alt || _mboxReader == null)
             return;
+
+        // plan sync is independent of the per-frame state stream — consume it before the stale-frame early-out
+        if (_mboxConfig.SyncCoordinationPlans && _mboxPlanReader?.TryRead(out var planJson) == true)
+        {
+            var planName = Coordination.CoordinationPlanSync.Apply(planJson);
+            if (planName != null)
+                Service.Log($"[MultiboxSync] Coordination plan sync: applied '{planName}'");
+        }
+
+        // one-shot text command channel — also independent of the per-frame state stream
+        if (_mboxCmdReader?.TryReadCommand(out var altCommand) == true)
+            ExecuteTextCommand(altCommand);
 
         if (!_mboxReader.TryRead(out var state))
             return;

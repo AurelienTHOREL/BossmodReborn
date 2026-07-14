@@ -118,6 +118,10 @@ class StackSpreadOrbs(BossModule module) : Components.UniformStackSpread(module,
     private bool? spread = null;
     private IconID? iconID = null;
 
+    // actual behavior after applying the FireRing inversion; null until both icons are seen
+    public bool? ResolvedSpread => spread == null || iconID == null ? null
+        : iconID == IconID.FireRingBlueOrb ? spread : !spread;
+
     public override void OnEventCast(Actor caster, ActorCastEvent spell)
     {
         if (spell.Action.ID is ((uint)AID.FlagrantFireIIIStack) or ((uint)AID.FlagrantFireIIISpread))

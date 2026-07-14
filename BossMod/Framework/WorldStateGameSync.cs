@@ -68,7 +68,7 @@ sealed class WorldStateGameSync : IDisposable
     private readonly Hook<ProcessMapEffectNDelegate> _processMapEffect2Hook;
     private readonly Hook<ProcessMapEffectNDelegate> _processMapEffect3Hook;
 
-    public unsafe delegate byte ProcessLegacyMapEffectDelegate(EventFramework* fwk, EventId eventId, byte seq, byte unk, void* data, ulong length);
+    public unsafe delegate void ProcessLegacyMapEffectDelegate(EventFramework* fwk, EventId eventId, byte seq, byte unk, byte* data, ulong length);
     private readonly Hook<ProcessLegacyMapEffectDelegate> _processLegacyMapEffectHook;
 
     private unsafe delegate void ProcessPacketRSVDataDelegate(byte* packet);
@@ -1355,11 +1355,10 @@ sealed class WorldStateGameSync : IDisposable
         }
     }
 
-    private unsafe byte ProcessLegacyMapEffectDetour(EventFramework* fwk, EventId eventId, byte seq, byte unk, void* data, ulong length)
+    private unsafe void ProcessLegacyMapEffectDetour(EventFramework* fwk, EventId eventId, byte seq, byte unk, byte* data, ulong length)
     {
-        var res = _processLegacyMapEffectHook.Original(fwk, eventId, seq, unk, data, length);
+        _processLegacyMapEffectHook.Original(fwk, eventId, seq, unk, data, length);
         _globalOps.Add(new WorldState.OpLegacyMapEffect(seq, unk, new Span<byte>(data, (int)length).ToArray()));
-        return res;
     }
 
     private unsafe void InventoryAckDetour(InventoryManager* mgr, uint a1, void* a2)

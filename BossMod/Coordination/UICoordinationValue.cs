@@ -8,16 +8,22 @@ public static class UICoordinationValue
 {
     public static List<string> Preview(CoordinationValue v)
     {
-        List<string> res = [
-            $"Directive: {v.Option}",
-            $"Position: {DescribeRef(v)}",
-            v.Option.IsConstraint()
-                ? $"Zone: {DescribeZone(v)}"
-                : v.Option.IsBoss()
-                    ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
-                    : $"Mode: {(v.Hard ? "hard" : $"soft, weight {v.Weight:f1}")}, radius {v.Radius:f2}{(v.Teleport ? ", teleport" : "")}{(v.Randomize ? $", random ±{v.RandomRadius:f2}" : "")}",
-            $"Comment: {v.Comment}"
-        ];
+        List<string> res = v.Option.IsUtility()
+            ? [
+                $"Directive: {v.Option}",
+                "Effect: DiveEnd invuln while the window is active",
+                $"Comment: {v.Comment}"
+            ]
+            : [
+                $"Directive: {v.Option}",
+                $"Position: {DescribeRef(v)}",
+                v.Option.IsConstraint()
+                    ? $"Zone: {DescribeZone(v)}"
+                    : v.Option.IsBoss()
+                        ? $"Boss: tolerance {v.Radius:f1}, facing {(float.IsNaN(v.FacingDeg) ? "keep current" : $"{v.FacingDeg:f0}°")}"
+                        : $"Mode: {(v.Hard ? "hard" : $"soft, weight {v.Weight:f1}")}, radius {v.Radius:f2}{(v.Teleport ? ", teleport" : "")}{(v.Randomize ? $", random ±{v.RandomRadius:f2}" : "")}",
+                $"Comment: {v.Comment}"
+            ];
         if (v.Condition != CoordinationCondition.None)
             res.Insert(1, $"Condition: {DescribeCondition(v)}");
         return res;
@@ -61,6 +67,12 @@ public static class UICoordinationValue
         var modified = UICombo.Enum("Directive", ref v.Option, filter: d => d == CoordinationDirective.Disabled || d.IsValidFor(lane));
         if (v.Option == CoordinationDirective.Disabled)
             return modified;
+
+        if (v.Option.IsUtility()) // no position/zone: invuln is asserted for the window, only the condition gate and comment apply
+        {
+            ImGui.TextUnformatted("DiveEnd invuln: enabled when the window starts, released when it ends");
+            return modified | DrawConditionAndComment(v, moduleInfo);
+        }
 
         modified |= UICombo.Enum("Position reference", ref v.Ref);
         using (ImRaii.PushIndent())
@@ -175,9 +187,14 @@ public static class UICoordinationValue
                 modified |= ImGui.DragFloat("Max random offset", ref v.RandomRadius, 0.05f, 0.05f, 2f);
         }
 
+        return modified | DrawConditionAndComment(v, moduleInfo);
+    }
+
+    private static bool DrawConditionAndComment(CoordinationValue v, BossModuleRegistry.Info? moduleInfo)
+    {
         // condition gate: while false the entry is inert, and an overlapping unconditioned entry
         // in the same lane (considered after conditioned ones) acts as the "else" branch
-        modified |= UICombo.Enum("Condition", ref v.Condition);
+        var modified = UICombo.Enum("Condition", ref v.Condition);
         if (v.Condition != CoordinationCondition.None)
         {
             using (ImRaii.PushIndent())

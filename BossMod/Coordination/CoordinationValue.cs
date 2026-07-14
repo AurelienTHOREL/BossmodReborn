@@ -13,14 +13,16 @@ public enum CoordinationDirective
     KeepIn,        // constraint lane: confined to sector∩annulus around the anchor
     KeepOut,       // constraint lane: forbidden to enter that region
     HoldAt,        // boss lane: boss should stand at the resolved point, optionally facing FacingDeg
+    DiveEnd,       // utility lane: DiveEnd invuln active while the window is (enabled on entry, released on exit)
 }
 
-// which lane an entry lives in (Movement/Constraint are per-role; Boss is a single shared lane)
+// which lane an entry lives in (Movement/Constraint are per-role; Boss and Utility are single shared lanes)
 public enum CoordinationLane
 {
     Movement,
     Constraint,
     Boss,
+    Utility,
 }
 
 public static class CoordinationDirectives
@@ -28,10 +30,12 @@ public static class CoordinationDirectives
     public static bool IsMovement(this CoordinationDirective d) => d is CoordinationDirective.GoTo or CoordinationDirective.Drop or CoordinationDirective.KnockbackSpot;
     public static bool IsConstraint(this CoordinationDirective d) => d is CoordinationDirective.KeepIn or CoordinationDirective.KeepOut;
     public static bool IsBoss(this CoordinationDirective d) => d is CoordinationDirective.HoldAt;
+    public static bool IsUtility(this CoordinationDirective d) => d is CoordinationDirective.DiveEnd;
     public static bool IsValidFor(this CoordinationDirective d, CoordinationLane lane) => lane switch
     {
         CoordinationLane.Movement => d.IsMovement(),
         CoordinationLane.Constraint => d.IsConstraint(),
+        CoordinationLane.Utility => d.IsUtility(),
         _ => d.IsBoss(),
     };
 }

@@ -18,6 +18,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
     private readonly List<int> _phaseBranches;
     private readonly ColumnPlannerTrackCoordination[] _colsMovement = new ColumnPlannerTrackCoordination[CoordinationPlan.NumRoles];
     private readonly ColumnPlannerTrackCoordination[] _colsConstraint = new ColumnPlannerTrackCoordination[CoordinationPlan.NumRoles];
+    private readonly ColumnPlannerTrackCoordination _colUtility;
     private readonly ColumnPlannerTrackCoordination _colBoss;
     private readonly float _trackWidth = 50f * ImGuiHelpers.GlobalScale;
 
@@ -47,10 +48,13 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             ccol.StampRoles = (elem, mask) => Stamp(CoordinationLane.Constraint, lane, elem, mask);
             _colsConstraint[i] = ccol;
         }
+        _colUtility = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, "Invuln", CoordinationLane.Utility, moduleInfo));
+        _colUtility.Width = _trackWidth;
+        _colUtility.NotifyModified = OnUtilityModified;
         _colBoss = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, "Boss", CoordinationLane.Boss, moduleInfo));
         _colBoss.Width = _trackWidth;
         _colBoss.NotifyModified = OnBossModified;
-        // no StampRoles: the boss lane is shared, copying it to role lanes makes no sense
+        // no StampRoles on the utility/boss lanes: they are shared, copying to role lanes makes no sense
         SyncCreateImport();
     }
 
@@ -87,6 +91,10 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
                     if (ImGui.Checkbox($"{role} zone", ref cv))
                         _colsConstraint[i].Width = cv ? _trackWidth : 0;
                 }
+                var uv = _colUtility.Width > 0;
+                if (ImGui.Checkbox("Invuln (party)", ref uv))
+                    _colUtility.Width = uv ? _trackWidth : 0;
+                ImGui.SameLine();
                 var bv = _colBoss.Width > 0;
                 if (ImGui.Checkbox("Boss", ref bv))
                     _colBoss.Width = bv ? _trackWidth : 0;
@@ -114,6 +122,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
                 col.UpdateAllElements();
             foreach (var col in _colsConstraint)
                 col.UpdateAllElements();
+            _colUtility.UpdateAllElements();
             _colBoss.UpdateAllElements();
             Modified = true;
             ++ModCount;
@@ -168,6 +177,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             if (Plan.Constraint[i].Count > 0 && _colsConstraint[i].Width == 0)
                 _colsConstraint[i].Width = _trackWidth; // reveal constraint columns that have entries
         }
+        SyncLane(Plan.Utility, _colUtility);
         SyncLane(Plan.BossLane, _colBoss);
     }
 
@@ -226,5 +236,14 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         Plan.BossLane.Clear();
         foreach (var e in _colBoss.Elements)
             Plan.BossLane.Add(new(e.Value) { StateID = e.Window.AttachNode.State.ID, TimeSinceActivation = e.Window.Delay, WindowLength = e.WindowLength, Disabled = e.Disabled });
+    }
+
+    private void OnUtilityModified()
+    {
+        Modified = true;
+        ++ModCount;
+        Plan.Utility.Clear();
+        foreach (var e in _colUtility.Elements)
+            Plan.Utility.Add(new(e.Value) { StateID = e.Window.AttachNode.State.ID, TimeSinceActivation = e.Window.Delay, WindowLength = e.WindowLength, Disabled = e.Disabled });
     }
 }
