@@ -67,6 +67,9 @@ sealed class AIConfig : ConfigNode
     [PropertyDisplay("Movement decision delay", tooltip: "Only change this at your own risk and keep this value low! Too high and it won't move in time for some mechanics. Make sure to readjust the value for different content.")]
     public double MoveDelay = default;
 
+    [PropertyDisplay("Use teleport instead of walking", tooltip: "Teleports (raw position write) to the movement destination instead of walking. Casters finish casts (moves at the slidecast window), melees dodge AOEs at the last moment. Only active in combat. Same detection risk as other teleport features - use at your own risk!")]
+    public bool UseTeleportMovement = false;
+
     [PropertyDisplay("Idle while mounted")]
     public bool ForbidAIMovementMounted = false;
 

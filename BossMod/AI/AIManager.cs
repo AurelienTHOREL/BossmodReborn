@@ -219,6 +219,11 @@ sealed class AIManager : IDisposable
                 HandleMoveDelayCommand(messageData);
                 configModified = cfgMD != _config.MoveDelay;
                 break;
+            case "TPMOVE":
+                var cfgTpMove = _config.UseTeleportMovement;
+                ToggleTeleportMovement(messageData);
+                configModified = cfgTpMove != _config.UseTeleportMovement;
+                break;
             case "SETPRESETNAME":
                 if (cmd.Length <= 2)
                 {
@@ -336,6 +341,36 @@ sealed class AIManager : IDisposable
         if (_config.EchoToChat)
         {
             Service.ChatGui.Print($"[BMRAI] Idle while mounted is now {(_config.ForbidAIMovementMounted ? "enabled" : "disabled")}");
+        }
+    }
+
+    private void ToggleTeleportMovement(string[] messageData)
+    {
+        if (messageData.Length == 1)
+        {
+            _config.UseTeleportMovement = !_config.UseTeleportMovement;
+        }
+        else
+        {
+            switch (messageData[1].ToUpperInvariant())
+            {
+                case "ON":
+                    _config.UseTeleportMovement = true;
+                    break;
+                case "OFF":
+                    _config.UseTeleportMovement = false;
+                    break;
+                default:
+                    if (_config.EchoToChat)
+                    {
+                        Service.ChatGui.Print($"[BMRAI] Unknown teleport movement command: {messageData[1]}");
+                    }
+                    return;
+            }
+        }
+        if (_config.EchoToChat)
+        {
+            Service.ChatGui.Print($"[BMRAI] Teleport movement is now {(_config.UseTeleportMovement ? "enabled" : "disabled")}");
         }
     }
 
