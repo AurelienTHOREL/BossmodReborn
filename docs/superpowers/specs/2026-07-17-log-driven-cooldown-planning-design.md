@@ -55,6 +55,12 @@ New directory `BossMod/LogPlanner/`, five units:
 - Output: ranked candidate list. For jobs the chosen candidate does not cover,
   per-job fill-in: best comp-matching, death-free fight from that job's own
   file. Fill-ins are flagged in the UI.
+- Known risk: cross-file join rate may be low (eight independent top-100 lists).
+  Measure it on real data early in implementation; if joins are sparse, fill-in
+  becomes the common case (accepted trade-off). The v1.1 upgrade path is
+  fetching the selected report's full party events from FFLogs directly, which
+  restores whole-party coherence, adds boss-event landmarks for anchoring, and
+  provides mitigation target data.
 
 ### LogPlanGenerator
 Per job, in four steps:
@@ -71,9 +77,16 @@ Per job, in four steps:
      nothing (autorotation already does that).
    - Everything else ignored.
 2. **Map** via a reverse index built from the job's `RotationModuleDefinition`s
-   (utility + standard): ActionID → (module, track, option), sourced from
-   `AddAssociatedActions`. Unmappable casts go to a "couldn't map" list surfaced
-   in review — never silently dropped.
+   (utility + standard). Note `AssociatedActions` is *track*-level
+   (`StrategyConfigTrack.AssociatedActions`), so the index yields
+   ActionID → (module, track); the *option* within the track is then resolved by
+   level bounds and, where several options remain valid, by matching the
+   option's action semantics (target type, cooldown) with a deterministic
+   default. When the same action is claimed by multiple modules, defensive
+   actions prefer the utility module. Ambiguous or unresolvable casts go to a
+   "couldn't map / ambiguous" list surfaced in review — never silently dropped.
+   (If heuristics prove insufficient in practice, per-option binding metadata on
+   module definitions is the follow-up, not a v1 requirement.)
 3. **Anchor** ms-from-pull → `(StateID, TimeSinceActivation)`:
    - Match raalm phase markers to module phases by order.
    - Cast offset is computed from its phase start in the log, then located in
@@ -81,9 +94,38 @@ Per job, in four steps:
    - No cross-log time scaling in v1; per-phase re-basing absorbs kill-speed
      drift. Entries past the expected phase length clamp to the last state and
      are flagged.
+   - Branching state machines: the walk follows the default/most-likely branch;
+     entries anchored inside non-default branches are flagged in review.
+     Finer-grained anchoring to boss mechanic landmarks requires boss events,
+     which raalm does not carry — that lands with the FFLogs v1.1 path.
 4. **Emit** one `Plan` per job named `raalm: {boss} {report_id}`, entries placed
    ~1 s before the log time with a default 10 s window, saved to `PlanDatabase`
    alongside hand-made plans, editable in the existing timeline editor.
+   - Targeted actions (tank externals, Nascent Flash, ...): raalm cast data has
+     no target field, so targets default per track semantics (self, or
+     current-MT for party-targeted defensives) and are editable in review.
+   - Static feasibility validation before push: recharge/charge-count
+     violations, level-gating errors, and overlapping same-raidwide party mits
+     are flagged in the review UI. (Damage-event-driven validation is not
+     possible from raalm data; the human review gate is the v1 backstop —
+     raalm itself warns against blindly copying timings.)
+
+### Execution model (critical constraint)
+
+`RotationModuleManager` gives an active manual `Preset` strict precedence over
+plan execution (`RotationModuleManager.cs` `Update()`: modules are rebuilt from
+`Preset.Modules` when a preset is active, and `Preset.ActiveStrategyOverrides`
+short-circuits `Planner`). Multibox alts typically run with an active preset,
+under which a selected plan would never execute. Therefore:
+
+- A generated plan carries a **complete module stack**: the job's utility
+  module plus a standard rotation module chosen per job in the planner UI
+  (defaulting to the job's configured/known standard module) with default
+  strategy values, so rotation quality is preserved while planned entries fire.
+- On encounter start with a log-generated plan selected, alts must have no
+  active manual preset; the sync-apply path clears/suspends the preset for that
+  encounter and restores it afterwards. Exact mechanism (config toggle vs
+  AIBehaviour integration) is resolved in the implementation plan.
 
 ### UILogPlannerWindow (main only)
 Encounter picker → auto-detected party comp → fetch (with cache-age badge) →
@@ -93,16 +135,23 @@ review (link into `UIPlanEditorWindow`) → **Push to party**.
 ## Multibox distribution
 
 - New sync message type (next free ID after 0x01 plans / 0x02 commands) on the
-  existing TCP + MMF transports. Payload per job:
-  `{class, level, encounter, guid, plan-json}` via `JsonPlanConverter`.
-- Broadcast one message per generated plan; each alt applies only payloads
-  matching its current class; main applies its own locally.
+  existing TCP + MMF transports. The existing mailboxes are latest-wins, so
+  eight sequential per-job messages would drop all but the last: instead send
+  **one batched payload** containing every generated plan
+  (`{batchId, encounter, plans: [{class, level, guid, plan-json}]}` via
+  `JsonPlanConverter`), chunked if it exceeds the transport frame size.
+- Each alt applies the batch entry matching its current class (duplicate jobs
+  share the same class plan — accepted for v1); main applies its own locally.
+- Acks carry `batchId` (the existing alt report only exposes a plan name —
+  extend it), so the UI shows per-alt applied/failed for *this* push, not a
+  stale one.
 - Alt apply mirrors `CoordinationPlanSync.Apply`: upsert into `PlanDatabase` by
   guid (re-push overwrites), then select as the active plan for the encounter so
   `PlanExecution` runs it on pull.
 - Reuse the 512-byte padding guard (legacy state-frame collision) and the
   no-replay-to-late-joiners semantics; per-alt ack/failure reported back via
-  `MultiboxAltReportMMF` and shown inline so a downed client can be re-pushed.
+  `MultiboxAltReportMMF` (extended with `batchId`) and shown inline so a downed
+  client can be re-pushed.
 - Class mismatch on an alt (job changed since generation): apply nothing,
   report mismatch to main.
 
