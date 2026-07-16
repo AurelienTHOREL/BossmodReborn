@@ -104,6 +104,9 @@ public sealed record class CoordinationValue : StrategyValue
     public int CondRole;              // subject role for RoleHasStatus
     public uint CondStatus;           // status id to test
     public bool CondInvert;           // true = require the status to be ABSENT
+    public string LearnedId = "";     // non-empty = machine-generated (spec 2026-07-17-coordination-learning-design.md par.3); links to the LearningStore record
+
+    public bool IsLearned => LearnedId.Length > 0;
 
     public override bool IsDefault() => Option == CoordinationDirective.Disabled;
 
@@ -159,6 +162,8 @@ public sealed record class CoordinationValue : StrategyValue
             CondStatus = jcstatus.GetUInt32();
         if (js.TryGetProperty(nameof(CondInvert), out var jcinv))
             CondInvert = jcinv.GetBoolean();
+        if (js.TryGetProperty(nameof(LearnedId), out var jlid))
+            LearnedId = jlid.GetString() ?? "";
         if (js.TryGetProperty(nameof(Comment), out var jcomment))
             Comment = jcomment.GetString() ?? "";
     }
@@ -211,6 +216,8 @@ public sealed record class CoordinationValue : StrategyValue
             writer.WriteNumber(nameof(CondStatus), CondStatus);
         if (CondInvert)
             writer.WriteBoolean(nameof(CondInvert), CondInvert);
+        if (LearnedId.Length > 0)
+            writer.WriteString(nameof(LearnedId), LearnedId);
         if (Comment.Length > 0)
             writer.WriteString(nameof(Comment), Comment);
     }
