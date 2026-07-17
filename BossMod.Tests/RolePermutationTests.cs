@@ -4,6 +4,8 @@ using BossMod;
 using BossMod.Assignments;
 using Xunit;
 
+namespace BossMod.Tests;
+
 public class RolePermutationTests
 {
     private static PartyRolesConfig.Assignment A(int i) => (PartyRolesConfig.Assignment)i;
