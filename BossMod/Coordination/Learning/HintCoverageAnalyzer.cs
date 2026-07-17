@@ -66,20 +66,25 @@ public static class HintCoverageAnalyzer
         return queryIndex;
     }
 
+    // invariant: one query per fingerprint per pull; results are first-write-wins (TryAdd) in every
+    // path so a duplicated fingerprint keeps its earliest (properly resolved) classification instead
+    // of being silently overwritten by a later fallback
     private static void Evaluate(CoverageQuery query, WorldState ws, BossModuleManager mgr, AIHints hints,
         Dictionary<MechanicFingerprint, bool> result)
     {
-        var module = mgr.ActiveModule;
+        // mirror the live pull gate (AIHintsBuilder.Update): the module only provides hints once its
+        // encounter has actually started; a loaded-but-unpulled module means no coverage
+        var module = mgr.ActiveModule?.StateMachine.ActivePhase != null ? mgr.ActiveModule : null;
         var victim = ws.Actors.Find(query.VictimInstanceId);
         var slot = victim != null ? ws.Party.FindSlot(query.VictimInstanceId) : -1;
         if (module == null || victim == null || slot < 0)
         {
-            result[query.Fingerprint] = false;
+            result.TryAdd(query.Fingerprint, false);
             return;
         }
 
         hints.Clear();
-        module.CalculateAIHints(slot, victim, PartyRolesConfig.Assignment.Unassigned, hints);
+        module.CalculateAIHints(slot, victim, ResolveAssignment(ws, slot, module), hints);
         hints.Normalize();
 
         var pos = victim.Position;
@@ -96,6 +101,24 @@ public static class HintCoverageAnalyzer
                 break;
             }
         }
-        result[query.Fingerprint] = covered;
+        result.TryAdd(query.Fingerprint, covered);
+    }
+
+    // mirror the live assignment lookup (AIHintsBuilder.Update): the layered resolver, not a direct
+    // PartyRolesConfig read, so per-fight overrides and coordination role remaps shape the hints the
+    // same way they did during the pull. The resolver reads global config and an externally registered
+    // remap delegate; neither is under this analyzer's control, so degrade to Unassigned (with a log)
+    // rather than aborting the whole reconstruction if they misbehave in a minimal host.
+    private static PartyRolesConfig.Assignment ResolveAssignment(WorldState ws, int slot, BossModule module)
+    {
+        try
+        {
+            return Assignments.EffectiveAssignments.For(ws.Party.Members[slot].ContentId, module);
+        }
+        catch (Exception ex)
+        {
+            Service.Log($"[HintCoverage] assignment resolution failed for slot {slot}, falling back to Unassigned: {ex}");
+            return PartyRolesConfig.Assignment.Unassigned;
+        }
     }
 }
