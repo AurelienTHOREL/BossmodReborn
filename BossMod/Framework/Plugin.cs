@@ -72,6 +72,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     // click target and where main actually ends up.
     private int _mboxTpFollowupFramesLeft;
     private const int MboxTpFollowupDelayFrames = 2;
+    private DateTime _mboxModuleMismatchSince;
     private PartyRolesManager _partyRoles = null!;
     private TimeSpan _prevUpdateTime;
     private DateTime _throttleJump;
@@ -1189,7 +1190,40 @@ public sealed class Plugin : IAsyncDalamudPlugin
             _mboxAltReportWriter.Write(ref report, mySlot);
         }
 
+        SyncModuleStateFromMain(in state);
+
         _mboxPositionalTp.Update(in state, clickTpHandledThisFrame);
+    }
+
+    // DiveEnd invuln / packet loss can make this client miss the events that drive boss module state
+    // transitions, leaving the local module stuck while the fight moves on. Main broadcasts its state
+    // machine position every frame - on persistent disagreement, force-jump to main's state.
+    private void SyncModuleStateFromMain(in MultiboxSyncState state)
+    {
+        const float mismatchGraceSeconds = 2f; // normal transition skew between clients is well below this
+
+        var module = _bossmod.ActiveModule;
+        if (module == null || state.StateId == 0 || state.TerritoryId != _ws.CurrentZone || module.StateMachine.ActiveState?.ID == state.StateId)
+        {
+            _mboxModuleMismatchSince = default;
+            return;
+        }
+
+        var now = _ws.CurrentTime;
+        if (_mboxModuleMismatchSince == default)
+        {
+            _mboxModuleMismatchSince = now;
+            return;
+        }
+        if ((now - _mboxModuleMismatchSince).TotalSeconds < mismatchGraceSeconds)
+            return;
+
+        _mboxModuleMismatchSince = default;
+        var localState = module.StateMachine.ActiveState?.ID ?? 0;
+        if (module.StateMachine.JumpToState(state.PhaseIndex, state.StateId, state.StateTime, now))
+            Service.Log($"[MultiboxSync] Module state resync: {localState:X} -> phase {state.PhaseIndex} state {state.StateId:X} t={state.StateTime:f2}");
+        else
+            Service.Log($"[MultiboxSync] Module state resync failed: state {state.StateId:X} not found in phase {state.PhaseIndex}");
     }
 
     private unsafe void UpdateMultiboxSync()
