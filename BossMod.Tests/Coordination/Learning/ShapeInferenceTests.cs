@@ -1,0 +1,98 @@
+using System;
+using System.Linq;
+using BossMod.Coordination;
+using BossMod.Coordination.Learning;
+using Xunit;
+
+namespace BossMod.Tests.Coordination.Learning;
+
+public class ShapeInferenceTests
+{
+    private static PullSample Sample(params (float ax, float az, bool hit)[] roles)
+        => new(5f, 8f, 0f, 0f, 0f, 0f,
+            [.. roles.Select((r, i) => new RoleSample(i, r.ax, r.az, r.ax, r.az, r.hit, false))]);
+
+    [Fact]
+    public void SheetShapeIsPaddedAndUsed()
+    {
+        var sheet = new ActionShapeInfo(ZoneShape.Circle, 8f, 0f, 0f, 0f, SelfCentered: true, Targeted: false);
+        var z = ShapeInference.Infer(sheet, Sample((3, 0, true)), arenaRadius: 20f);
+        Assert.NotNull(z);
+        Assert.Equal(ZoneShape.Circle, z!.Shape);
+        Assert.Equal(8f + ShapeInference.Padding, z.RangeMax);
+    }
+
+    [Fact]
+    public void FallbackBracketsRadiusBetweenHitAndUnhit()
+    {
+        // hit at 4m, unhit at 9m -> radius in (4, 9], padded but never past the unhit player
+        var z = ShapeInference.Infer(null, Sample((4, 0, true), (9, 0, false)), arenaRadius: 20f);
+        Assert.NotNull(z);
+        Assert.InRange(z!.RangeMax, 4f, 9f);
+    }
+
+    [Fact]
+    public void NoUnhitPlayersNoFallbackInference()
+    {
+        Assert.Null(ShapeInference.Infer(null, Sample((4, 0, true), (5, 0, true)), arenaRadius: 20f));
+    }
+
+    [Fact]
+    public void AreaCapClipsOversizedZones()
+    {
+        // padded 18m circle in a 20m arena would cover 81% -> clipped to sqrt(0.3)*20 = ~10.95m
+        var sheet = new ActionShapeInfo(ZoneShape.Circle, 16f, 0f, 0f, 0f, true, false);
+        var z = ShapeInference.Infer(sheet, Sample((3, 0, true)), arenaRadius: 20f);
+        Assert.NotNull(z);
+        Assert.True(z!.RangeMax <= MathF.Sqrt(ShapeInference.MaxAreaFraction) * 20f + 0.01f);
+    }
+
+    [Fact]
+    public void ConeSheetIsPaddedAndWidened()
+    {
+        // radius 10 -> 12, width 90 -> 105; small enough in a 30m arena to stay unclipped
+        var sheet = new ActionShapeInfo(ZoneShape.Cone, 10f, 90f, 0f, 0f, true, false);
+        var z = ShapeInference.Infer(sheet, Sample((3, 0, true)), arenaRadius: 30f);
+        Assert.NotNull(z);
+        Assert.Equal(ZoneShape.Cone, z!.Shape);
+        Assert.Equal(12f, z.RangeMax);
+        Assert.Equal(105f, z.SectorWidthDeg);
+    }
+
+    [Fact]
+    public void AreaCapClipsOversizedCone()
+    {
+        // padded 27m / 195deg cone: pi*27^2*195/360 = ~1240 m^2 > 0.3 * pi*20^2 = ~377 m^2
+        var sheet = new ActionShapeInfo(ZoneShape.Cone, 25f, 180f, 0f, 0f, true, false);
+        var z = ShapeInference.Infer(sheet, Sample((3, 0, true)), arenaRadius: 20f);
+        Assert.NotNull(z);
+        var maxArea = ShapeInference.MaxAreaFraction * MathF.PI * 20f * 20f;
+        var expected = MathF.Sqrt(maxArea * 360f / (MathF.PI * 195f));
+        Assert.Equal(expected, z!.RangeMax, 3);
+        Assert.Equal(195f, z.SectorWidthDeg);
+    }
+
+    [Fact]
+    public void RectSheetIsPadded()
+    {
+        // length 20 -> 22, halfWidth 3 -> 5; area 22*10 = 220 m^2 < ~377 m^2 cap -> unclipped
+        var sheet = new ActionShapeInfo(ZoneShape.Rect, 0f, 0f, 20f, 3f, true, false);
+        var z = ShapeInference.Infer(sheet, Sample((3, 0, true)), arenaRadius: 20f);
+        Assert.NotNull(z);
+        Assert.Equal(ZoneShape.Rect, z!.Shape);
+        Assert.Equal(22f, z.RectLenFront);
+        Assert.Equal(5f, z.RectHalfWidth);
+    }
+
+    [Fact]
+    public void AreaCapClipsOversizedRect()
+    {
+        // padded 42m x 16m rect: 672 m^2 > ~377 m^2 cap -> halfWidth shrinks, length untouched
+        var sheet = new ActionShapeInfo(ZoneShape.Rect, 0f, 0f, 40f, 6f, true, false);
+        var z = ShapeInference.Infer(sheet, Sample((3, 0, true)), arenaRadius: 20f);
+        Assert.NotNull(z);
+        var maxArea = ShapeInference.MaxAreaFraction * MathF.PI * 20f * 20f;
+        Assert.Equal(42f, z!.RectLenFront);
+        Assert.Equal(maxArea / (2f * 42f), z.RectHalfWidth, 3);
+    }
+}
