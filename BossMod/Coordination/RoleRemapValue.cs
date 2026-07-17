@@ -19,17 +19,21 @@ public sealed record class RoleRemapValue : StrategyValue
         if (!js.TryGetProperty(nameof(Map), out var jmap))
             return;
         List<(PartyRolesConfig.Assignment From, PartyRolesConfig.Assignment To)> pairs = [];
-        var ok = true;
-        foreach (var jpair in jmap.EnumerateObject())
+        var ok = jmap.ValueKind == JsonValueKind.Object;
+        if (ok)
         {
-            if (Enum.TryParse<PartyRolesConfig.Assignment>(jpair.Name, out var from) && from < PartyRolesConfig.Assignment.Unassigned
-                && Enum.TryParse<PartyRolesConfig.Assignment>(jpair.Value.GetString(), out var to) && to < PartyRolesConfig.Assignment.Unassigned)
+            foreach (var jpair in jmap.EnumerateObject())
             {
-                pairs.Add((from, to));
-            }
-            else
-            {
-                ok = false;
+                if (jpair.Value.ValueKind == JsonValueKind.String
+                    && Enum.TryParse<PartyRolesConfig.Assignment>(jpair.Name, out var from) && from < PartyRolesConfig.Assignment.Unassigned
+                    && Enum.TryParse<PartyRolesConfig.Assignment>(jpair.Value.GetString(), out var to) && to < PartyRolesConfig.Assignment.Unassigned)
+                {
+                    pairs.Add((from, to));
+                }
+                else
+                {
+                    ok = false;
+                }
             }
         }
         if (!ok || !RolePermutation.TryCreate(pairs, out Map))

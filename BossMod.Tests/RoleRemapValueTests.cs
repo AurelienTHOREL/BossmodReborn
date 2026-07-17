@@ -74,4 +74,16 @@ public class RoleRemapValueTests
     {
         Assert.True(Deserialize("{}").Map.IsIdentity);
     }
+
+    [Fact]
+    public void NonObjectMapFailsClosedToIdentity()
+    {
+        Assert.True(Deserialize("""{"Map":5}""").Map.IsIdentity);
+    }
+
+    [Fact]
+    public void NonStringTargetFailsClosedToIdentity()
+    {
+        Assert.True(Deserialize("""{"Map":{"M1":5}}""").Map.IsIdentity);
+    }
 }
