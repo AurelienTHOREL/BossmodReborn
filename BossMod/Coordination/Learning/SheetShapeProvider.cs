@@ -4,10 +4,14 @@ namespace BossMod.Coordination.Learning;
 // the semantic shape WipeAnalyzer/ShapeInference need (spec par.2.2). Mirrors the CastType mapping
 // used by ReplayAnalysis.AbilityInfo.DescribeShape and AIHintsBuilder.GuessShape, restricted to the
 // subset representable by ZoneShape (Circle/Cone/Rect): 2 = self circle, 3 = cone, 4 = rect,
-// 5 = target-anchored circle (Targeted, so WipeAnalyzer never patches it - the zone follows the
-// target, not a fixed point), 6/7 = ground-targeted circle (fixed at cast, so patchable). Every
-// other CastType returns null, same as no sheet data at all (WipeAnalyzer falls back to the
-// hit/miss geometry inference).
+// 5 = target-anchored circle, 7 = "player ground-targeted circles a-la asylum" per its only
+// in-repo description (AIHintsBuilder.GuessShape's commented-out case 7) - both anchored to a
+// target rather than a fixed point, so Targeted: true keeps WipeAnalyzer on the observation-only
+// path until frame election proves positional stability. CastType 6 has zero codebase precedent
+// (AIHintsBuilder.GuessShape only notes "//6 => custom shapes", never enabled; AbilityInfo.
+// DescribeShape has no case for it) and so is deliberately unmapped. Every unmapped CastType
+// returns null, same as no sheet data at all (WipeAnalyzer falls back to hit/miss geometry
+// inference, observation-only until it brackets).
 public sealed class SheetShapeProvider : IActionShapeProvider
 {
     private const float RectHalfWidthScale = 0.5f; // XAxisModifier is a full width; AOEShapeRect/AIHintsBuilder halve it the same way
@@ -29,8 +33,7 @@ public sealed class SheetShapeProvider : IActionShapeProvider
                 2 => new(ZoneShape.Circle, data.EffectRange, 0f, 0f, 0f, SelfCentered: true, Targeted: false),
                 3 => new(ZoneShape.Cone, data.EffectRange, ConeAngleDeg(data), 0f, 0f, SelfCentered: true, Targeted: false),
                 4 => new(ZoneShape.Rect, 0f, 0f, data.EffectRange, data.XAxisModifier * RectHalfWidthScale, SelfCentered: true, Targeted: false),
-                5 => new(ZoneShape.Circle, data.EffectRange, 0f, 0f, 0f, SelfCentered: false, Targeted: true),
-                6 or 7 => new(ZoneShape.Circle, data.EffectRange, 0f, 0f, 0f, SelfCentered: false, Targeted: false),
+                5 or 7 => new(ZoneShape.Circle, data.EffectRange, 0f, 0f, 0f, SelfCentered: false, Targeted: true),
                 _ => null,
             };
         }

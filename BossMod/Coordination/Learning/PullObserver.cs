@@ -77,6 +77,7 @@ public sealed class PullObserver : IDisposable
     private bool _sessionDisabled;
 
     private PendingResult? _pending;
+    private int _analysisInFlight; // 0/1 via Interlocked: at most one background analysis at a time
 
     // fired on the MAIN thread (from Update()) with the patched plan, so Task 15 can push it to
     // multibox alts the same way the editor's manual patches are synced
@@ -158,6 +159,17 @@ public sealed class PullObserver : IDisposable
         if (ops.Count == 0)
             return;
 
+        // serialize analyses: a fast re-pull while the previous analysis is still running (or its
+        // result unconsumed) would race two Load/mutate/Save cycles on the same store JSON and
+        // silently drop one _pending result - drop THIS pull's buffer instead (re-pulls take
+        // minutes, analysis takes seconds, so this is rare; one pull's observations are acceptable
+        // to lose). Pending is checked first so the in-flight flag is only claimed when we proceed.
+        if (Volatile.Read(ref _pending) != null || Interlocked.CompareExchange(ref _analysisInFlight, 1, 0) != 0)
+        {
+            Service.Log($"[Learning] skipping analysis for this pull of {_activeModuleType} (previous still pending)");
+            return;
+        }
+
         var ctx = new PullContext(_activeModuleType!, _activeOID, ops, _roleByInstance, _arenaCenter, _arenaRadius,
             _ws.QPF, _ws.GameVersion, CoordinationManager.SelectedPlan(_activeModuleType!));
         Task.Run(() => RunAnalysis(ctx));
@@ -181,6 +193,9 @@ public sealed class PullObserver : IDisposable
                 return;
             }
 
+            // FindDeaths/Extract run twice per pull (here for the coverage queries, again inside
+            // WipeAnalyzer.Analyze) - inherited from WipeAnalyzer's API, which takes no
+            // precomputed observations; follow-up candidate if profiling ever shows it matters
             var deaths = DeathAnalysis.FindDeaths(replay, enc, ctx.RoleByInstance);
             var observations = CastExtraction.Extract(replay, enc, ctx.RoleByInstance, deaths, ctx.ArenaCenter);
             var queries = BuildCoverageQueries(observations, ctx.RoleByInstance);
@@ -204,11 +219,17 @@ public sealed class PullObserver : IDisposable
         {
             Service.Log($"[Learning] background analysis failed for {ctx.ModuleType}: {ex}");
         }
+        finally
+        {
+            Volatile.Write(ref _analysisInFlight, 0);
+        }
     }
 
     // main thread only: CAS against the live selected plan, then persist -> sync-notify (par.2.4)
     private void ApplyPending(PendingResult pending)
     {
+        Service.Log($"[Learning] applying analysis result for {pending.ModuleType}: " +
+            $"{pending.Result.Adjustments.Count} adjustments, {pending.Result.Warnings.Count} warnings, {pending.Result.MechanicsObserving} observing");
         var current = CoordinationManager.SelectedPlan(pending.ModuleType);
         if (!ReferenceEquals(current, pending.PlanSnapshot))
         {
