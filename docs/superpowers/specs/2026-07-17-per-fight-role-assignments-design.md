@@ -1,8 +1,8 @@
 # Per-Fight Role Overrides and Per-Mechanic Role Remaps
 
 **Date:** 2026-07-17 (revised after independent + Codex staff-engineer review)
-**Status:** Approved design, pending re-review
-**Branch:** feat/coordination-planner-c
+**Status:** Implemented (deviations: GroupAssignment module-less overloads rewired through EffectiveAssignments instead of removed — 30+ unchanged call sites, identical effective-role outcome; permutation editor uses always-valid swap semantics instead of red-invalid states)
+**Branch:** feat/per-fight-roles (from feat/coordination-planner-c)
 
 ## Problem
 
