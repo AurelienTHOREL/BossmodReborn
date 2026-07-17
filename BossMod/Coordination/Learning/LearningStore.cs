@@ -1,5 +1,4 @@
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
 
 namespace BossMod.Coordination.Learning;
@@ -45,31 +44,7 @@ public sealed class LearningStore
         return rec;
     }
 
-    private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        IncludeFields = true,
-        WriteIndented = true
-    };
-
-    private static void TryLog(string msg)
-    {
-        try
-        {
-            var serviceType = Type.GetType("BossMod.Service");
-            if (serviceType != null)
-            {
-                var logMethod = serviceType.GetMethod("Log", BindingFlags.Static | BindingFlags.Public);
-                if (logMethod != null)
-                {
-                    logMethod.Invoke(null, [msg]);
-                }
-            }
-        }
-        catch
-        {
-            // no-op if service is unavailable (e.g., in tests without Lumina)
-        }
-    }
+    private static readonly JsonSerializerOptions _jsonOptions = new() { IncludeFields = true, WriteIndented = true };
 
     public static LearningStore Load(string path)
     {
@@ -82,7 +57,7 @@ public sealed class LearningStore
         }
         catch (Exception ex)
         {
-            TryLog($"[Learning] failed to load store '{path}', starting empty: {ex.Message}");
+            Service.Log($"[Learning] failed to load store '{path}', starting empty: {ex.Message}");
             return new();
         }
     }
@@ -100,7 +75,7 @@ public sealed class LearningStore
         }
         catch (Exception ex)
         {
-            TryLog($"[Learning] failed to save store '{path}': {ex}");
+            Service.Log($"[Learning] failed to save store '{path}': {ex}");
             try { File.Delete(tmp); } catch { /* best-effort temp cleanup */ }
             return false;
         }
