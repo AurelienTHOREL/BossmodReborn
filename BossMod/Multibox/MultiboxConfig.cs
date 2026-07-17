@@ -65,4 +65,9 @@ sealed class MultiboxConfig : ConfigNode
 
     [PropertyDisplay("Cooldown between positional TPs (seconds, 0.1-5.0)")]
     public float PositionalTpCooldown = 1f;
+
+    [PropertyDisplay("Alts: prefer pushed cooldown plan over AI preset", tooltip:
+        "While a boss module with a selected cooldown plan is active, the AI stops forcing its "
+        + "rotation preset so the plan (which carries its own rotation modules) executes instead.")]
+    public bool PreferPlanOverPreset = true;
 }

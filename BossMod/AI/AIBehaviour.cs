@@ -19,6 +19,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
     public float ForceMovementIn = float.MaxValue; // TODO: reconsider
     public Preset? AIPreset = aiPreset;
     private static readonly AIConfig _config = Service.Config.Get<AIConfig>();
+    private static readonly MultiboxConfig _mboxConfig = Service.Config.Get<MultiboxConfig>();
     private readonly NavigationDecision.Context _naviCtx = new();
     private NavigationDecision _naviDecision;
     private bool _afkMode;
@@ -111,7 +112,8 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
 
                 if (!forbidTargeting && !cancel)
                 {
-                    autorot.Preset = target.Target != null ? AIPreset : null;
+                    var planWins = _mboxConfig.PreferPlanOverPreset && autorot.PlannerPlanActive;
+                    autorot.Preset = target.Target != null && !planWins ? AIPreset : null;
                 }
                 UpdateMovement(player, master, gazeImminent || pyreticImminent, misdirectionMode ? autorot.Hints.MisdirectionThreshold : default, !forbidTargeting ? autorot.Hints.ActionsToExecute : null);
             }

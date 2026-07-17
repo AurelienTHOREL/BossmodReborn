@@ -51,6 +51,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private IMultiboxPlanSyncReader? _mboxPlanReader;
     private IMultiboxCmdSyncWriter? _mboxCmdWriter;
     private IMultiboxCmdSyncReader? _mboxCmdReader;
+    private IMultiboxCdPlanSyncWriter? _mboxCdPlanWriter;
+    private IMultiboxCdPlanSyncReader? _mboxCdPlanReader;
+    private long _mboxLastCdPlanBatchId;
+    private byte _mboxLastCdPlanStatus;
     private EventSubscription? _mboxPlanModifiedSub;
     private EventSubscription? _mboxPlanListSub;
     private MultiboxAltReport _altReport;
@@ -229,6 +233,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
             cmdWriter.Dispose();
         if (_mboxCmdReader is IDisposable cmdReader && cmdReader != _mboxReader as IDisposable)
             cmdReader.Dispose();
+        if (_mboxCdPlanWriter is IDisposable cdWriter && cdWriter != _mboxWriter as IDisposable)
+            cdWriter.Dispose();
+        if (_mboxCdPlanReader is IDisposable cdReader && cdReader != _mboxReader as IDisposable)
+            cdReader.Dispose();
         _partyRoles.Dispose();
         _mbox.Dispose();
         _dtr.Dispose();
@@ -945,6 +953,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxAltReportReader = server;
                         _mboxPlanWriter = server;
                         _mboxCmdWriter = server;
+                        _mboxCdPlanWriter = server;
                     }
                     else
                     {
@@ -952,6 +961,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxAltReportReader = new MultiboxAltReportReader(_mboxConfig.SyncGroupName);
                         _mboxPlanWriter = new MultiboxPlanSyncWriter(_mboxConfig.SyncGroupName);
                         _mboxCmdWriter = new MultiboxCmdSyncWriter(_mboxConfig.SyncGroupName);
+                        _mboxCdPlanWriter =
+                            new MultiboxCdPlanSyncMMFWriter(_mboxConfig.SyncGroupName);
                     }
                     break;
                 case MultiboxRole.Alt:
@@ -962,6 +973,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxAltReportWriter = client;
                         _mboxPlanReader = client;
                         _mboxCmdReader = client;
+                        _mboxCdPlanReader = client;
                     }
                     else
                     {
@@ -969,6 +981,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxAltReportWriter = new MultiboxAltReportWriter(_mboxConfig.SyncGroupName);
                         _mboxPlanReader = new MultiboxPlanSyncReader(_mboxConfig.SyncGroupName);
                         _mboxCmdReader = new MultiboxCmdSyncReader(_mboxConfig.SyncGroupName);
+                        _mboxCdPlanReader =
+                            new MultiboxCdPlanSyncMMFReader(_mboxConfig.SyncGroupName);
                     }
                     break;
             }
@@ -1014,6 +1028,27 @@ public sealed class Plugin : IAsyncDalamudPlugin
             var planName = Coordination.CoordinationPlanSync.Apply(planJson);
             if (planName != null)
                 Service.Log($"[MultiboxSync] Coordination plan sync: applied '{planName}'");
+        }
+
+        // cd-plan batch sync is likewise independent of the per-frame state stream
+        if (_mboxCdPlanReader != null && _mboxCdPlanReader.TryReadCdPlanBatch(out var cdBatchJson))
+        {
+            var cdPlayer = _ws.Party.Player();
+            var applied = cdPlayer != null
+                ? LogPlanner.LogPlanBatchSync.Apply(cdBatchJson, _rotationDB.Plans, cdPlayer.Class)
+                : null;
+            if (applied != null)
+            {
+                _mboxLastCdPlanBatchId = applied.Value.BatchId;
+                _mboxLastCdPlanStatus = applied.Value.PlanName != null
+                    ? MultiboxAltReportSlot.CdPlanApplied
+                    : MultiboxAltReportSlot.CdPlanClassMismatch;
+                var appliedPlanName = applied.Value.PlanName ?? "no plan for my class";
+                Service.Log($"[MultiboxSync] applied cd-plan batch {applied.Value.BatchId}: "
+                    + $"{appliedPlanName}");
+            }
+            else
+                _mboxLastCdPlanStatus = MultiboxAltReportSlot.CdPlanError;
         }
 
         // one-shot text command channel — also independent of the per-frame state stream
@@ -1144,6 +1179,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             report.SetPresetName(_rotation.Preset?.Name);
             report.SetPlanName(_rotation.Planner?.Plan?.Name);
             report.SetBuildNumber(BuildNumber);
+            report.CdPlanBatchId = _mboxLastCdPlanBatchId;
+            report.CdPlanStatus = _mboxLastCdPlanStatus;
             _mboxAltReportWriter.Write(ref report, mySlot);
         }
 
