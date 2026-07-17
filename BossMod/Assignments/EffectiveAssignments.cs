@@ -16,7 +16,8 @@ public static class EffectiveAssignments
     public static Func<BossModule?>? ActiveModuleProvider;
 
     // authoritative contentId->role snapshot from the multibox main's state frame; transient,
-    // never persisted - cleared when frames stop arriving
+    // never persisted - cleared when frames stop arriving. written/read on the framework update
+    // thread only
     private static Dictionary<ulong, PartyRolesConfig.Assignment>? _altSnapshot;
 
     public static void SetAltSnapshot(ReadOnlySpan<(ulong ContentId, PartyRolesConfig.Assignment Role)> entries)
@@ -116,6 +117,7 @@ public static class EffectiveAssignments
     private static PartyRolesConfig.Assignment[] SnapshotPerSlot(PartyState party, bool relaxed)
     {
         var snap = _altSnapshot!;
+        var counts = new int[(int)PartyRolesConfig.Assignment.Unassigned];
         var res = Utils.MakeArray(PartyState.MaxPartySize, PartyRolesConfig.Assignment.Unassigned);
         var anyAssigned = false;
         for (var i = 0; i < PartyState.MaxPartySize; ++i)
@@ -134,6 +136,8 @@ public static class EffectiveAssignments
                     return [];
                 continue;
             }
+            if (counts[(int)r]++ > 0)
+                return [];
             res[i] = r;
             anyAssigned = true;
         }
