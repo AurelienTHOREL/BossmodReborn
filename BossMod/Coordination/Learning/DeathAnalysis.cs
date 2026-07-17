@@ -20,27 +20,42 @@ public static class DeathAnalysis
             {
                 continue;
             }
+            var lifeStart = enc.Time.Start;
             foreach (var (time, dead) in p.DeadHistory)
             {
-                if (!dead || !enc.Time.Contains(time))
+                if (!dead)
+                {
+                    // revive: hits taken during a previous life must not be attributed to a later death
+                    if (time > lifeStart)
+                    {
+                        lifeStart = time;
+                    }
+                    continue;
+                }
+                if (!enc.Time.Contains(time))
                 {
                     continue;
                 }
-                res.Add(new(role, p.InstanceID, time, CollectHits(replay, enc, p, time)));
+                res.Add(new(role, p.InstanceID, time, CollectHits(replay, enc, p, lifeStart, time)));
             }
         }
         return res;
     }
 
-    private static List<ContributingHit> CollectHits(Replay replay, Replay.Encounter enc, Replay.Participant victim, DateTime death)
+    private static List<ContributingHit> CollectHits(Replay replay, Replay.Encounter enc, Replay.Participant victim, DateTime lifeStart, DateTime death)
     {
         var maxHp = Math.Max(1u, victim.HPMPAt(enc.Time.Start).MaxHP);
+        var deathState = StateAnchor.Map(enc, death)?.StateID;
         var hits = new List<ContributingHit>();
         foreach (var a in replay.EncounterActions(enc))
         {
             if (a.Timestamp > death)
             {
                 break;
+            }
+            if (a.Timestamp < lifeStart)
+            {
+                continue;
             }
             foreach (var t in a.Targets)
             {
@@ -55,7 +70,9 @@ public static class DeathAnalysis
                 }
                 var frac = (float)dmg / maxHp;
                 var withinWindow = (death - a.Timestamp).TotalSeconds <= AttributionWindowSec;
-                if (withinWindow || frac >= HpFractionThreshold)
+                // the large-hit branch only reaches back within the death's state window (spec par.2.2)
+                var largeHitInSameState = frac >= HpFractionThreshold && deathState != null && StateAnchor.Map(enc, a.Timestamp)?.StateID == deathState;
+                if (withinWindow || largeHitInSameState)
                 {
                     hits.Add(new(a, frac));
                 }

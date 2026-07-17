@@ -45,6 +45,68 @@ public class DeathAnalysisTests
     }
 
     [Fact]
+    public void ReviveResetsAttributionToCurrentLife()
+    {
+        // big hit (70% HP) -> death -> revive -> fresh hit -> second death: the second death must
+        // attribute ONLY the fresh hit, never damage taken during the previous life
+        var (replay, enc, roles) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 40f)
+            .AddBoss(0x4501, 100f, 100f)
+            .AddCast(0x4501, 111, 1f, 2f, 100f, 100f, (0, true, 0.7f))
+            .KillPlayer(0, 2.1f)
+            .RevivePlayer(0, 5f)
+            .AddCast(0x4501, 222, 19f, 20f, 100f, 100f, (0, true))
+            .KillPlayer(0, 20.1f)
+            .Build();
+
+        var deaths = DeathAnalysis.FindDeaths(replay, enc, roles);
+        Assert.Equal(2, deaths.Count);
+        var second = deaths[1];
+        Assert.Equal(ReplayTestBuilder.T0.AddSeconds(20.1f), second.Time);
+        var hit = Assert.Single(second.Hits);
+        Assert.Equal(222u, hit.Action.ID.ID);
+    }
+
+    [Fact]
+    public void LargeHitInDifferentStateIsNotAttributed()
+    {
+        // 50% hit lands in state A, death happens in state B more than 6s later: the large-hit
+        // branch is scoped to the death's state window, so only the killing blow is attributed
+        var (replay, enc, roles) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 15f)
+            .AddState(0x20, 15f, 40f)
+            .AddBoss(0x4501, 100f, 100f)
+            .AddCast(0x4501, 111, 4f, 5f, 100f, 100f, (0, true))
+            .AddCast(0x4501, 222, 29f, 30f, 100f, 100f, (0, true))
+            .KillPlayer(0, 30.1f)
+            .Build();
+
+        var deaths = DeathAnalysis.FindDeaths(replay, enc, roles);
+        var d = Assert.Single(deaths);
+        var hit = Assert.Single(d.Hits);
+        Assert.Equal(222u, hit.Action.ID.ID);
+    }
+
+    [Fact]
+    public void LargeHitInSameStateOutsideWindowIsAttributed()
+    {
+        // same 50% hit and same 25s gap as above, but hit and death share one state: the
+        // large-hit branch fires independently of the 6s window
+        var (replay, enc, roles) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 40f)
+            .AddBoss(0x4501, 100f, 100f)
+            .AddCast(0x4501, 111, 4f, 5f, 100f, 100f, (0, true))
+            .AddCast(0x4501, 222, 29f, 30f, 100f, 100f, (0, true))
+            .KillPlayer(0, 30.1f)
+            .Build();
+
+        var deaths = DeathAnalysis.FindDeaths(replay, enc, roles);
+        var d = Assert.Single(deaths);
+        Assert.Equal(2, d.Hits.Count);
+        Assert.Contains(d.Hits, h => h.Action.ID.ID == 111);
+    }
+
+    [Fact]
     public void NoDeathsNoEvents()
     {
         var (replay, enc, roles) = new ReplayTestBuilder()

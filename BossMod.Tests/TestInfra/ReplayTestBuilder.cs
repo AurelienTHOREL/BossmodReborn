@@ -121,6 +121,16 @@ public sealed class ReplayTestBuilder
         return this;
     }
 
+    public ReplayTestBuilder RevivePlayer(int slot, float t)
+    {
+        var p = _party[slot];
+        var reviveTime = T0.AddSeconds(t);
+        p.DeadHistory[reviveTime] = false;
+        p.HPMPHistory[reviveTime] = new(MaxHP, MaxHP, 0, 10000, 10000);
+        RecordEvent(t, $"RevivePlayer(slot {slot})");
+        return this;
+    }
+
     public (Replay replay, Replay.Encounter enc, Dictionary<ulong, int> roleByInstance) Build()
     {
         // enc.Time.End comes from the last state exit; events past it would be silently dropped by
@@ -184,7 +194,14 @@ public sealed class ReplayTestBuilder
     // (BossMod/Framework/ActionManagerEx.cs:788-792, BossMod/Data/ActionEffect.cs:104-107)
     private static ulong EncodeDamageEffect(uint amount)
     {
-        var eff = new ActionEffect { Type = ActionEffectType.Damage, Value = (ushort)amount };
+        // amounts above 16 bits carry their high byte in Param3, flagged by 0x40 in Param4 -
+        // mirrors the DamageHealValue decode (BossMod/Data/ActionEffect.cs:106)
+        var eff = new ActionEffect { Type = ActionEffectType.Damage, Value = (ushort)(amount & 0xFFFF) };
+        if (amount > 0xFFFF)
+        {
+            eff.Param3 = (byte)(amount >> 16);
+            eff.Param4 = 0x40;
+        }
         return Unsafe.As<ActionEffect, ulong>(ref eff);
     }
 }
