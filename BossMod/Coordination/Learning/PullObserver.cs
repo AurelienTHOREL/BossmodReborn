@@ -246,7 +246,13 @@ public sealed class PullObserver : IDisposable
             switch (adj.Kind)
             {
                 case AdjustmentKind.AddConstraint:
+                    // WipeAnalyzer.EmitInitialAdjustments always pairs an AddMovement for the same
+                    // role right after its AddConstraint (WipeAnalyzer.cs:134-143) - one learned
+                    // mechanic-role combo, so only the constraint counts toward NewEntries
                     ++newEntries;
+                    break;
+                case AdjustmentKind.AddMovement:
+                    messages.Add($"added GoTo guidance for {adj.Fingerprint} role {adj.Role}");
                     break;
                 case AdjustmentKind.RefineValue:
                     ++refined;
