@@ -33,7 +33,8 @@ public sealed class LogActionMapper
             var def = entry.Definition;
             if (!def.Classes[(int)cls])
                 continue;
-            var isUtility = def.DisplayName.StartsWith("Utility:", StringComparison.Ordinal);
+            var isUtility = def.DisplayName.StartsWith("Utility:", StringComparison.Ordinal)
+                || def.Category.Contains("Utility", StringComparison.OrdinalIgnoreCase);
             if (!isUtility && type != standardModuleType)
                 continue;
             ModuleTypes.Add(type);
