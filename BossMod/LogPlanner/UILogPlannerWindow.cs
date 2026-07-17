@@ -19,7 +19,11 @@ public sealed class UILogPlannerWindow : UIWindow
     private readonly WorldState _ws;
     private readonly IMultiboxCdPlanSyncWriter? _pushWriter;
     private readonly Func<MultiboxAltReport> _altReport;
-    private readonly RaalmClient _client;
+    private readonly string _cacheDir;
+    // created lazily on first fetch: UIWindow's base ctor discards duplicate detached windows
+    // (focuses the existing one and leaves the new instance unregistered/never-disposed), so an
+    // eagerly allocated client in the ctor would orphan its HttpClient on duplicate open
+    private RaalmClient? _client;
 
     private BossModuleRegistry.Info? _encounter;
     private (StateMachine Sm, StateMachineTree Tree)? _encCache;
@@ -35,6 +39,11 @@ public sealed class UILogPlannerWindow : UIWindow
         _generated = [];
     private List<PlanIssue> _partyIssues = [];
     private long _pushedBatchId;
+    private bool _mainApplied;
+    // bumped whenever the fetch inputs change (encounter/slug); a completed fetch task whose
+    // captured generation no longer matches is stale and its results are discarded
+    private int _fetchGeneration;
+    private int _fetchTaskGeneration;
 
     public UILogPlannerWindow(PlanDatabase planDB, WorldState ws,
         IMultiboxCdPlanSyncWriter? pushWriter, Func<MultiboxAltReport> altReport, string cacheDir)
@@ -44,12 +53,12 @@ public sealed class UILogPlannerWindow : UIWindow
         _ws = ws;
         _pushWriter = pushWriter;
         _altReport = altReport;
-        _client = new(cacheDir);
+        _cacheDir = cacheDir;
     }
 
     protected override void Dispose(bool disposing)
     {
-        _client.Dispose();
+        _client?.Dispose();
         base.Dispose(disposing);
     }
 
@@ -58,7 +67,8 @@ public sealed class UILogPlannerWindow : UIWindow
         PollFetch();
 
         DrawEncounterPicker();
-        ImGui.InputText("raalm boss slug", ref _bossSlug, 64);
+        if (ImGui.InputText("raalm boss slug", ref _bossSlug, 64))
+            ++_fetchGeneration;
         DrawPartyTable();
         DrawFetchControls();
         DrawCandidateTable();
@@ -110,6 +120,8 @@ public sealed class UILogPlannerWindow : UIWindow
         _generated.Clear();
         _partyIssues = [];
         _pushedBatchId = 0;
+        _mainApplied = false;
+        ++_fetchGeneration; // any in-flight fetch is now for the wrong encounter
     }
 
     private void DrawPartyTable()
@@ -120,6 +132,8 @@ public sealed class UILogPlannerWindow : UIWindow
         var report = _altReport();
         List<(int Slot, string Name, Class Class, Type StandardModule)> rebuilt = [];
         List<(string Name, Class Class)> skipped = [];
+        Dictionary<Class, List<(Type Type, RotationModuleRegistry.Entry Entry)>> optionsByClass =
+            [];
         for (var i = 0; i < PartyState.MaxPartySize; ++i)
         {
             ref var member = ref _ws.Party.Members[i];
@@ -134,7 +148,8 @@ public sealed class UILogPlannerWindow : UIWindow
                 continue;
 
             var name = actor?.Name ?? (member.Name.Length > 0 ? member.Name : "?");
-            var options = StandardModulesFor(cls);
+            if (!optionsByClass.TryGetValue(cls, out var options))
+                optionsByClass[cls] = options = StandardModulesFor(cls);
             if (options.Count == 0)
             {
                 skipped.Add((name, cls));
@@ -156,7 +171,7 @@ public sealed class UILogPlannerWindow : UIWindow
             ImGui.TableSetupColumn("Standard module", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableHeadersRow();
             for (var i = 0; i < _party.Count; ++i)
-                DrawPartyRow(i);
+                DrawPartyRow(i, optionsByClass[_party[i].Class]);
             ImGui.EndTable();
         }
 
@@ -164,7 +179,8 @@ public sealed class UILogPlannerWindow : UIWindow
             ImGui.TextColored(ColorRed, $"{name} ({cls}): no rotation module registered, skipped");
     }
 
-    private void DrawPartyRow(int index)
+    private void DrawPartyRow(int index,
+        List<(Type Type, RotationModuleRegistry.Entry Entry)> options)
     {
         var (slot, name, cls, std) = _party[index];
         ImGui.TableNextRow();
@@ -176,7 +192,6 @@ public sealed class UILogPlannerWindow : UIWindow
         ImGui.Text(cls.ToString());
         ImGui.TableNextColumn();
         ImGui.PushID(slot);
-        var options = StandardModulesFor(cls);
         var selIdx = Math.Max(0, options.FindIndex(o => o.Type == std));
         ImGui.SetNextItemWidth(-1);
         using (var combo = ImRaii.Combo("##std", options[selIdx].Entry.Definition.DisplayName))
@@ -243,14 +258,16 @@ public sealed class UILogPlannerWindow : UIWindow
 
     private void StartFetch(bool force)
     {
+        var client = _client ??= new(_cacheDir);
         var jobs = _party.Select(p => p.Class).Distinct().ToList();
         var slug = _bossSlug;
+        _fetchTaskGeneration = _fetchGeneration;
         _fetchTask = Task.Run(async () =>
         {
             Dictionary<Class, RaalmFetchResult> results = [];
             foreach (var cls in jobs) // sequential: be polite, files are 3.4MB
                 if (RaalmSlugs.SpecSlug(cls) is { } spec)
-                    results[cls] = await _client.GetRankingAsync(spec, slug, force)
+                    results[cls] = await client.GetRankingAsync(spec, slug, force)
                         .ConfigureAwait(false);
             return results;
         });
@@ -261,6 +278,11 @@ public sealed class UILogPlannerWindow : UIWindow
         if (_fetchTask is not { IsCompleted: true } task)
             return;
         _fetchTask = null;
+        if (_fetchTaskGeneration != _fetchGeneration)
+        {
+            _ = task.Exception; // observe to avoid an unobserved-task-exception on finalize
+            return; // encounter/slug changed while fetching - results are for stale inputs
+        }
         if (task.IsFaulted)
         {
             _fetchErrors = [task.Exception?.GetBaseException().Message ?? "unknown fetch failure"];
@@ -459,7 +481,10 @@ public sealed class UILogPlannerWindow : UIWindow
     {
         if (slot == PartyState.PlayerSlot)
         {
-            ImGui.TextColored(ColorGreen, "applied (main)");
+            if (_mainApplied)
+                ImGui.TextColored(ColorGreen, "applied (main)");
+            else
+                ImGui.TextColored(ColorYellow, "no plan (main)");
             return;
         }
         var contentId = (long)_ws.Party.Members[slot].ContentId;
@@ -498,7 +523,8 @@ public sealed class UILogPlannerWindow : UIWindow
         var plans = _generated.Select(g => g.Gen.Plan);
         var json = LogPlanBatchSync.Serialize(_pushedBatchId, enc, plans);
         var mainClass = _ws.Party.Player()?.Class ?? Class.None;
-        LogPlanBatchSync.Apply(json, _planDB, mainClass); // main applies its own locally
+        var applied = LogPlanBatchSync.Apply(json, _planDB, mainClass); // main's own local apply
+        _mainApplied = applied?.PlanName != null;
         _pushWriter?.WriteCdPlanBatch(json);
     }
 }
