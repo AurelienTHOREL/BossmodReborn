@@ -549,8 +549,6 @@ sealed class AssaultWeaponSafeSpots(BossModule module) : BossComponent(module)
     private AssaultEvolvedAxeStack? _axe;
     private AssaultEvolvedScythe? _scythe;
 
-    private readonly PartyRolesConfig _roles = Service.Config.Get<PartyRolesConfig>();
-
     private int _activeIndex = -1;
     private bool _waitingForResolve;
     private bool _initialized;
@@ -620,7 +618,7 @@ sealed class AssaultWeaponSafeSpots(BossModule module) : BossComponent(module)
         if ((uint)_activeIndex >= (uint)seq.Length)
             return;
 
-        var assignments = _roles.AssignmentsPerSlot(WorldState.Party);
+        var assignments = EffectiveAssignmentsPerSlot();
         if (assignments.Length == 0 || (uint)slot >= (uint)assignments.Length)
             return;
 

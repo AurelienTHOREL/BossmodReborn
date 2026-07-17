@@ -286,7 +286,7 @@ sealed class IdyllicDreamElementalMeteor(BossModule module) : Components.Generic
 
     private void AssignTowers()
     {
-        var roleAssignments = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(Raid);
+        var roleAssignments = EffectiveSlotsPerAssignment();
         if (roleAssignments.Length == 0)
         {
             Module.ReportError(this, "Tower assignments require party roles to be configured");

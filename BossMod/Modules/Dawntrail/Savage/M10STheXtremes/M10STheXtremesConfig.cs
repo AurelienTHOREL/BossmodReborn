@@ -47,6 +47,7 @@ public class M10STheXtremesConfig : ConfigNode
         var needAssignments = ShowWaterAlleyOopHints || ShowFireAlleyOopHints;
         if (needAssignments)
         {
+            // baseline view: config editor
             var partyConfig = Service.Config.Get<PartyRolesConfig>();
             var playerAssignment = partyConfig[ws.Party.Members[PartyState.PlayerSlot].ContentId];
 

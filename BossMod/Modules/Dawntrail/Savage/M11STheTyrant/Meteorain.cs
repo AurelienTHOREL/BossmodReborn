@@ -566,8 +566,6 @@ sealed class ExplosionTowerHints(BossModule module) : BossComponent(module)
     private readonly Tether2? _t2 = module.FindComponent<Tether2>();
     private readonly FireBreath? _fire = module.FindComponent<FireBreath>();
 
-    private readonly PartyRolesConfig _roles = Service.Config.Get<PartyRolesConfig>();
-
     private readonly bool[] _wentNorth = new bool[PartyState.MaxPartySize];
     private readonly bool[] _directionKnown = new bool[PartyState.MaxPartySize];
 
@@ -663,7 +661,7 @@ sealed class ExplosionTowerHints(BossModule module) : BossComponent(module)
             return;
 
         var member = Module.WorldState.Party.Members[slot];
-        var assignment = _roles[member.ContentId];
+        var assignment = EffectiveAssignment(member.ContentId);
 
         if (assignment == PartyRolesConfig.Assignment.Unassigned)
             return;
