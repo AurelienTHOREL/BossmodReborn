@@ -53,7 +53,10 @@ public sealed class ReplayTestBuilder
     public ReplayTestBuilder AddBoss(uint oid, float x, float z, float rotDeg = 0)
     {
         var rot = rotDeg.Degrees().Rad;
-        var p = MakeParticipant(0x1_0000_0000UL + oid, ActorType.Enemy, oid, new(x, 0, z, rot));
+        // duplicate-OID bosses (simultaneous adds) get distinct instance ids; the high bits keep
+        // them clear of any oid-derived id
+        var duplicateIndex = (ulong)_bosses.Count(b => b.OID == oid);
+        var p = MakeParticipant(0x1_0000_0000UL + oid + (duplicateIndex << 40), ActorType.Enemy, oid, new(x, 0, z, rot));
         p.HPMPHistory[T0] = new(MaxHP, MaxHP, 0, 0, 0);
         _replay.Participants.Add(p);
         _bosses.Add(p);
@@ -72,13 +75,16 @@ public sealed class ReplayTestBuilder
 
     public ReplayTestBuilder AddCast(uint sourceOid, uint actionId, float castStart, float castEnd,
         float locX, float locZ, params (int slot, bool damage)[] targets)
+        => AddCast(sourceOid, actionId, castStart, castEnd, locX, locZ, WithDefaultFraction(targets));
+
+    private static (int slot, bool damage, float hpFraction)[] WithDefaultFraction((int slot, bool damage)[] targets)
     {
         var withFraction = new (int slot, bool damage, float hpFraction)[targets.Length];
         for (var i = 0; i < targets.Length; ++i)
         {
             withFraction[i] = (targets[i].slot, targets[i].damage, DefaultHpFraction);
         }
-        return AddCast(sourceOid, actionId, castStart, castEnd, locX, locZ, withFraction);
+        return withFraction;
     }
 
     public ReplayTestBuilder AddCast(uint sourceOid, uint actionId, float castStart, float castEnd,
@@ -88,7 +94,23 @@ public sealed class ReplayTestBuilder
         {
             throw new InvalidOperationException($"AddCast: no participant with oid {sourceOid:X8}; call AddBoss first.");
         }
+        return AddCastFrom(source, actionId, castStart, castEnd, locX, locZ, targets);
+    }
 
+    // addresses a boss by AddBoss call order instead of oid - needed when several same-OID bosses exist
+    public ReplayTestBuilder AddCastFromBoss(int bossIndex, uint actionId, float castStart, float castEnd,
+        float locX, float locZ, params (int slot, bool damage)[] targets)
+    {
+        if (bossIndex < 0 || bossIndex >= _bosses.Count)
+        {
+            throw new InvalidOperationException($"AddCastFromBoss: boss index {bossIndex} out of range; {_bosses.Count} bosses added so far.");
+        }
+        return AddCastFrom(_bosses[bossIndex], actionId, castStart, castEnd, locX, locZ, WithDefaultFraction(targets));
+    }
+
+    private ReplayTestBuilder AddCastFrom(Replay.Participant source, uint actionId, float castStart, float castEnd,
+        float locX, float locZ, (int slot, bool damage, float hpFraction)[] targets)
+    {
         var action = new ActionID(ActionType.Spell, actionId);
         var loc = new Vector3(locX, 0, locZ);
         source.Casts.Add(new(action, castEnd - castStart, null, loc, default, false)
