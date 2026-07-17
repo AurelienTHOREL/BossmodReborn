@@ -197,6 +197,8 @@ public static class CoordinationValidator
                 continue;
             if (va.Map.IsIdentity)
                 res.Add("Role remap entry is an identity map - it does nothing");
+            if (a.WindowLength <= 0)
+                res.Add("Role remap entry has a non-positive window - it can never fire");
             for (var j = i + 1; j < count; ++j)
             {
                 var b = lane[j];

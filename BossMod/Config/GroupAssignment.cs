@@ -40,26 +40,7 @@ public class GroupAssignment
         }
     }
 
-    // baseline view for config editors (previews the raw global assignments)
-    public IEnumerable<(int slot, int group)> Resolve(PartyState party, PartyRolesConfig actorAssignments)
-        => ResolveCore(actorAssignments.SlotsPerAssignment(party));
-
-    // build slot mask for members of specified group; returns 0 if resolve fails
-    public BitMask BuildGroupMask(int group, PartyState party, PartyRolesConfig actorAssignments)
-    {
-        BitMask mask = default;
-        foreach (var (slot, g) in Resolve(party, actorAssignments))
-        {
-            if (g == group)
-            {
-                mask.Set(slot);
-            }
-        }
-
-        return mask;
-    }
-
-    // shortcuts used by encounter code: EFFECTIVE assignments (global + per-fight override + live remap)
+    // EFFECTIVE assignments (global + per-fight override + live remap); used by encounter code
     public IEnumerable<(int slot, int group)> Resolve(PartyState party)
         => ResolveCore(EffectiveRoleToSlot(party));
 

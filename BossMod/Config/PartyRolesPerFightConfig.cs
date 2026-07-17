@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using BossMod.Coordination;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility.Raii;
 
 namespace BossMod;
 
@@ -95,5 +96,35 @@ public sealed class PartyRolesPerFightConfig : ConfigNode
         }
 
         ImGui.TextUnformatted("* = overridden for this fight; other players inherit their global role.");
+
+        if (IsMergedAssignmentValid(ws, global, ov))
+        {
+            using var color = ImRaii.PushColor(ImGuiCol.Text, Colors.TextColor4);
+            ImGui.TextUnformatted("All good!");
+        }
+        else
+        {
+            using var color = ImRaii.PushColor(ImGuiCol.Text, Colors.TextColor2);
+            ImGui.TextUnformatted("Invalid assignments: there should be exactly one raid member per role");
+        }
+    }
+
+    // mirrors PartyRolesConfig.AssignmentsPerSlot, but over the MERGED per-fight value (override
+    // else global) instead of the raw global assignment
+    private static bool IsMergedAssignmentValid(WorldState ws, PartyRolesConfig global,
+        Dictionary<ulong, PartyRolesConfig.Assignment>? ov)
+    {
+        var counts = new int[(int)PartyRolesConfig.Assignment.Unassigned];
+        for (var i = 0; i < PartyState.MaxPartySize; ++i)
+        {
+            ref var m = ref ws.Party.Members[i];
+            if (!m.IsValid())
+                continue;
+
+            var r = ov != null && ov.TryGetValue(m.ContentId, out var o) ? o : global[m.ContentId];
+            if (r == PartyRolesConfig.Assignment.Unassigned || counts[(int)r]++ > 0)
+                return false;
+        }
+        return true;
     }
 }

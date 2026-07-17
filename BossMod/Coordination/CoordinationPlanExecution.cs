@@ -80,7 +80,9 @@ public sealed class CoordinationPlanExecution
 
     // preview accessors: evaluate the plan at an arbitrary virtual time, ignoring branch filtering
     // (the editor preview has no live branch context). Conditions are evaluated best-effort against
-    // the module's CURRENT world state - exact in replays, approximate while authoring out of combat
+    // the module's CURRENT world state - exact in replays, approximate while authoring out of combat.
+    // These ignore the remap lane - role labels shown while scrubbing reflect the live-time
+    // effective role (ActiveRemap()), not what the remap lane would produce at the scrubbed time.
     public CoordinationValue? PreviewMovementAt(PartyRolesConfig.Assignment role, float t)
         => role < PartyRolesConfig.Assignment.Unassigned ? PreviewIn(_movement[(int)role], t, static d => d.IsMovement(), role) : null;
     public CoordinationValue? PreviewConstraintAt(PartyRolesConfig.Assignment role, float t)

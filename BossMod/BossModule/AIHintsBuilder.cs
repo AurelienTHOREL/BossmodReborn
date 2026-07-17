@@ -69,7 +69,9 @@ public sealed class AIHintsBuilder : IDisposable
         if (player != null)
         {
             var activeModule = _bmm.ActiveModule?.StateMachine.ActivePhase != null ? _bmm.ActiveModule : null;
-            var playerAssignment = Assignments.EffectiveAssignments.For(_ws.Party.Members[playerSlot].ContentId, activeModule);
+            // un-gated module for the assignment lookup: the per-fight override and remap layers
+            // should apply pre-pull too, even though CalculateAIHints itself stays phase-gated below
+            var playerAssignment = Assignments.EffectiveAssignments.For(_ws.Party.Members[playerSlot].ContentId, _bmm.ActiveModule);
             var outOfCombatPriority = activeModule?.ShouldPrioritizeAllEnemies == true ? 0 : AIHints.Enemy.PriorityUndesirable;
             var isTank = playerAssignment == PartyRolesConfig.Assignment.MT;
             if (!isTank && playerAssignment == PartyRolesConfig.Assignment.OT)
