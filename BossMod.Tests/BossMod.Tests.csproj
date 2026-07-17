@@ -37,4 +37,7 @@
   <ItemGroup>
     <None Include="$(DalamudLibPath)*.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="LogPlanner/fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
