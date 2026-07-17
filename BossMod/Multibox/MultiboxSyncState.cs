@@ -111,10 +111,17 @@ public unsafe struct MultiboxAltReportSlot
 {
     public const int NameMaxBytes = 32;
 
+    public const byte CdPlanNone = 0;
+    public const byte CdPlanApplied = 1;
+    public const byte CdPlanClassMismatch = 2;
+    public const byte CdPlanError = 3;
+
     public long ContentId;
     public byte ClassJob;              // Class enum value
     public byte Flags;                 // bit 0: AI active, bit 1: has active preset (not null/ForceDisable)
     public long LastSyncSequence;      // FrameSequence from last processed main state
+    public long CdPlanBatchId;         // last cd-plan batch this alt processed
+    public byte CdPlanStatus;          // CdPlan* constant
     public fixed byte PresetName[NameMaxBytes];
     public fixed byte PlanName[NameMaxBytes];
     public fixed byte BuildNumber[NameMaxBytes];

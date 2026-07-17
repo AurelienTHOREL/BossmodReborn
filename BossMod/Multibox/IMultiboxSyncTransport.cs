@@ -44,9 +44,21 @@ interface IMultiboxCmdSyncReader : IDisposable
     bool TryReadCommand(out string command);
 }
 
-static class MultiboxMessageType
+// cd-plan batches: latest-wins like plans, delivered to late joiners (SentCdPlanVersion starts 0)
+public interface IMultiboxCdPlanSyncWriter : IDisposable
+{
+    void WriteCdPlanBatch(string batchJson);
+}
+
+public interface IMultiboxCdPlanSyncReader : IDisposable
+{
+    bool TryReadCdPlanBatch(out string batchJson);
+}
+
+public static class MultiboxMessageType
 {
     public const byte SyncState = 0x00;
     public const byte CoordinationPlan = 0x01;
     public const byte TextCommand = 0x02;
+    public const byte CdPlanBatch = 0x03;
 }
