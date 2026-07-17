@@ -306,6 +306,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "TIMELINE":
                 HandleFightTimelineCommand();
                 break;
+            case "LOGPLAN":
+                HandleLogPlanCommand();
+                break;
         }
     }
 
@@ -369,6 +372,16 @@ public sealed class Plugin : IAsyncDalamudPlugin
             return;
         }
         _ = new FightTimeline.FightTimelineWindow(_fightTimeline, moduleType);
+    }
+
+    private void HandleLogPlanCommand()
+    {
+        if (_mboxConfig.Role != MultiboxRole.Main && _mboxCdPlanWriter == null)
+            Service.Log("[LogPlanner] note: no multibox main transport - "
+                + "plans will only apply locally");
+        var cacheDir = Path.Combine(_dalamud.ConfigDirectory.FullName, "raalm");
+        _ = new LogPlanner.UILogPlannerWindow(_rotationDB.Plans, _ws, _mboxCdPlanWriter,
+            () => _altReport, cacheDir);
     }
 
     private static void ResetColors()

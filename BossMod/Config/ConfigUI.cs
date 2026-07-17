@@ -182,7 +182,8 @@ public sealed class ConfigUI : IDisposable
         ( "toggleanticheat", "Toggles the animation lock anticheat." ),
         ( "coord", "Opens the coordination plan editor for the active boss module." ),
         ( "tl", "Opens the fight timeline window for the active or last recorded boss module." ),
-        ( "timeline", "Same as tl." )
+        ( "timeline", "Same as tl." ),
+        ( "logplan", "Opens the log cooldown planner (generate plans from raalm.com logs)." )
     ];
 
     private static void DrawAvailableCommands()
