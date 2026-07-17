@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 
 namespace BossMod.Coordination.Learning;
@@ -44,9 +45,30 @@ public sealed class LearningStore
         return rec;
     }
 
-    private static JsonSerializerOptions GetJsonOptions()
+    private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web)
     {
-        return new(JsonSerializerDefaults.Web) { WriteIndented = true, IncludeFields = true };
+        IncludeFields = true,
+        WriteIndented = true
+    };
+
+    private static void TryLog(string msg)
+    {
+        try
+        {
+            var serviceType = Type.GetType("BossMod.Service");
+            if (serviceType != null)
+            {
+                var logMethod = serviceType.GetMethod("Log", BindingFlags.Static | BindingFlags.Public);
+                if (logMethod != null)
+                {
+                    logMethod.Invoke(null, [msg]);
+                }
+            }
+        }
+        catch
+        {
+            // no-op if service is unavailable (e.g., in tests without Lumina)
+        }
     }
 
     public static LearningStore Load(string path)
@@ -56,10 +78,11 @@ public sealed class LearningStore
             if (!File.Exists(path))
                 return new();
             using var stream = File.OpenRead(path);
-            return JsonSerializer.Deserialize<LearningStore>(stream, GetJsonOptions()) ?? new();
+            return JsonSerializer.Deserialize<LearningStore>(stream, _jsonOptions) ?? new();
         }
-        catch
+        catch (Exception ex)
         {
+            TryLog($"[Learning] failed to load store '{path}', starting empty: {ex.Message}");
             return new();
         }
     }
@@ -71,12 +94,13 @@ public sealed class LearningStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using (var stream = File.Create(tmp))
-                JsonSerializer.Serialize(stream, this, GetJsonOptions());
+                JsonSerializer.Serialize(stream, this, _jsonOptions);
             File.Move(tmp, path, overwrite: true);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            TryLog($"[Learning] failed to save store '{path}': {ex}");
             try { File.Delete(tmp); } catch { /* best-effort temp cleanup */ }
             return false;
         }
