@@ -1,0 +1,149 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using BossMod;
+
+namespace BossMod.Tests.TestInfra;
+
+/// <summary>
+/// Fluent factory that fabricates minimal but structurally valid <see cref="Replay"/> objects for
+/// coordination-learning analyzer tests. All times passed to builder methods are seconds since pull
+/// start (<see cref="T0"/>); the builder converts them to absolute timestamps internally.
+/// </summary>
+public sealed class ReplayTestBuilder
+{
+    public static readonly DateTime T0 = new(2026, 1, 1);
+
+    private const uint MaxHP = 100000;
+    private const uint DefaultDamage = 50000;
+
+    private readonly Replay _replay = new();
+    private readonly List<Replay.Participant> _party = [];
+    private readonly List<Replay.Participant> _bosses = [];
+    private readonly Dictionary<uint, Replay.Participant> _bossByOid = [];
+    private readonly List<Replay.EncounterState> _states = [];
+    private float _lastStateExit;
+
+    public ReplayTestBuilder(int partyCount = 8)
+    {
+        for (var slot = 0; slot < partyCount; ++slot)
+        {
+            var p = MakeParticipant((ulong)(slot + 1), ActorType.Player, 0, new(0, 0, 0, 0));
+            p.HPMPHistory[T0] = new(MaxHP, MaxHP, 0, 10000, 10000);
+            _replay.Participants.Add(p);
+            _party.Add(p);
+        }
+    }
+
+    public ReplayTestBuilder AddState(uint id, float enterAt, float exitAt)
+    {
+        _states.Add(new(id, $"S{id:X}", "", exitAt - enterAt, [], T0.AddSeconds(exitAt)));
+        _lastStateExit = exitAt;
+        return this;
+    }
+
+    public ReplayTestBuilder AddBoss(uint oid, float x, float z, float rotDeg = 0)
+    {
+        var rot = rotDeg.Degrees().Rad;
+        var p = MakeParticipant(0x1_0000_0000UL + oid, ActorType.Enemy, oid, new(x, 0, z, rot));
+        p.HPMPHistory[T0] = new(MaxHP, MaxHP, 0, 0, 0);
+        _replay.Participants.Add(p);
+        _bosses.Add(p);
+        _bossByOid[oid] = p;
+        return this;
+    }
+
+    public ReplayTestBuilder MovePlayer(int slot, float t, float x, float z)
+    {
+        var p = _party[slot];
+        var rot = p.PosRotAt(T0.AddSeconds(t)).W;
+        p.PosRotHistory[T0.AddSeconds(t)] = new(x, 0, z, rot);
+        return this;
+    }
+
+    public ReplayTestBuilder AddCast(uint sourceOid, uint actionId, float castStart, float castEnd,
+        float locX, float locZ, params (int slot, bool damage)[] targets)
+    {
+        if (!_bossByOid.TryGetValue(sourceOid, out var source))
+        {
+            throw new InvalidOperationException($"AddCast: no participant with oid {sourceOid:X8}; call AddBoss first.");
+        }
+
+        var action = new ActionID(ActionType.Spell, actionId);
+        var loc = new Vector3(locX, 0, locZ);
+        source.Casts.Add(new(action, castEnd - castStart, null, loc, default, false)
+        {
+            Time = new(T0.AddSeconds(castStart), T0.AddSeconds(castEnd)),
+        });
+
+        var evt = new Replay.Action(action, T0.AddSeconds(castEnd), source, null, loc, 0, 0, 0, default);
+        foreach (var (slot, damage) in targets)
+        {
+            var effects = default(ActionEffects);
+            if (damage)
+            {
+                effects[0] = EncodeDamageEffect(DefaultDamage);
+            }
+            evt.Targets.Add(new(_party[slot], effects));
+        }
+        _replay.Actions.Add(evt);
+        return this;
+    }
+
+    public ReplayTestBuilder KillPlayer(int slot, float t)
+    {
+        var p = _party[slot];
+        var deathTime = T0.AddSeconds(t);
+        p.DeadHistory[deathTime] = true;
+        p.HPMPHistory[deathTime] = new(0, MaxHP, 0, 10000, 10000);
+        return this;
+    }
+
+    public (Replay replay, Replay.Encounter enc, Dictionary<ulong, int> roleByInstance) Build()
+    {
+        var primary = _bosses.FirstOrDefault();
+        var enc = new Replay.Encounter(primary?.InstanceID ?? 0, primary?.OID ?? 0, 0)
+        {
+            Time = new(T0, T0.AddSeconds(_lastStateExit)),
+        };
+        enc.States.AddRange(_states);
+
+        foreach (var p in _party)
+        {
+            enc.PartyMembers.Add((p, Class.None, 100));
+        }
+        foreach (var p in _party.Concat(_bosses))
+        {
+            enc.ParticipantsByOID.GetOrAdd(p.OID).Add(p);
+        }
+        _replay.Encounters.Add(enc);
+
+        var roleByInstance = new Dictionary<ulong, int>();
+        for (var slot = 0; slot < _party.Count; ++slot)
+        {
+            roleByInstance[_party[slot].InstanceID] = slot;
+        }
+
+        return (_replay, enc, roleByInstance);
+    }
+
+    private static Replay.Participant MakeParticipant(ulong instanceId, ActorType type, uint oid, Vector4 posRot)
+    {
+        var p = new Replay.Participant(instanceId) { Type = type, OID = oid };
+        p.EffectiveExistence = new(T0, DateTime.MaxValue);
+        p.WorldExistence.Add(new(T0, DateTime.MaxValue));
+        p.PosRotHistory[T0] = posRot;
+        p.DeadHistory[T0] = false;
+        return p;
+    }
+
+    // mirrors the raw-ulong ActionEffect encoding used by the game-sync decoder
+    // (BossMod/Framework/ActionManagerEx.cs:788-792, BossMod/Data/ActionEffect.cs:104-107)
+    private static ulong EncodeDamageEffect(uint amount)
+    {
+        var eff = new ActionEffect { Type = ActionEffectType.Damage, Value = (ushort)amount };
+        return Unsafe.As<ActionEffect, ulong>(ref eff);
+    }
+}

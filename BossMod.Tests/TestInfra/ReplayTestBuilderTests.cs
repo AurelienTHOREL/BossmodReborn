@@ -1,0 +1,27 @@
+using BossMod.Tests.TestInfra;
+using Xunit;
+
+namespace BossMod.Tests.TestInfra;
+
+public class ReplayTestBuilderTests
+{
+    [Fact]
+    public void BuildsMinimalWipeReplay()
+    {
+        var (replay, enc, roles) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 20f)
+            .AddBoss(0x4501, 100f, 100f)
+            .AddCast(0x4501, 999, 5f, 8f, 100f, 100f, (0, true))
+            .KillPlayer(0, 8.1f)
+            .Build();
+
+        Assert.Equal(8, enc.PartyMembers.Count);
+        Assert.Single(enc.States);
+        Assert.Equal(8, roles.Count);
+        var mt = enc.PartyMembers[0].p;
+        Assert.True(mt.DeadAt(ReplayTestBuilder.T0.AddSeconds(9)));
+        Assert.False(mt.DeadAt(ReplayTestBuilder.T0.AddSeconds(7)));
+        Assert.Single(replay.Actions);
+        Assert.Single(replay.Actions[0].Targets);
+    }
+}
