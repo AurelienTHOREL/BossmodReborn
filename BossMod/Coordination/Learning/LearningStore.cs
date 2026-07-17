@@ -16,6 +16,7 @@ public sealed class MechanicRecord
     public int PullsObserved;
     public List<PullSample> Pulls = [];
     public string LearnedEntryId = "";
+    public string LearnedGoToId = "";
     public int DeathsSinceEntry;
     public int IneffectiveRefinements;
     public bool Suppressed;

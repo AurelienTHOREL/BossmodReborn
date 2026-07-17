@@ -227,6 +227,160 @@ public class WipeAnalyzerTests
         Assert.Equal("", store.Records.Values.Single().LearnedEntryId);
     }
 
+    // critical fix: refinement with no plan entry AND no inferable zone must never fabricate a
+    // zero-radius (= unbounded) keep-out - bookkeeping only
+    [Fact]
+    public void RefinementWithoutGeometryDoesBookkeepingOnly()
+    {
+        var store = new LearningStore();
+
+        var (replay1, enc1, roles1) = BuildDeathPull();
+        Assert.Single(WipeAnalyzer.Analyze(MakeInput(replay1, enc1, roles1, UntargetedCircle), store).Adjustments);
+
+        // pull 2: sheet unavailable and everyone hit -> no bracket, Infer yields null
+        var (replay2, enc2, roles2) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 30f)
+            .AddBoss(0x4501, 100f, 100f)
+            .MovePlayer(0, 1f, 103f, 100f)
+            .AddCast(0x4501, 111, 5f, 8f, 100f, 100f,
+                (0, true, 0.5f), (1, true, 0.3f), (2, true, 0.3f), (3, true, 0.3f),
+                (4, true, 0.3f), (5, true, 0.3f), (6, true, 0.3f), (7, true, 0.3f))
+            .KillPlayer(0, 8.1f)
+            .Build();
+        var result2 = WipeAnalyzer.Analyze(MakeInput(replay2, enc2, roles2, shape: null), store);
+
+        Assert.Empty(result2.Adjustments); // no RefineValue, and especially no RangeMax=0 zone
+        Assert.Equal(1, result2.MechanicsObserving);
+        var rec = store.Records.Values.Single();
+        Assert.Equal(1, rec.DeathsSinceEntry);
+        Assert.Equal(1, rec.IneffectiveRefinements);
+    }
+
+    // important 1: refinement radius comes from the cumulative hit/unhit bracket around the impact
+    // point and may tighten below the padded first estimate
+    [Fact]
+    public void RefinementTightensRadiusFromCumulativeBracket()
+    {
+        var store = new LearningStore();
+
+        // pull 1: sheet circle 8 -> learned RangeMax 10 (padded); hit at 3m, unhit at 15m
+        var (replay1, enc1, roles1) = BuildDeathPull();
+        var learned = Assert.Single(WipeAnalyzer.Analyze(MakeInput(replay1, enc1, roles1, UntargetedCircle), store).Adjustments);
+        Assert.Equal(10f, learned.Value.RangeMax, 2);
+
+        // pull 2: hit at 4m -> cumulative bracket inner=4, outer=15 -> min(4+Padding, 15) = 6
+        var (replay2, enc2, roles2) = BuildDeathPull(victimX: 104f);
+        var result2 = WipeAnalyzer.Analyze(MakeInput(replay2, enc2, roles2, UntargetedCircle), store);
+
+        var refine = Assert.Single(result2.Adjustments);
+        Assert.Equal(AdjustmentKind.RefineValue, refine.Kind);
+        Assert.Equal(4f + ShapeInference.Padding, refine.Value.RangeMax, 2);
+    }
+
+    // important 2: disabling an ineffective mechanic must retire its GoTo entry as well
+    [Fact]
+    public void DisableRetiresGoToEntryToo()
+    {
+        var store = new LearningStore();
+
+        // pull 1: role 0 survives safely -> survivor sample banked, nobody dies
+        var (replay1, enc1, roles1) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 30f)
+            .AddBoss(0x4501, 100f, 100f)
+            .MovePlayer(0, 1f, 112f, 100f)
+            .MovePlayer(1, 1f, 103f, 100f)
+            .AddCast(0x4501, 111, 5f, 8f, 100f, 100f, (1, true, 0.3f))
+            .Build();
+        WipeAnalyzer.Analyze(MakeInput(replay1, enc1, roles1, UntargetedCircle), store);
+
+        // pull 2: role 0 dies -> KeepOut + GoTo learned
+        var (replay2, enc2, roles2) = BuildDeathPull();
+        var result2 = WipeAnalyzer.Analyze(MakeInput(replay2, enc2, roles2, UntargetedCircle), store);
+        var keepOutId = result2.Adjustments.Single(a => a.Kind == AdjustmentKind.AddConstraint).Value.LearnedId;
+        var goToId = result2.Adjustments.Single(a => a.Kind == AdjustmentKind.AddMovement).Value.LearnedId;
+        Assert.NotEqual(keepOutId, goToId);
+
+        // pull 3: refine; pull 4: ineffective limit -> BOTH learned entries disabled
+        var (replay3, enc3, roles3) = BuildDeathPull();
+        var refine = Assert.Single(WipeAnalyzer.Analyze(MakeInput(replay3, enc3, roles3, UntargetedCircle), store).Adjustments);
+        Assert.Equal(AdjustmentKind.RefineValue, refine.Kind);
+        var (replay4, enc4, roles4) = BuildDeathPull();
+        var result4 = WipeAnalyzer.Analyze(MakeInput(replay4, enc4, roles4, UntargetedCircle), store);
+
+        Assert.Equal(2, result4.Adjustments.Count);
+        Assert.All(result4.Adjustments, a => Assert.Equal(AdjustmentKind.DisableEntry, a.Kind));
+        var ids = result4.Adjustments.Select(a => a.Value.LearnedId).ToHashSet();
+        Assert.Contains(keepOutId, ids);
+        Assert.Contains(goToId, ids);
+    }
+
+    // important 3a: when the plan carries the learned entry, refinement clones it (with-clone base)
+    [Fact]
+    public void RefinementClonesExistingPlanEntry()
+    {
+        var store = new LearningStore();
+
+        var (replay1, enc1, roles1) = BuildDeathPull();
+        var learned = Assert.Single(WipeAnalyzer.Analyze(MakeInput(replay1, enc1, roles1, UntargetedCircle), store).Adjustments);
+        var learnedId = learned.Value.LearnedId;
+
+        // simulate the applier having written the learned entry into the plan; Weight=5 marks it
+        var existingValue = new CoordinationValue
+        {
+            Option = CoordinationDirective.KeepOut,
+            Ref = PositionRef.Boss,
+            RangeMax = 10f,
+            Weight = 5f,
+            LearnedId = learnedId,
+        };
+        var plan = new CoordinationPlan("test", typeof(object));
+        plan.Constraint[0].Add(new(existingValue) { StateID = 0x10, TimeSinceActivation = 3.5f, WindowLength = 4.5f });
+
+        var (replay2, enc2, roles2) = BuildDeathPull(victimX: 104f);
+        var result2 = WipeAnalyzer.Analyze(MakeInput(replay2, enc2, roles2, UntargetedCircle, plan: plan), store);
+
+        var refine = Assert.Single(result2.Adjustments);
+        Assert.Equal(AdjustmentKind.RefineValue, refine.Kind);
+        Assert.Equal(learnedId, refine.Value.LearnedId);
+        Assert.NotSame(existingValue, refine.Value); // fresh with-clone, never mutated in place
+        Assert.Equal(5f, refine.Value.Weight);       // cloned from the plan's entry
+        Assert.Equal(4f + ShapeInference.Padding, refine.Value.RangeMax, 2);
+    }
+
+    // important 3b: an unstable frame blocks refinement even when the plan holds the learned entry
+    [Fact]
+    public void UnstableFrameBlocksRefinementEvenWithExistingEntry()
+    {
+        var store = new LearningStore();
+
+        var (replay1, enc1, roles1) = BuildDeathPull();
+        var learned = Assert.Single(WipeAnalyzer.Analyze(MakeInput(replay1, enc1, roles1, UntargetedCircle), store).Adjustments);
+        var plan = new CoordinationPlan("test", typeof(object));
+        plan.Constraint[0].Add(new(new CoordinationValue
+        {
+            Option = CoordinationDirective.KeepOut,
+            Ref = PositionRef.Boss,
+            RangeMax = 10f,
+            LearnedId = learned.Value.LearnedId,
+        })
+        { StateID = 0x10, TimeSinceActivation = 3.5f, WindowLength = 4.5f });
+
+        // pull 2: impact jumps 10m -> both frames unstable (stddev 5 > 2) -> election yields None
+        var (replay2, enc2, roles2) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 30f)
+            .AddBoss(0x4501, 100f, 100f)
+            .MovePlayer(0, 1f, 108f, 100f)
+            .MovePlayer(1, 1f, 125f, 100f)
+            .AddCast(0x4501, 111, 5f, 8f, 110f, 100f, (0, true))
+            .KillPlayer(0, 8.1f)
+            .Build();
+        var result2 = WipeAnalyzer.Analyze(MakeInput(replay2, enc2, roles2, UntargetedCircle, plan: plan), store);
+
+        Assert.Empty(result2.Adjustments);
+        Assert.Equal(1, result2.MechanicsObserving);
+        Assert.Equal(1, store.Records.Values.Single().IneffectiveRefinements); // bookkeeping still advances
+    }
+
     // bullet 8: GoTo only appears once a previous pull holds a same-role survivor sample
     [Fact]
     public void GoToRequiresSameRoleSurvivorFromPreviousPull()

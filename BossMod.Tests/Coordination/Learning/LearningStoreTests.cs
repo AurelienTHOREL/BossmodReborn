@@ -18,6 +18,7 @@ public class LearningStoreTests
         var rec = store.GetOrAdd(fp);
         rec.PullsObserved = 3;
         rec.LearnedEntryId = "id-1";
+        rec.LearnedGoToId = "id-2";
         rec.Pulls.Add(new(5f, 8f, 1f, 2f, 3f, 4f, [new(0, 1f, 1f, 0f, 0f, false, false)]));
 
         var path = TempPath();
@@ -28,6 +29,7 @@ public class LearningStoreTests
         var lrec = Assert.Contains(fp.ToString(), (IDictionary<string, MechanicRecord>)loaded.Records);
         Assert.Equal(3, lrec.PullsObserved);
         Assert.Equal("id-1", lrec.LearnedEntryId);
+        Assert.Equal("id-2", lrec.LearnedGoToId);
         Assert.Single(lrec.Pulls);
         Assert.Single(lrec.Pulls[0].Roles);
     }

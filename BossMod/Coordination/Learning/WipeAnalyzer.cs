@@ -58,7 +58,7 @@ public static class WipeAnalyzer
 
         if (rec.LearnedEntryId.Length > 0)
         {
-            EmitRefinement(input, rec, obs, deadRoles, adjustments, warnings);
+            EmitRefinement(input, rec, obs, deadRoles, adjustments, warnings, ref observing);
             return;
         }
 
@@ -135,12 +135,17 @@ public static class WipeAnalyzer
         {
             adjustments.Add(new(AdjustmentKind.AddConstraint, obs.Fingerprint, role, obs.Fingerprint.StateID, start, length, keepOut));
             if (SurvivorMedian(rec, frame, role) is var (sx, sz) && !float.IsNaN(sx))
-                adjustments.Add(new(AdjustmentKind.AddMovement, obs.Fingerprint, role, obs.Fingerprint.StateID, start, length, MakeGoTo(frame, sx, sz)));
+            {
+                // one GoTo id per mechanic record, mirroring LearnedEntryId, so disable can retire it
+                if (rec.LearnedGoToId.Length == 0)
+                    rec.LearnedGoToId = Guid.NewGuid().ToString("N");
+                adjustments.Add(new(AdjustmentKind.AddMovement, obs.Fingerprint, role, obs.Fingerprint.StateID, start, length, MakeGoTo(frame, sx, sz, rec.LearnedGoToId)));
+            }
         }
     }
 
     private static void EmitRefinement(AnalysisInput input, MechanicRecord rec, CastObservation obs,
-        List<int> deadRoles, List<PlanAdjustment> adjustments, List<string> warnings)
+        List<int> deadRoles, List<PlanAdjustment> adjustments, List<string> warnings, ref int observing)
     {
         rec.IneffectiveRefinements++;
         var (start, length) = Window(rec);
@@ -150,21 +155,37 @@ public static class WipeAnalyzer
         {
             rec.Suppressed = true;
             warnings.Add($"learned entry for mechanic {obs.Fingerprint} stayed ineffective after {rec.IneffectiveRefinements} refinement cycles - disabling it and suppressing further learning");
+            // Role is informational only here - the applier locates entries by LearnedId
             var marker = existing ?? new CoordinationValue { Option = CoordinationDirective.KeepOut, LearnedId = rec.LearnedEntryId };
             adjustments.Add(new(AdjustmentKind.DisableEntry, obs.Fingerprint, deadRoles[0], obs.Fingerprint.StateID, start, length, marker));
+            if (rec.LearnedGoToId.Length > 0)
+                adjustments.Add(new(AdjustmentKind.DisableEntry, obs.Fingerprint, deadRoles[0], obs.Fingerprint.StateID, start, length,
+                    new CoordinationValue { Option = CoordinationDirective.GoTo, LearnedId = rec.LearnedGoToId }));
+            return;
+        }
+
+        var sheet = input.Shapes.GetShape(obs.Cast.ID);
+        if (sheet?.Targeted == true)
+        {
+            ++observing; // same guard as the initial gate - target-anchored AOEs are never patched
             return;
         }
 
         var frame = FrameElection.Elect(rec);
         if (frame == LearnedFrame.None)
         {
-            if (existing == null)
-                return; // no stable frame and no entry to anchor to - bookkeeping only
-            frame = existing.Ref == PositionRef.Boss ? LearnedFrame.Boss : LearnedFrame.Arena;
+            ++observing; // unstable geometry - never refine on it, even with an existing entry
+            return;
         }
 
-        var zone = ShapeInference.Infer(input.Shapes.GetShape(obs.Cast.ID), obs.Sample, input.ArenaRadius);
-        var baseVal = existing ?? MakeKeepOut(frame, rec, zone ?? new(ZoneShape.Circle, 0f, 0f, 0f, 0f), rec.LearnedEntryId);
+        var zone = ShapeInference.Infer(sheet, obs.Sample, input.ArenaRadius);
+        if (existing == null && zone == null)
+        {
+            ++observing; // no geometry to build from - a zero-radius fallback would be an unbounded keep-out
+            return;
+        }
+
+        var baseVal = existing ?? MakeKeepOut(frame, rec, zone!, rec.LearnedEntryId);
         var boss = frame == LearnedFrame.Boss;
         var refined = baseVal with // fresh instance - learned values are never mutated in place
         {
@@ -178,26 +199,38 @@ public static class WipeAnalyzer
             adjustments.Add(new(AdjustmentKind.RefineValue, obs.Fingerprint, role, obs.Fingerprint.StateID, start, length, refined));
     }
 
-    // widened keep-out radius: grow toward the median survivor distance from the impact point,
-    // capped by the same arena-area fraction ShapeInference enforces
+    // refined keep-out radius: bracket over the record's cumulative pulls, impact-relative (mirrors
+    // ShapeInference.FromHitGeometry): hit samples bound the radius from below, unhit samples from
+    // above; can shrink as well as grow, always inside the arena-area cap
     private static float RefinedRange(MechanicRecord rec, LearnedFrame frame, float current, float arenaRadius)
     {
         var boss = frame == LearnedFrame.Boss;
-        var dists = new List<float>();
+        var inner = float.MinValue;
+        var outer = float.MaxValue;
+        var anyHit = false;
+        var anyUnhit = false;
         foreach (var p in rec.Pulls)
         {
             foreach (var r in p.Roles)
             {
-                if (r.Hit || r.Died)
-                    continue;
                 var dx = boss ? r.BossX - p.BossFrameX : r.ArenaX - p.ArenaX;
                 var dz = boss ? r.BossZ - p.BossFrameZ : r.ArenaZ - p.ArenaZ;
-                dists.Add(MathF.Sqrt(dx * dx + dz * dz));
+                var d = MathF.Sqrt(dx * dx + dz * dz);
+                if (r.Hit)
+                {
+                    anyHit = true;
+                    inner = MathF.Max(inner, d);
+                }
+                else
+                {
+                    anyUnhit = true;
+                    outer = MathF.Min(outer, d);
+                }
             }
         }
         var cap = MathF.Sqrt(ShapeInference.MaxAreaFraction) * arenaRadius;
-        var widened = dists.Count > 0 ? MathF.Max(current, Median(dists)) : current + ShapeInference.Padding;
-        return MathF.Min(cap, widened);
+        var radius = anyHit && anyUnhit && outer > inner ? MathF.Min(inner + ShapeInference.Padding, outer) : current;
+        return MathF.Min(cap, radius);
     }
 
     // gate helper: every player the resolve actually hit must fall inside the inferred zone,
@@ -243,14 +276,14 @@ public static class WipeAnalyzer
         Comment = "learned",
     };
 
-    private static CoordinationValue MakeGoTo(LearnedFrame frame, float x, float z) => new()
+    private static CoordinationValue MakeGoTo(LearnedFrame frame, float x, float z, string learnedId) => new()
     {
         Option = CoordinationDirective.GoTo,
         Ref = frame == LearnedFrame.Boss ? PositionRef.Boss : PositionRef.ArenaCenter,
         Offset1 = x,
         Offset2 = z,
         Hard = false,
-        LearnedId = Guid.NewGuid().ToString("N"),
+        LearnedId = learnedId,
         Comment = "learned",
     };
 
