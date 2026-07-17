@@ -174,17 +174,37 @@ public sealed class CoordinationPlanDatabase
         PlanModified.Fire(existing, modified);
     }
 
-    private void SavePlan(CoordinationPlan plan)
+    // learned-patch path: persistence must succeed BEFORE the in-memory swap and any sync push
+    // (spec 2026-07-17-coordination-learning-design.md par.2.4); ModifyPlan keeps its lenient
+    // semantics for interactive editor use, where a failed disk write should still update memory.
+    public bool TryModifyPlan(CoordinationPlan existing, CoordinationPlan modified)
+    {
+        if (existing.Guid != modified.Guid || existing.Encounter != modified.Encounter)
+            return false;
+        if (!SavePlan(modified))
+            return false;
+        var plans = Plans[existing.Encounter].Plans;
+        var index = plans.IndexOf(existing);
+        if (index < 0)
+            return false;
+        plans[index] = modified;
+        PlanModified.Fire(existing, modified);
+        return true;
+    }
+
+    private bool SavePlan(CoordinationPlan plan)
     {
         var filename = $"{_planStore.FullName}/{plan.Guid}.json";
         try
         {
             Schema.Save(new(filename), jwriter => JsonSerializer.Serialize(jwriter, plan, Serialization.BuildSerializationOptions()));
             Service.Log($"Coordination plan saved successfully to '{filename}'");
+            return true;
         }
         catch (Exception ex)
         {
             Service.Log($"Failed to write coordination plan to '{filename}': {ex}");
+            return false;
         }
     }
 
