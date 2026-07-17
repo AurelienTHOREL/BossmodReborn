@@ -25,6 +25,8 @@ public sealed class ReplayTestBuilder
     private readonly Dictionary<uint, Replay.Participant> _bossByOid = [];
     private readonly List<Replay.EncounterState> _states = [];
     private float _lastStateExit;
+    private float _lastEventTime;
+    private string _lastEventLabel = "";
 
     public ReplayTestBuilder(int partyCount = 8)
     {
@@ -39,6 +41,10 @@ public sealed class ReplayTestBuilder
 
     public ReplayTestBuilder AddState(uint id, float enterAt, float exitAt)
     {
+        if (exitAt < _lastStateExit)
+        {
+            throw new InvalidOperationException($"AddState: state {id:X} exits at {exitAt}s, before the previous state's exit at {_lastStateExit}s; add states in chronological order.");
+        }
         _states.Add(new(id, $"S{id:X}", "", exitAt - enterAt, [], T0.AddSeconds(exitAt)));
         _lastStateExit = exitAt;
         return this;
@@ -60,6 +66,7 @@ public sealed class ReplayTestBuilder
         var p = _party[slot];
         var rot = p.PosRotAt(T0.AddSeconds(t)).W;
         p.PosRotHistory[T0.AddSeconds(t)] = new(x, 0, z, rot);
+        RecordEvent(t, $"MovePlayer(slot {slot})");
         return this;
     }
 
@@ -89,6 +96,7 @@ public sealed class ReplayTestBuilder
             evt.Targets.Add(new(_party[slot], effects));
         }
         _replay.Actions.Add(evt);
+        RecordEvent(Math.Max(castStart, castEnd), $"AddCast({actionId})");
         return this;
     }
 
@@ -98,11 +106,23 @@ public sealed class ReplayTestBuilder
         var deathTime = T0.AddSeconds(t);
         p.DeadHistory[deathTime] = true;
         p.HPMPHistory[deathTime] = new(0, MaxHP, 0, 10000, 10000);
+        RecordEvent(t, $"KillPlayer(slot {slot})");
         return this;
     }
 
     public (Replay replay, Replay.Encounter enc, Dictionary<ulong, int> roleByInstance) Build()
     {
+        // enc.Time.End comes from the last state exit; events past it would be silently dropped by
+        // Replay.EncounterActions and friends, so fail fast instead of producing a misleading replay
+        if (_states.Count == 0)
+        {
+            throw new InvalidOperationException("Build: no encounter states; call AddState at least once (its exit defines the encounter window).");
+        }
+        if (_lastEventTime > _lastStateExit)
+        {
+            throw new InvalidOperationException($"Build: {_lastEventLabel} at {_lastEventTime}s falls after the last state exit at {_lastStateExit}s; extend the last AddState so the encounter window covers all events.");
+        }
+
         var primary = _bosses.FirstOrDefault();
         var enc = new Replay.Encounter(primary?.InstanceID ?? 0, primary?.OID ?? 0, 0)
         {
@@ -129,9 +149,19 @@ public sealed class ReplayTestBuilder
         return (_replay, enc, roleByInstance);
     }
 
+    private void RecordEvent(float t, string label)
+    {
+        if (t > _lastEventTime)
+        {
+            _lastEventTime = t;
+            _lastEventLabel = label;
+        }
+    }
+
     private static Replay.Participant MakeParticipant(ulong instanceId, ActorType type, uint oid, Vector4 posRot)
     {
         var p = new Replay.Participant(instanceId) { Type = type, OID = oid };
+        // DateTime.MaxValue = deliberate simplification vs production, which caps existence at replay end (ReplayBuilder.FinalizeParticipant)
         p.EffectiveExistence = new(T0, DateTime.MaxValue);
         p.WorldExistence.Add(new(T0, DateTime.MaxValue));
         p.PosRotHistory[T0] = posRot;
