@@ -77,6 +77,15 @@ public class BossComponent(BossModule module)
     protected PartyState Raid => Module.Raid;
     protected void ReportError(string message) => Module.ReportError(this, message);
 
+    // effective role assignments (global config + per-fight override + active coordination remap).
+    // ALWAYS use these instead of reading PartyRolesConfig directly, and never cache the results
+    // in a constructor - a mid-fight remap changes them frame to frame.
+    protected PartyRolesConfig.Assignment EffectiveAssignment(ulong contentId) => Assignments.EffectiveAssignments.For(contentId, Module);
+    protected PartyRolesConfig.Assignment[] EffectiveAssignmentsPerSlot() => Assignments.EffectiveAssignments.PerSlot(Raid, Module);
+    protected int[] EffectiveSlotsPerAssignment() => Assignments.EffectiveAssignments.SlotsPerAssignment(Raid, Module);
+    protected int[] EffectiveSlotsPerAssignmentPartial() => Assignments.EffectiveAssignments.SlotsPerAssignmentPartial(Raid, Module);
+    protected Role[] EffectiveRolePerSlot() => Assignments.EffectiveAssignments.EffectiveRolePerSlot(Raid, Module);
+
     // utility to try to determine who has the highest enmity in the party
     // this is useful for a lot of savage mechanics, but we only get this information if the player is currently targeting the relevant enemy (:/), so we allow fallback behavior of returning players in order tank -> dps -> healer -> (other)
     public IEnumerable<(int, Actor)> RaidWithSlotByEnmity(Actor primaryTarget, bool allowGuessing = true)

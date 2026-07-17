@@ -48,7 +48,7 @@ public abstract class AssignedMechanic(BossModule module, IMechanicResolver reso
     {
         var members = WorldState.Party.Members;
         return slot >= 0 && slot < members.Length
-            ? Service.Config.Get<PartyRolesConfig>()[members[slot].ContentId]
+            ? EffectiveAssignment(members[slot].ContentId)
             : PartyRolesConfig.Assignment.Unassigned;
     }
 }

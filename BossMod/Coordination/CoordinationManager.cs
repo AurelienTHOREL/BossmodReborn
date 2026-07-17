@@ -72,7 +72,7 @@ public static class CoordinationManager
         if (exec == null)
             return null;
 
-        var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlotPartial(module.Raid);
+        var roles = EffectiveAssignments.PerSlotPartial(module.Raid, module);
         if (roles.Length == 0)
             return null; // roles unassigned/duplicated; the arena overlay surfaces this
 
@@ -190,7 +190,7 @@ public static class CoordinationManager
         if (actingSlot < 0)
         {
             // boss target is not a party member (pre-pull, downtime, NPC/pet target): the assigned MT pre-positions
-            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignmentPartial(module.Raid);
+            var spa = EffectiveAssignments.SlotsPerAssignmentPartial(module.Raid, module);
             actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
         }
         if (actingSlot < 0)

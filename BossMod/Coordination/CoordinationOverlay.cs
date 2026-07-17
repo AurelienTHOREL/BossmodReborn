@@ -31,7 +31,7 @@ public static class CoordinationOverlay
     {
         DrawEditedValue(module, pc);
 
-        var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlotPartial(module.Raid);
+        var roles = Assignments.EffectiveAssignments.PerSlotPartial(module.Raid, module);
 
         // editor preview draws regardless of config (and on replay modules of the matching encounter):
         // the editor's preview checkbox is explicit intent
@@ -170,7 +170,7 @@ public static class CoordinationOverlay
         if (actingSlot < 0)
         {
             // mirror CoordinationManager.ApplyBossLane: fall back to the assigned MT, not the local player
-            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignmentPartial(module.Raid);
+            var spa = Assignments.EffectiveAssignments.SlotsPerAssignmentPartial(module.Raid, module);
             actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
         }
         var tankPos = (actingSlot >= 0 ? module.Raid[actingSlot] : null)?.Position ?? boss.Position;

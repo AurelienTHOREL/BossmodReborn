@@ -30,7 +30,6 @@ public sealed class AIHintsBuilder : IDisposable
         4410u, 4175u
     ];
     private static readonly HashSet<uint> ignore = [27503u, 33626u]; // action IDs that the AI should ignore
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
     private static readonly ActionTweaksConfig _config = Service.Config.Get<ActionTweaksConfig>();
     private static readonly Dictionary<uint, (byte, byte, byte, uint, string, string, string, int, bool, uint)> _spellCache = [];
 
@@ -69,8 +68,8 @@ public sealed class AIHintsBuilder : IDisposable
 
         if (player != null)
         {
-            var playerAssignment = _partyConfig[_ws.Party.Members[playerSlot].ContentId];
             var activeModule = _bmm.ActiveModule?.StateMachine.ActivePhase != null ? _bmm.ActiveModule : null;
+            var playerAssignment = Assignments.EffectiveAssignments.For(_ws.Party.Members[playerSlot].ContentId, activeModule);
             var outOfCombatPriority = activeModule?.ShouldPrioritizeAllEnemies == true ? 0 : AIHints.Enemy.PriorityUndesirable;
             var isTank = playerAssignment == PartyRolesConfig.Assignment.MT;
             if (!isTank && playerAssignment == PartyRolesConfig.Assignment.OT)
