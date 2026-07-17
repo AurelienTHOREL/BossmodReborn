@@ -218,6 +218,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _mboxPlanListSub?.Dispose();
         _mboxWriter?.Dispose();
         _mboxReader?.Dispose();
+        // plugin unload tears down the alt session (if any) — never leave a role snapshot behind
+        Assignments.EffectiveAssignments.ClearAltSnapshot();
         if (_mboxAltReportReader is IDisposable altReader && altReader != _mboxWriter as IDisposable)
             altReader.Dispose();
         if (_mboxAltReportWriter is IDisposable altWriter && altWriter != _mboxReader as IDisposable)
@@ -1007,7 +1009,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private void UpdateMultiboxSyncAlt()
     {
         if (_mboxConfig.Role != MultiboxRole.Alt || _mboxReader == null)
+        {
+            // not (or no longer) an active alt session — never let a role snapshot from a
+            // previous session/role outlive it
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
 
         // plan sync is independent of the per-frame state stream — consume it before the stale-frame early-out
         if (_mboxConfig.SyncCoordinationPlans && _mboxPlanReader?.TryRead(out var planJson) == true)
@@ -1022,7 +1029,30 @@ public sealed class Plugin : IAsyncDalamudPlugin
             ExecuteTextCommand(altCommand);
 
         if (!_mboxReader.TryRead(out var state))
+        {
+            // no new frame this tick (writer stalled/crashed or MMF frozen on its last write) —
+            // the previously-applied snapshot is no longer justified by anything fresh, so drop it
+            // rather than let it linger indefinitely
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
+
+        if (state.EffectiveRolesValid == 1)
+        {
+            Span<(ulong ContentId, PartyRolesConfig.Assignment Role)> entries = stackalloc (ulong, PartyRolesConfig.Assignment)[MultiboxSyncState.MaxSlots];
+            var n = 0;
+            for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            {
+                ref var sd = ref state.Slot(i);
+                if (sd.ContentId != 0)
+                    entries[n++] = ((ulong)sd.ContentId, state.GetEffectiveRole(i));
+            }
+            Assignments.EffectiveAssignments.SetAltSnapshot(entries[..n]);
+        }
+        else
+        {
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
+        }
 
         var player = _rotation.Player;
         if (player == null)
@@ -1210,6 +1240,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
             slot.Assignment = (byte)_mboxPrc[member.ContentId];
             slot.Flags = 0;
         }
+
+        var effectiveRoles = Assignments.EffectiveAssignments.PerSlotPartial(_ws.Party);
+        _mboxState.EffectiveRolesValid = (byte)(effectiveRoles.Length != 0 ? 1 : 0);
+        for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            _mboxState.SetEffectiveRole(i, effectiveRoles.Length != 0 ? effectiveRoles[i] : PartyRolesConfig.Assignment.Unassigned);
 
         if (_mboxConfig.SyncPositionOverrides)
             _mboxPosEditor.WritePositionsToState(ref _mboxState, _ws.Party, _mboxPrc);

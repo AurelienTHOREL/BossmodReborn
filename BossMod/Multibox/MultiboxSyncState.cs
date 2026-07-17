@@ -52,6 +52,13 @@ public unsafe struct MultiboxSyncState
     public byte MacroNumberB;       // macro number for "RSR Off" command (0-99)
     public fixed byte ActivePresetName[PresetNameMaxBytes];
 
+    // main's per-slot EFFECTIVE assignments (global + per-fight override + live remap), aligned
+    // with Slot0..7 by index / matched by ContentId on the alt. Appended after all legacy fields
+    // so an older client simply ignores them; EffectiveRolesValid==0 (also what an old main
+    // sends) means "no snapshot - compute locally". Transient: never persisted into any config.
+    public byte EffectiveRolesValid;
+    public fixed byte EffectiveRoles[MaxSlots];
+
     [UnscopedRef]
     public ref MultiboxSlotData Slot(int index)
     {
@@ -92,6 +99,23 @@ public unsafe struct MultiboxSyncState
             while (len < PresetNameMaxBytes && ptr[len] != 0)
                 len++;
             return len > 0 ? Encoding.UTF8.GetString(ptr, len) : "";
+        }
+    }
+
+    public void SetEffectiveRole(int index, PartyRolesConfig.Assignment role)
+    {
+        fixed (byte* ptr = EffectiveRoles)
+        {
+            ptr[index] = (byte)role;
+        }
+    }
+
+    public readonly PartyRolesConfig.Assignment GetEffectiveRole(int index)
+    {
+        fixed (byte* ptr = EffectiveRoles)
+        {
+            var v = ptr[index];
+            return v <= (byte)PartyRolesConfig.Assignment.Unassigned ? (PartyRolesConfig.Assignment)v : PartyRolesConfig.Assignment.Unassigned;
         }
     }
 
