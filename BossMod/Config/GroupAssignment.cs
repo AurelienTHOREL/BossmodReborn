@@ -28,22 +28,21 @@ public class GroupAssignment
 
     public virtual bool Validate() => true;
 
-    // if these role->group assignments are valid and passed actor->role assignments are valid for passed raid, enumerate slot/group pairs
-    // if anything is invalid, enumerable is empty
-    public IEnumerable<(int slot, int group)> Resolve(PartyState party, PartyRolesConfig actorAssignments)
+    // core: role->group assignments applied to a role->slot table; empty if either is invalid
+    private IEnumerable<(int slot, int group)> ResolveCore(int[] roleToSlot)
     {
-        if (Validate())
+        if (Validate() && roleToSlot.Length == Assignments.Length)
         {
-            var roleToSlot = actorAssignments.SlotsPerAssignment(party);
-            if (roleToSlot.Length == Assignments.Length)
+            for (var role = 0; role < Assignments.Length; ++role)
             {
-                for (var role = 0; role < Assignments.Length; ++role)
-                {
-                    yield return (roleToSlot[role], Assignments[role]);
-                }
+                yield return (roleToSlot[role], Assignments[role]);
             }
         }
     }
+
+    // baseline view for config editors (previews the raw global assignments)
+    public IEnumerable<(int slot, int group)> Resolve(PartyState party, PartyRolesConfig actorAssignments)
+        => ResolveCore(actorAssignments.SlotsPerAssignment(party));
 
     // build slot mask for members of specified group; returns 0 if resolve fails
     public BitMask BuildGroupMask(int group, PartyState party, PartyRolesConfig actorAssignments)
@@ -60,9 +59,25 @@ public class GroupAssignment
         return mask;
     }
 
-    // shortcuts using global config
-    public IEnumerable<(int slot, int group)> Resolve(PartyState party) => Resolve(party, Service.Config.Get<PartyRolesConfig>());
-    public BitMask BuildGroupMask(int group, PartyState party) => BuildGroupMask(group, party, Service.Config.Get<PartyRolesConfig>());
+    // shortcuts used by encounter code: EFFECTIVE assignments (global + per-fight override + live remap)
+    public IEnumerable<(int slot, int group)> Resolve(PartyState party)
+        => ResolveCore(EffectiveRoleToSlot(party));
+
+    public BitMask BuildGroupMask(int group, PartyState party)
+    {
+        BitMask mask = default;
+        foreach (var (slot, g) in Resolve(party))
+        {
+            if (g == group)
+            {
+                mask.Set(slot);
+            }
+        }
+
+        return mask;
+    }
+
+    private static int[] EffectiveRoleToSlot(PartyState party) => BossMod.Assignments.EffectiveAssignments.SlotsPerAssignment(party);
 }
 
 // assignments to two light parties with THMR split
