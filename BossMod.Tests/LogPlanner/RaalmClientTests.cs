@@ -22,11 +22,13 @@ public class RaalmClientTests
         var dir = TempDir();
         using var c = new RaalmClient(dir)
         {
-            FetchOverride = _ => Task.FromResult(File.ReadAllBytes(TestData.FixturePath("raalm_trimmed.json"))),
+            FetchOverride = _ =>
+                Task.FromResult(File.ReadAllBytes(TestData.FixturePath("raalm_trimmed.json"))),
         };
         var r = await c.GetRankingAsync("bard-bard", "dancing-mad");
         Assert.True(r.Data != null && r.Error == null, "fetch ok");
-        Assert.True(File.Exists(Path.Combine(dir, "spec_ranking_bard-bard_dancing-mad.json")), "cached");
+        var cachedPath = Path.Combine(dir, "spec_ranking_bard-bard_dancing-mad.json");
+        Assert.True(File.Exists(cachedPath), "cached");
     }
 
     [Fact]
@@ -39,7 +41,8 @@ public class RaalmClientTests
             FetchOverride = _ =>
             {
                 ++calls;
-                return Task.FromResult(File.ReadAllBytes(TestData.FixturePath("raalm_trimmed.json")));
+                return Task.FromResult(
+                    File.ReadAllBytes(TestData.FixturePath("raalm_trimmed.json")));
             },
         };
         await c.GetRankingAsync("bard-bard", "dancing-mad");
@@ -73,5 +76,26 @@ public class RaalmClientTests
         };
         var r = await c.GetRankingAsync("bard-bard", "dancing-mad");
         Assert.True(r.Data == null && r.Error != null, "hard failure surfaces error");
+    }
+
+    [Fact]
+    public async Task ClientCorruptCacheReported()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "spec_ranking_bard-bard_dancing-mad.json");
+        await File.WriteAllTextAsync(path, "not json");
+        var calls = 0;
+        using var c = new RaalmClient(dir)
+        {
+            FetchOverride = _ =>
+            {
+                ++calls;
+                return Task.FromException<byte[]>(new HttpRequestException("should not fetch"));
+            },
+        };
+        var r = await c.GetRankingAsync("bard-bard", "dancing-mad");
+        Assert.Equal(0, calls);
+        Assert.True(r.Data == null && r.Error != null, "corrupt fresh cache surfaces error");
+        Assert.Contains(path, r.Error);
     }
 }
