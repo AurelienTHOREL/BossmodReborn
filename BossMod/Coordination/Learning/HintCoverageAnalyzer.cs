@@ -87,7 +87,10 @@ public static class HintCoverageAnalyzer
         var zoneCount = hints.ForbiddenZones.Count;
         for (var i = 0; i < zoneCount; ++i)
         {
-            if (hints.ForbiddenZones[i].shapeDistance.Contains(pos))
+            var zone = hints.ForbiddenZones[i];
+            // ForbiddenZones also carries forecasted zones that haven't activated yet (AIHints.cs:121);
+            // only a zone already active at resolve time counts as the module having forbidden this spot
+            if (zone.activation <= ws.CurrentTime && zone.shapeDistance.Contains(pos))
             {
                 covered = true;
                 break;
