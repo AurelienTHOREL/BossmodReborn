@@ -8,6 +8,14 @@
     <IsPackable>false</IsPackable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(DALAMUD_HOME)' != ''">
+    <DalamudLibPath>$(DALAMUD_HOME)/</DalamudLibPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(DALAMUD_HOME)' == ''">
+    <DalamudLibPath>$(HOME)/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/</DalamudLibPath>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -16,4 +24,9 @@
   <ItemGroup>
     <ProjectReference Include="../BossMod/BossModReborn.csproj" />
   </ItemGroup>
+
+  <Target Name="CopyDalamudLibsForTests" AfterTargets="Build">
+    <Copy SourceFiles="$(DalamudLibPath)Lumina.dll" DestinationFolder="$(OutputPath)" />
+    <Copy SourceFiles="$(DalamudLibPath)Lumina.Excel.dll" DestinationFolder="$(OutputPath)" />
+  </Target>
 </Project>
