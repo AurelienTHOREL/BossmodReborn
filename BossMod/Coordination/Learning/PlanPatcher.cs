@@ -30,6 +30,8 @@ public static class PlanPatcher
             return null;
 
         var baseWarnings = CoordinationValidator.Validate(plan, ws);
+        // set diff: .Except collapses duplicate warning texts, so a patch adding a SECOND instance
+        // of an already-present warning passes the gate (multiset diff deferred until needed)
         var newWarnings = CoordinationValidator.Validate(patched, ws).Except(baseWarnings).ToList();
         if (newWarnings.Count > 0)
         {
@@ -92,30 +94,35 @@ public static class PlanPatcher
         return true;
     }
 
-    // RefineValue/DisableEntry target the entry whose Value.LearnedId matches, across both
-    // Movement and Constraint lanes for the role; unknown LearnedId -> dropped with reason.
+    // RefineValue/DisableEntry target EVERY entry whose Value.LearnedId matches, across both
+    // Movement and Constraint lanes for all roles: Task 11 mints one LearnedId per mechanic shared
+    // by N per-role entries and emits a single DisableEntry per id, relying on the patcher to
+    // retire every copy. Unknown LearnedId (zero matches plan-wide) -> dropped with reason.
     private static bool TryReplace(CoordinationPlan patched, PlanAdjustment adj, bool disable, List<string> rejected)
     {
+        var replaced = 0;
         for (var role = 0; role < CoordinationPlan.NumRoles; ++role)
         {
-            if (TryReplaceInLane(patched.Movement[role], adj, disable) || TryReplaceInLane(patched.Constraint[role], adj, disable))
-                return true;
+            replaced += ReplaceInLane(patched.Movement[role], adj, disable);
+            replaced += ReplaceInLane(patched.Constraint[role], adj, disable);
         }
-        rejected.Add($"{(disable ? "disable" : "refine")} for {adj.Fingerprint}: no entry found with learned id '{adj.Value.LearnedId}'");
-        return false;
+        if (replaced == 0)
+            rejected.Add($"{(disable ? "disable" : "refine")} for {adj.Fingerprint}: no entry found with learned id '{adj.Value.LearnedId}'");
+        return replaced > 0;
     }
 
-    private static bool TryReplaceInLane(List<Plan.Entry> lane, PlanAdjustment adj, bool disable)
+    private static int ReplaceInLane(List<Plan.Entry> lane, PlanAdjustment adj, bool disable)
     {
+        var replaced = 0;
         for (var i = 0; i < lane.Count; ++i)
         {
             if (lane[i].Value is CoordinationValue v && v.LearnedId.Length > 0 && v.LearnedId == adj.Value.LearnedId)
             {
                 lane[i] = lane[i] with { Value = adj.Value, Disabled = disable };
-                return true;
+                ++replaced;
             }
         }
-        return false;
+        return replaced;
     }
 
     private static string LaneName(AdjustmentKind kind) => kind == AdjustmentKind.AddMovement ? "movement" : "constraint";

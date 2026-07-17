@@ -130,6 +130,67 @@ public class PlanPatcherTests
         Assert.True(entry.Disabled);
     }
 
+    // Task 11 mints ONE LearnedId per mechanic, shared by N per-role entries; a single RefineValue
+    // carrying that id must update EVERY copy, not just the first-encountered one
+    [Fact]
+    public void RefineValueUpdatesAllEntriesSharingLearnedId()
+    {
+        var shared = new CoordinationValue { Option = CoordinationDirective.KeepOut, LearnedId = "x", RangeMax = 5f };
+        var plan = new CoordinationPlan("test", typeof(object));
+        foreach (var role in new[] { 0, 1, 2 })
+            plan.Constraint[role].Add(new(shared) { StateID = 0x10, TimeSinceActivation = 3f, WindowLength = 6f });
+        var adj = new PlanAdjustment(AdjustmentKind.RefineValue, new(0x10, 1, 1, 0), 0, 0x10, 3f, 6f,
+            new() { Option = CoordinationDirective.KeepOut, LearnedId = "x", RangeMax = 9f });
+        var patched = PlanPatcher.Apply(plan, [adj], null, []);
+        Assert.NotNull(patched);
+        foreach (var role in new[] { 0, 1, 2 })
+        {
+            var entry = Assert.Single(patched!.Constraint[role]);
+            Assert.Equal(9f, ((CoordinationValue)entry.Value).RangeMax);
+        }
+    }
+
+    // Task 11 emits exactly ONE DisableEntry per id (the KeepOut/GoTo pair arrives as two
+    // adjustments, ids X and Y) relying on the patcher to retire every copy across roles and lanes
+    [Fact]
+    public void DisableEntryPairRetiresAllCopiesAcrossRolesAndLanes()
+    {
+        var keepOut = new CoordinationValue { Option = CoordinationDirective.KeepOut, LearnedId = "x", RangeMax = 5f };
+        var plan = new CoordinationPlan("test", typeof(object));
+        foreach (var role in new[] { 0, 1, 2 })
+            plan.Constraint[role].Add(new(keepOut) { StateID = 0x10, TimeSinceActivation = 3f, WindowLength = 6f });
+        plan.Movement[1].Add(new(new CoordinationValue { Option = CoordinationDirective.GoTo, LearnedId = "y" })
+        {
+            StateID = 0x10,
+            TimeSinceActivation = 3f,
+            WindowLength = 6f,
+        });
+        var disableX = new PlanAdjustment(AdjustmentKind.DisableEntry, new(0x10, 1, 1, 0), 0, 0x10, 3f, 6f,
+            new() { Option = CoordinationDirective.KeepOut, LearnedId = "x" });
+        var disableY = new PlanAdjustment(AdjustmentKind.DisableEntry, new(0x10, 1, 1, 0), 0, 0x10, 3f, 6f,
+            new() { Option = CoordinationDirective.GoTo, LearnedId = "y" });
+        var patched = PlanPatcher.Apply(plan, [disableX, disableY], null, []);
+        Assert.NotNull(patched);
+        foreach (var role in new[] { 0, 1, 2 })
+            Assert.True(Assert.Single(patched!.Constraint[role]).Disabled);
+        Assert.True(Assert.Single(patched!.Movement[1]).Disabled);
+    }
+
+    // window end is exclusive: an adjustment starting exactly where the hand-authored entry ends
+    // ([3,9] vs start 9) touches but does not overlap - accepted
+    [Fact]
+    public void GapFillAcceptsWindowTouchingHandAuthoredEndpoint()
+    {
+        var plan = PlanWith(0, 0x10, 3f, 6f, new() { Option = CoordinationDirective.KeepOut });
+        var adj = new PlanAdjustment(AdjustmentKind.AddConstraint, new(0x10, 1, 1, 0), 0, 0x10, 9f, 4f,
+            new() { Option = CoordinationDirective.KeepOut, LearnedId = "x", RangeMax = 5f });
+        var rejected = new List<string>();
+        var patched = PlanPatcher.Apply(plan, [adj], null, rejected);
+        Assert.NotNull(patched);
+        Assert.Empty(rejected);
+        Assert.Equal(2, patched!.Constraint[0].Count);
+    }
+
     // bullet 3: unknown LearnedId -> dropped with reason, nothing else applied means Apply returns null
     [Fact]
     public void RefineValueWithUnknownLearnedIdIsDroppedWithReason()
