@@ -147,6 +147,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _rsr = new(_dalamud);
         _hints = new();
         _bossmod = new(_ws);
+        Assignments.EffectiveAssignments.ActiveModuleProvider = () => _bossmod.ActiveModule?.StateMachine.ActivePhase != null ? _bossmod.ActiveModule : null;
         _fightTimeline = new(_ws, _bossmod);
         _zonemod = new(_ws);
         _hintsBuilder = new(_ws, _bossmod, _zonemod, _rsr);

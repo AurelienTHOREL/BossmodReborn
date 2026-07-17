@@ -23,6 +23,11 @@ public static class CoordinationManager
         {
             Service.Log($"[Coordination] failed to initialize plan database at '{rootPath}': {e}");
         }
+
+        // effective-assignment integration: the resolver asks us for the live remap; registering a
+        // delegate (instead of the resolver referencing Coordination) keeps the dependency one-way
+        EffectiveAssignments.RemapProvider = static m =>
+            Service.Config.Get<CoordinationConfig>().Enabled && GetExecution(m) is { } exec ? exec.ActiveRemap() : RolePermutation.Identity;
     }
 
     public static CoordinationPlan? SelectedPlan(Type encounter)
