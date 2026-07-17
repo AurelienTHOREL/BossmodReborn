@@ -12,9 +12,10 @@
 
 ## Global Constraints
 
-- Base branch: `feat/coordination-planner-c`. `BossMod/Framework/Plugin.cs` and `BossMod/BossModule/StateMachine.cs` carry **uncommitted local modifications** — never revert or reformat them; edit on top and keep unrelated hunks untouched.
+- Execution branch: `feat/log-cd-planner` in worktree `.claude/worktrees/log-cd-planner` (branched from `feat/coordination-planner-c`). The worktree is clean — the main tree's uncommitted WIP is NOT here and the baseline builds/tests green without it.
 - Build: `dotnet build BossMod/BossModReborn.csproj -c Debug` (works on macOS via `EnableWindowsTargeting`; Dalamud DLLs resolve from `$DALAMUD_HOME` or `~/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/`). Zero warnings.
-- **No test project exists and a csproj ProjectReference to BossModReborn fails** (FFXIVClientStructs source-gen). All automated checks run through the console harness `Tools/LogPlannerTests/` (Task 1) which references the **built** `BossModReborn.dll`. "Run tests" always means: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests`.
+- **AMENDED (supersedes any console-harness references below):** the repo now has `BossMod.Tests/` (xunit, `ProjectReference` to the main csproj, baseline 10/10 green). All automated checks are xunit facts. "Run tests" always means: `dotnet test BossMod.Tests --filter "FullyQualifiedName~LogPlanner"` (full suite before final review: `dotnet test BossMod.Tests`).
+- **Mechanical conversion for the test code in Tasks 2–12** (written pre-amendment in harness style): wherever a task says create `Tools/LogPlannerTests/Checks/<X>Checks.cs` and register in `Program.cs`, instead create `BossMod.Tests/LogPlanner/<X>Tests.cs` with `namespace BossMod.Tests.LogPlanner;` and `public class <X>Tests`. Convert each `Tests.Add("name", () => { ... })` block to `[Fact] public void Name() { ... }` (snake_case → PascalCase). Assertions: `Check.That(cond, msg)` → `Assert.True(cond, msg)`; `Check.Eq(expected, actual, label)` → `Assert.Equal(expected, actual)` (drop the label; keep it as a comment only if it adds information). `Tests.FixturePath(n)` → `TestData.FixturePath(n)` (helper from Task 1). Private helpers in check files carry over as private members of the test class. Per-task run commands become `dotnet test BossMod.Tests --filter "FullyQualifiedName~<X>Tests"`.
 - Commit style: `<type>: <description>` (feat/fix/test/docs/chore), ≤72-char subject, no attribution footers.
 - Code style: file-scoped namespaces, `Nullable=enable`, collection expressions (`[]`, `[.. x]`), 100-char lines, files ≤ ~400 lines, match surrounding idiom. Comments only for non-obvious constraints.
 - All timestamps from raalm are **ms from pull** (`long`). All plan-side times are **seconds** (`float`). Convert at the LogPlanner boundary, never store ms in plan types.
@@ -24,10 +25,9 @@
 ## File Structure
 
 ```
-Tools/LogPlannerTests/LogPlannerTests.csproj   console test harness (references built DLL)
-Tools/LogPlannerTests/Program.cs               test registry + runner
-Tools/LogPlannerTests/Checks/*.cs              one file of checks per unit
-Tools/LogPlannerTests/fixtures/raalm_trimmed.json  1-report fixture cut from real data
+BossMod.Tests/LogPlanner/TestData.cs           fixture path helper
+BossMod.Tests/LogPlanner/*Tests.cs             one xunit test class per unit
+BossMod.Tests/LogPlanner/fixtures/raalm_trimmed.json  1-report fixture cut from real data (copied to output)
 BossMod/LogPlanner/RaalmModels.cs              DTOs + Parse
 BossMod/LogPlanner/RaalmSlugs.cs               Class→spec slug, encounter→boss slug, URL builder
 BossMod/LogPlanner/RaalmClient.cs              HTTP fetch + disk cache (TTL 7d, stale fallback)
@@ -51,127 +51,82 @@ BossMod/Framework/Plugin.cs                    modify: wiring + /bmr logplan
 
 ---
 
-### Task 1: Test harness + fixture
+### Task 1: LogPlanner test scaffolding + fixture (in BossMod.Tests)
 
 **Files:**
-- Create: `Tools/LogPlannerTests/LogPlannerTests.csproj`
-- Create: `Tools/LogPlannerTests/Program.cs`
-- Create: `Tools/LogPlannerTests/fixtures/raalm_trimmed.json` (generated, checked in)
-- Create: `Tools/LogPlannerTests/.gitignore` (`bin/`, `obj/`)
+- Create: `BossMod.Tests/LogPlanner/TestData.cs`
+- Create: `BossMod.Tests/LogPlanner/fixtures/raalm_trimmed.json` (generated, checked in)
+- Modify: `BossMod.Tests/BossMod.Tests.csproj` (copy fixtures to output)
 
 **Interfaces:**
-- Consumes: built `BossMod/bin/x64/Debug/BossModReborn.dll` (verify exact path after building; adjust `HintPath` if the build lands in `BossMod/bin/Debug/`).
-- Produces: `static class Tests { static void Add(string name, Action body); static int RunAll(string? filter); }` and `static class Check { static void That(bool cond, string msg); static void Eq<T>(T expected, T actual, string label); }` — every later task registers checks through these.
+- Consumes: existing `BossMod.Tests` xunit project (ProjectReference to BossModReborn.csproj, baseline green).
+- Produces: `static class TestData { static string FixturePath(string name); }` — resolves fixture files relative to the test assembly output; every later LogPlanner test class uses it.
 
-- [ ] **Step 1: Build the plugin and locate the DLL**
+- [ ] **Step 1: Verify baseline**
 
-Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && ls BossMod/bin/x64/Debug/BossModReborn.dll || ls BossMod/bin/Debug/BossModReborn.dll`
-Expected: build succeeds; note which path exists — use it in the csproj below.
+Run: `dotnet test BossMod.Tests`
+Expected: existing tests pass (10/10 at time of writing; more may exist — all green).
 
-- [ ] **Step 2: Create the harness project**
-
-`Tools/LogPlannerTests/LogPlannerTests.csproj`:
-```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <PlatformTarget>x64</PlatformTarget>
-    <Nullable>enable</Nullable>
-    <LangVersion>preview</LangVersion>
-    <BossModDll Condition="'$(BossModDll)'==''">../../BossMod/bin/x64/Debug/BossModReborn.dll</BossModDll>
-  </PropertyGroup>
-  <ItemGroup>
-    <Reference Include="BossModReborn"><HintPath>$(BossModDll)</HintPath></Reference>
-  </ItemGroup>
-</Project>
-```
-
-`Tools/LogPlannerTests/Program.cs`:
-```csharp
-using System.Reflection;
-using System.Runtime.Loader;
-
-// resolve Dalamud dependency DLLs next to the dev install, same trick as the headless replay harness
-var dalamudDir = Environment.GetEnvironmentVariable("DALAMUD_HOME")
-    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "Library/Application Support/XIV on Mac/dalamud/Hooks/dev");
-AssemblyLoadContext.Default.Resolving += (ctx, name) =>
-{
-    var candidate = Path.Combine(dalamudDir, name.Name + ".dll");
-    return File.Exists(candidate) ? ctx.LoadFromAssemblyPath(candidate) : null;
-};
-
-return Tests.RunAll(args.Length > 0 ? args[0] : null);
-
-static class Check
-{
-    public static void That(bool cond, string msg) { if (!cond) throw new($"CHECK FAILED: {msg}"); }
-    public static void Eq<T>(T expected, T actual, string label)
-        => That(Equals(expected, actual), $"{label}: expected {expected}, got {actual}");
-}
-
-static class Tests
-{
-    private static readonly List<(string Name, Action Body)> _all = [];
-    public static void Add(string name, Action body) => _all.Add((name, body));
-    public static string FixturePath(string name) => Path.Combine(AppContext.BaseDirectory,
-        "../../../fixtures", name);
-
-    public static int RunAll(string? filter)
-    {
-        RegisterAll();
-        int pass = 0, fail = 0;
-        foreach (var (name, body) in _all)
-        {
-            if (filter != null && !name.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                continue;
-            try { body(); Console.WriteLine($"PASS {name}"); ++pass; }
-            catch (Exception ex) { Console.WriteLine($"FAIL {name}: {ex.Message}"); ++fail; }
-        }
-        Console.WriteLine($"{pass} passed, {fail} failed");
-        return fail == 0 ? 0 : 1;
-    }
-
-    private static void RegisterAll()
-    {
-        Tests.Add("smoke_dll_loads", () =>
-            Check.That(typeof(BossMod.ActionID).Assembly != null, "BossModReborn.dll loads"));
-        // later tasks append Register*() calls here
-    }
-}
-```
-Checks from later tasks live in `Tools/LogPlannerTests/Checks/<Unit>Checks.cs` as `static class <Unit>Checks { public static void Register() { Tests.Add(...); } }`, invoked from `RegisterAll()`.
-
-- [ ] **Step 3: Generate the fixture** (uses the already-downloaded sample; re-download if absent)
+- [ ] **Step 2: Generate the fixture**
 
 Run:
 ```bash
-curl -s "https://raalm.com/m-spec/data/spec_ranking_bard-bard_dancing-mad.json" -o /tmp/raalm_full.json 2>/dev/null || true
+curl -s "https://raalm.com/m-spec/data/spec_ranking_bard-bard_dancing-mad.json" -o /tmp/raalm_full.json
 python3 - <<'EOF'
 import json, pathlib
 src = json.load(open('/tmp/raalm_full.json'))
 src['reports'] = src['reports'][:1]
 src['reports'][0]['fights'] = src['reports'][0]['fights'][:1]
-out = pathlib.Path('Tools/LogPlannerTests/fixtures/raalm_trimmed.json')
+out = pathlib.Path('BossMod.Tests/LogPlanner/fixtures/raalm_trimmed.json')
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(src))
 print(out.stat().st_size, 'bytes')
 EOF
 ```
-Expected: fixture file ~30-60 KB containing 1 report with 1 fight (bard has `casts`, 7 other players do not).
+Expected: fixture file ~30-60 KB containing 1 report with 1 fight (bard has `casts`, 7 other players do not). If raalm.com is unreachable, a pre-downloaded copy exists at the session scratchpad `raalm_bard.json` — trim that instead.
 
-- [ ] **Step 4: Run the harness**
+- [ ] **Step 3: Add fixture copying + helper**
 
-Run: `dotnet run --project Tools/LogPlannerTests`
-Expected: `PASS smoke_dll_loads` … `1 passed, 0 failed`, exit 0.
+In `BossMod.Tests/BossMod.Tests.csproj`, add inside the root `<Project>`:
+```xml
+  <ItemGroup>
+    <None Include="LogPlanner/fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+```
+
+`BossMod.Tests/LogPlanner/TestData.cs`:
+```csharp
+namespace BossMod.Tests.LogPlanner;
+
+public static class TestData
+{
+    public static string FixturePath(string name) =>
+        Path.Combine(AppContext.BaseDirectory, "LogPlanner", "fixtures", name);
+}
+```
+(If the test project has no implicit `using System.IO;`, add it — match the existing test files' using style.)
+
+- [ ] **Step 4: Smoke fact for the fixture**
+
+Append to `TestData.cs` (or a small `FixtureTests.cs` if the project convention separates helpers from facts):
+```csharp
+public class FixtureTests
+{
+    [Xunit.Fact]
+    public void FixtureIsPresent() =>
+        Xunit.Assert.True(File.Exists(TestData.FixturePath("raalm_trimmed.json")));
+}
+```
+Use the project's existing `using Xunit;` style rather than fully-qualified names if other test files do.
+
+Run: `dotnet test BossMod.Tests --filter "FullyQualifiedName~FixtureTests"`
+Expected: 1 passed.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add Tools/LogPlannerTests
-git commit -m "test: add LogPlanner console test harness and raalm fixture"
+git add BossMod.Tests
+git commit -m "test: LogPlanner test scaffolding and raalm fixture"
 ```
 
 ---
