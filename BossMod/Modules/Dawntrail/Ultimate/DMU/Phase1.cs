@@ -409,14 +409,12 @@ class Gravitas(BossModule module) : Components.UniformStackSpread(module, 5, 5, 
     private enum TetherGroup { Support, DPS }
     private TetherGroup tetherGroup = TetherGroup.Support;
 
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
-
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
         base.DrawArenaForeground(pcSlot, pc);
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         bool partyConfigRolesSet = true;
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             partyConfigRolesSet = false;
         }
@@ -953,7 +951,6 @@ class TeleTrouncing(BossModule module) : BossComponent(module) {
 }
 
 class GravenImage3(BossModule module) : Components.UniformStackSpread(module, 5, 5, 1, 1) {
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
 
     private enum TetherGroup { Support, DPS }
@@ -989,12 +986,12 @@ class GravenImage3(BossModule module) : Components.UniformStackSpread(module, 5,
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
         base.DrawArenaForeground(pcSlot, pc);
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
 
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         // Static strategy - keep separate to make it easier to manage
         if (dmuConfig.P1TeleTrouncing == DMUConfig.P1TeleTrouncingStrategy.Modified_Xolo && dmuConfig.P1GravenImage3Static) {

@@ -1,8 +1,8 @@
 # Per-Fight Role Overrides and Per-Mechanic Role Remaps
 
 **Date:** 2026-07-17 (revised after independent + Codex staff-engineer review)
-**Status:** Approved design, pending re-review
-**Branch:** feat/coordination-planner-c
+**Status:** Implemented (deviations: GroupAssignment module-less overloads rewired through EffectiveAssignments instead of removed — 30+ unchanged call sites, identical effective-role outcome; permutation editor uses always-valid swap semantics instead of red-invalid states; multibox frame extension uses append-within-padding + EffectiveRolesValid sentinel instead of a layout version field (verified compatible in all old/new main×alt combinations))
+**Branch:** feat/per-fight-roles (from feat/coordination-planner-c)
 
 ## Problem
 
@@ -110,8 +110,8 @@ public sealed record class RoleRemap
   never both apply at the boundary instant.
 - **At most one remap active at any instant.** Overlap (same-state windows
   intersecting under half-open semantics) is a validator **error**, not a
-  warning. If invalid data reaches the resolver anyway, the earliest entry in
-  list order wins — deterministic on every client.
+  warning. If invalid data reaches the resolver anyway, the earliest
+  `WindowStart` wins (list order breaks ties) — deterministic on every client.
 - Serialized by `JsonCoordinationPlanConverter` as a new optional section;
   plans without it deserialize with no remaps. Deserialization goes through
   `RolePermutation`'s fail-closed construction.
@@ -235,6 +235,15 @@ global config: the editor edits the baseline, not the effective view.
 - Frame-layout caution: extending `MultiboxSyncState` must respect the
   existing payload-size/padding guard (512-byte legacy collision) — bump the
   layout version alongside the added bytes.
+- **Caveat: editor preview ignores the remap lane.** The plan editor's preview
+  accessors (`CoordinationPlanExecution.PreviewMovementAt`/etc.) evaluate
+  movement/constraint/boss lanes at an arbitrary scrub time, but role labels
+  shown while scrubbing reflect the live-time effective role, not what the
+  remap lane would produce at the scrubbed time.
+- **Caveat: multibox position overrides stay keyed by baseline roles.** A
+  mid-fight remap moves coordination lanes (movement/constraint/boss) to their
+  new effective role, but multibox position-override spots — which key off
+  the pre-remap baseline role — do not follow the remap.
 
 ## Validation
 

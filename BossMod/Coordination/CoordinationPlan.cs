@@ -19,6 +19,7 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
     public List<Plan.Entry>[] Constraint = MakeLanes(); // indexed by (int)PartyRolesConfig.Assignment
     public List<Plan.Entry> Utility = []; // single shared lane: DiveEnd invuln for the whole party
     public List<Plan.Entry> BossLane = []; // single shared lane for the encounter's primary target (HoldAt)
+    public List<Plan.Entry> RoleRemap = []; // single shared lane: windowed role permutations (half-open windows, at most one active; earliest window start wins)
 
     private static List<Plan.Entry>[] MakeLanes()
     {
@@ -34,7 +35,10 @@ public sealed record class CoordinationPlan(string Name, Type Encounter)
         Movement = [.. Movement.Select(l => new List<Plan.Entry>([.. l]))],
         Constraint = [.. Constraint.Select(l => new List<Plan.Entry>([.. l]))],
         Utility = [.. Utility],
-        BossLane = [.. BossLane]
+        BossLane = [.. BossLane],
+        RoleRemap = [.. RoleRemap.Select(static e => e.Value is RoleRemapValue rv
+            ? new Plan.Entry(rv with { }) { StateID = e.StateID, TimeSinceActivation = e.TimeSinceActivation, WindowLength = e.WindowLength, Disabled = e.Disabled }
+            : e)]
     };
 }
 
@@ -81,6 +85,16 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         if (jdoc.RootElement.TryGetProperty("Utility", out var jutility))
             ReadLaneEntries(jutility, CoordinationLane.Utility, res.Utility, name, "Utility lane");
 
+        if (jdoc.RootElement.TryGetProperty(nameof(CoordinationPlan.RoleRemap), out var jremap))
+        {
+            foreach (var js in jremap.EnumerateArray())
+            {
+                var e = new Plan.Entry(new RoleRemapValue());
+                ReadEntryFields(ref e, js);
+                res.RoleRemap.Add(e);
+            }
+        }
+
         return res;
     }
 
@@ -109,6 +123,7 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         writer.WriteEndObject();
         WriteLane(writer, "Boss", value.BossLane);
         WriteLane(writer, "Utility", value.Utility);
+        WriteRemapLane(writer, value.RoleRemap);
         writer.WriteEndObject();
     }
 
@@ -145,6 +160,20 @@ public class JsonCoordinationPlanConverter : JsonConverter<CoordinationPlan>
         {
             writer.WriteStartObject();
             writer.WriteString(nameof(CoordinationValue.Option), ((CoordinationValue)e.Value).Option.ToString());
+            WriteEntryFields(writer, e);
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+    }
+
+    private static void WriteRemapLane(Utf8JsonWriter writer, List<Plan.Entry> lane)
+    {
+        if (lane.Count == 0)
+            return;
+        writer.WriteStartArray(nameof(CoordinationPlan.RoleRemap));
+        foreach (var e in lane)
+        {
+            writer.WriteStartObject();
             WriteEntryFields(writer, e);
             writer.WriteEndObject();
         }

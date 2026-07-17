@@ -64,6 +64,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private bool _mboxTpClickPrevLmb;
     private bool _mboxTpClickPrevRmb;
     private bool _mboxTpClickLoggedArm;
+    // last time a fresh mbox state frame was successfully read; backs the alt-snapshot staleness
+    // grace below (a stalled poll isn't proof the main died - see UpdateMultiboxSyncAlt)
+    private DateTime _mboxLastFreshState;
     // After a click-TP fires, schedule a follow-up "TP-to-main" pulse N frames later, using
     // main's settled (post-terrain-snap) position. Corrects for height/snap drift between the
     // click target and where main actually ends up.
@@ -147,6 +150,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _rsr = new(_dalamud);
         _hints = new();
         _bossmod = new(_ws);
+        // deliberately NOT phase-gated (unlike AIHintsBuilder's activeModule local): gating this
+        // pre-pull hid the per-fight override from module-less consumers and the multibox
+        // broadcast while module-full consumers already applied it, so clients diverged pre-pull
+        Assignments.EffectiveAssignments.ActiveModuleProvider = () => _bossmod.ActiveModule;
         _fightTimeline = new(_ws, _bossmod);
         _zonemod = new(_ws);
         _hintsBuilder = new(_ws, _bossmod, _zonemod, _rsr);
@@ -217,6 +224,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _mboxPlanListSub?.Dispose();
         _mboxWriter?.Dispose();
         _mboxReader?.Dispose();
+        // plugin unload tears down the alt session (if any) — never leave a role snapshot behind
+        Assignments.EffectiveAssignments.ClearAltSnapshot();
         if (_mboxAltReportReader is IDisposable altReader && altReader != _mboxWriter as IDisposable)
             altReader.Dispose();
         if (_mboxAltReportWriter is IDisposable altWriter && altWriter != _mboxReader as IDisposable)
@@ -1006,7 +1015,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private void UpdateMultiboxSyncAlt()
     {
         if (_mboxConfig.Role != MultiboxRole.Alt || _mboxReader == null)
+        {
+            // not (or no longer) an active alt session — never let a role snapshot from a
+            // previous session/role outlive it
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
 
         // plan sync is independent of the per-frame state stream — consume it before the stale-frame early-out
         if (_mboxConfig.SyncCoordinationPlans && _mboxPlanReader?.TryRead(out var planJson) == true)
@@ -1021,7 +1035,35 @@ public sealed class Plugin : IAsyncDalamudPlugin
             ExecuteTextCommand(altCommand);
 
         if (!_mboxReader.TryRead(out var state))
+        {
+            // no new frame this tick - happens on every poll where the writer's FrameSequence
+            // hasn't advanced yet, not just on a stalled/crashed main, so treat it as a stale poll
+            // rather than proof the main is gone. Only clear the snapshot once nothing fresh has
+            // arrived for a while (2s grace, matching the existing StateId resync grace) - an
+            // immediate clear here caused per-frame role oscillation when the alt polls faster
+            // than the main writes.
+            if (DateTime.Now - _mboxLastFreshState > TimeSpan.FromSeconds(2))
+                Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
+        _mboxLastFreshState = DateTime.Now;
+
+        if (state.EffectiveRolesValid == 1)
+        {
+            Span<(ulong ContentId, PartyRolesConfig.Assignment Role)> entries = stackalloc (ulong, PartyRolesConfig.Assignment)[MultiboxSyncState.MaxSlots];
+            var n = 0;
+            for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            {
+                ref var sd = ref state.Slot(i);
+                if (sd.ContentId != 0)
+                    entries[n++] = ((ulong)sd.ContentId, state.GetEffectiveRole(i));
+            }
+            Assignments.EffectiveAssignments.SetAltSnapshot(entries[..n]);
+        }
+        else
+        {
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
+        }
 
         var player = _rotation.Player;
         if (player == null)
@@ -1209,6 +1251,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
             slot.Assignment = (byte)_mboxPrc[member.ContentId];
             slot.Flags = 0;
         }
+
+        var effectiveRoles = Assignments.EffectiveAssignments.PerSlotPartial(_ws.Party);
+        _mboxState.EffectiveRolesValid = (byte)(effectiveRoles.Length != 0 ? 1 : 0);
+        for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            _mboxState.SetEffectiveRole(i, effectiveRoles.Length != 0 ? effectiveRoles[i] : PartyRolesConfig.Assignment.Unassigned);
 
         if (_mboxConfig.SyncPositionOverrides)
             _mboxPosEditor.WritePositionsToState(ref _mboxState, _ws.Party, _mboxPrc);

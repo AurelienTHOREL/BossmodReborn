@@ -6,7 +6,6 @@
 sealed class BloodyBondage(BossModule module) : Components.CastTowers(module, (uint)AID.BloodyBondage, 4f, 1, 1)
 {
     private static readonly M09SVampFataleConfig _config = Service.Config.Get<M09SVampFataleConfig>();
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
     private BitMask _soaked;
     private readonly string[] _towerLabel = ["T", "H", "M", "R"];
 
@@ -180,10 +179,10 @@ sealed class BloodyBondage(BossModule module) : Components.CastTowers(module, (u
 
     private int GetTowerIndex(int pcSlot)
     {
-        if (_partyConfig.SlotsPerAssignment(Raid).Length == 0)
+        if (EffectiveSlotsPerAssignment().Length == 0)
             return -1;
 
-        var assignment = _partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         var index = assignment switch
         {
             PartyRolesConfig.Assignment.MT or PartyRolesConfig.Assignment.OT => 0,
@@ -198,10 +197,10 @@ sealed class BloodyBondage(BossModule module) : Components.CastTowers(module, (u
 
     private int GetLightParty(int pcSlot)
     {
-        if (_partyConfig.SlotsPerAssignment(Raid).Length == 0)
+        if (EffectiveSlotsPerAssignment().Length == 0)
             return 0;
 
-        var assignment = _partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         var lp = assignment switch
         {
             PartyRolesConfig.Assignment.MT or PartyRolesConfig.Assignment.M1 or PartyRolesConfig.Assignment.R1 or PartyRolesConfig.Assignment.H1 => 1,
@@ -218,7 +217,6 @@ sealed class CharnelCells(BossModule module) : Components.AddsMulti(module, [(ui
 sealed class BloodyBondageUndeadDeathmatch(BossModule module) : Components.CastTowers(module, (uint)AID.BloodyBondageUndeadDeathmatch, 6f, 4, 4)
 {
     private static readonly M09SVampFataleConfig _config = Service.Config.Get<M09SVampFataleConfig>();
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
     {
@@ -260,10 +258,10 @@ sealed class BloodyBondageUndeadDeathmatch(BossModule module) : Components.CastT
 
     private int GetLightParty(int pcSlot)
     {
-        if (_partyConfig.SlotsPerAssignment(Raid).Length == 0)
+        if (EffectiveSlotsPerAssignment().Length == 0)
             return 0;
 
-        var assignment = _partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         var lp = assignment switch
         {
             PartyRolesConfig.Assignment.MT or PartyRolesConfig.Assignment.M1 or PartyRolesConfig.Assignment.R1 or PartyRolesConfig.Assignment.H1 => 1,

@@ -126,7 +126,6 @@ sealed class MaelstromGustCones(BossModule module) : Components.GenericAOEs(modu
 
 sealed class MaelstromBaitSafeSpots(BossModule module) : BossComponent(module)
 {
-    private readonly PartyRolesConfig _roles = Service.Config.Get<PartyRolesConfig>();
     private MaelstromGustCones? _cones;
 
     private const float Distance = 6.5f;
@@ -142,7 +141,7 @@ sealed class MaelstromBaitSafeSpots(BossModule module) : BossComponent(module)
         if (pc == null || _cones == null || _cones._resolved)
             return;
 
-        var assignments = _roles.AssignmentsPerSlot(WorldState.Party);
+        var assignments = EffectiveAssignmentsPerSlot();
         if (assignments.Length == 0 || (uint)slot >= (uint)assignments.Length)
             return;
 

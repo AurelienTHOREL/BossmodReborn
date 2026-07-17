@@ -723,7 +723,7 @@ sealed class P4CrystallizeTimeRewind(BossModule module) : Components.GenericKnoc
         {
             var midpoint = SafeCorner();
             Arena.AddCircle(midpoint, 1f);
-            var offset = AssignedPositionOffset(pc, Service.Config.Get<PartyRolesConfig>()[Raid.Members[pcSlot].ContentId]);
+            var offset = AssignedPositionOffset(pc, EffectiveAssignment(Raid.Members[pcSlot].ContentId));
             if (offset != default)
                 Arena.AddCircle(midpoint + offset, 1, Colors.Safe);
         }

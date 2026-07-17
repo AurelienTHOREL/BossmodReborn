@@ -50,7 +50,6 @@ class PathOfLight(BossModule module) : Components.GenericTowers(module, (uint)AI
 
 // Used for setting up each player's role, such as the shape the player has, the pair the player belongs, if the player is a helper or soaker, etc.
 class ForsakenShapes(BossModule module) : BossComponent(module) {
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
     public int currentTowerSet = 1; // We start on odd tower set
     public bool towerSetLocked = false;
@@ -130,7 +129,7 @@ class ForsakenShapes(BossModule module) : BossComponent(module) {
             towerSetLocked = false;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
@@ -483,7 +482,6 @@ class ForsakenBaitsBossClones(BossModule module) : Components.UniformStackSpread
 class ForsakenSolverSet1(BossModule module) : BossComponent(module) {
     private ForsakenShapes? shapes = module.FindComponent<ForsakenShapes>();
     private PathOfLight? towers = module.FindComponent<PathOfLight>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
     public uint colourCircle = Colors.Safe;
 
@@ -542,7 +540,7 @@ class ForsakenSolverSet1(BossModule module) : BossComponent(module) {
         // Case: SW players with same debuffs
         if (shapes.supportHelpers[pcSlot]) {
             var swPosition = towers.CurrentSW.Value.Position;
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
             if (dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_Markerless ||
                 dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_DN_ZENITH_Markers) {
@@ -606,7 +604,7 @@ class ForsakenSolverSet1(BossModule module) : BossComponent(module) {
         // Case: SE players with same debuffs
         if (shapes.dpsHelpers[pcSlot]) {
             var sePosition = towers.CurrentSE.Value.Position;
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
             if (dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_Markerless ||
                 dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_DN_ZENITH_Markers) {
@@ -671,7 +669,6 @@ class ForsakenSolverSet1(BossModule module) : BossComponent(module) {
 class ForsakenSolverSet2(BossModule module) : BossComponent(module) {
     private ForsakenShapes? shapes = module.FindComponent<ForsakenShapes>();
     private PathOfLight? towers = module.FindComponent<PathOfLight>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
 
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
@@ -690,7 +687,7 @@ class ForsakenSolverSet2(BossModule module) : BossComponent(module) {
         // Case: SW players with different debuffs (soakers)
         if (shapes.swSoakers[pcSlot]) {
             var swPosition = towers.CurrentSW.Value.Position;
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
             var toCenter = (Arena.Center - swPosition).Normalized();
             if (toCenter.LengthSq() <= 0) {
@@ -728,7 +725,7 @@ class ForsakenSolverSet2(BossModule module) : BossComponent(module) {
         // Case: SW players with same debuffs (helpers)
         if (shapes.supportHelpers[pcSlot]) {
             var swPosition = towers.CurrentSW.Value.Position;
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
             var toCenter = (Arena.Center - swPosition).Normalized();
             if (toCenter.LengthSq() <= 0) {
@@ -766,7 +763,7 @@ class ForsakenSolverSet2(BossModule module) : BossComponent(module) {
         // Case: SE players with different debuffs (soakers)
         if (shapes.seSoakers[pcSlot]) {
             var sePosition = towers.CurrentSE.Value.Position;
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
             var toCenter = (Arena.Center - sePosition).Normalized();
             if (toCenter.LengthSq() <= 0) {
@@ -804,7 +801,7 @@ class ForsakenSolverSet2(BossModule module) : BossComponent(module) {
         // Case: SE players with same debuffs (helpers)
         if (shapes.dpsHelpers[pcSlot]) {
             var sePosition = towers.CurrentSE.Value.Position;
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
             var toCenter = (Arena.Center - sePosition).Normalized();
             if (toCenter.LengthSq() <= 0) {
@@ -909,7 +906,6 @@ class Trine(BossModule module) : Components.GenericAOEs(module, (uint)AID.Trine)
     private List<AOEInstance> aoes = [];
     private List<Actor> triangles = new List<Actor>();
     private float radius = 10 * MathF.Sqrt(3) / 3;
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void OnActorCreated(Actor actor) {
         if (actor.OID == (uint)OID.YellowTriangle || actor.OID == (uint)OID.YellowTriangle1) {
@@ -964,11 +960,11 @@ class Trine(BossModule module) : Components.GenericAOEs(module, (uint)AID.Trine)
             return;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         var waymarkA = WorldState.Waymarks.GetFieldMark((int)Waymark.A);
         var waymark1 = WorldState.Waymarks.GetFieldMark((int)Waymark.N1);

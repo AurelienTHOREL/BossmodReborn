@@ -30,7 +30,6 @@ public sealed class AIHintsBuilder : IDisposable
         4410u, 4175u
     ];
     private static readonly HashSet<uint> ignore = [27503u, 33626u]; // action IDs that the AI should ignore
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
     private static readonly ActionTweaksConfig _config = Service.Config.Get<ActionTweaksConfig>();
     private static readonly Dictionary<uint, (byte, byte, byte, uint, string, string, string, int, bool, uint)> _spellCache = [];
 
@@ -69,8 +68,10 @@ public sealed class AIHintsBuilder : IDisposable
 
         if (player != null)
         {
-            var playerAssignment = _partyConfig[_ws.Party.Members[playerSlot].ContentId];
             var activeModule = _bmm.ActiveModule?.StateMachine.ActivePhase != null ? _bmm.ActiveModule : null;
+            // un-gated module for the assignment lookup: the per-fight override and remap layers
+            // should apply pre-pull too, even though CalculateAIHints itself stays phase-gated below
+            var playerAssignment = Assignments.EffectiveAssignments.For(_ws.Party.Members[playerSlot].ContentId, _bmm.ActiveModule);
             var outOfCombatPriority = activeModule?.ShouldPrioritizeAllEnemies == true ? 0 : AIHints.Enemy.PriorityUndesirable;
             var isTank = playerAssignment == PartyRolesConfig.Assignment.MT;
             if (!isTank && playerAssignment == PartyRolesConfig.Assignment.OT)

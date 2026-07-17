@@ -11,7 +11,7 @@ public static class AssignmentValidator
     public static Status Validate(BossModule module)
     {
         var party = module.Raid;
-        var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlot(party);
+        var roles = EffectiveAssignments.PerSlot(party);
         if (roles.Length == 0)
             return Status.RolesIncomplete; // not every role assigned exactly once
 
