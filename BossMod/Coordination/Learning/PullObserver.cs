@@ -333,9 +333,13 @@ public sealed class PullObserver : IDisposable
         return res;
     }
 
-    // mirrors CoordinationManager.Initialize's rootPath (Plugin.cs: ConfigDirectory + "/coordination");
-    // CoordinationPlanDatabase doesn't expose that root, and adding an accessor is out of this task's
-    // file scope, so it's re-derived here from the same Dalamud service the plugin uses
+    // uses CoordinationPlanDatabase.RootPath when available (matches Plugin.cs's
+    // ConfigDirectory + "/coordination" exactly); falls back to re-deriving it only if the database
+    // failed to initialize (CoordinationManager.Initialize logs and leaves Database null on error)
     private static string StorePathFor(Type moduleType)
-        => Path.Combine(Service.PluginInterface.ConfigDirectory.FullName, "coordination", "learning", moduleType.FullName + ".json");
+    {
+        var root = CoordinationManager.Database?.RootPath
+            ?? Path.Combine(Service.PluginInterface.ConfigDirectory.FullName, "coordination");
+        return Path.Combine(root, "learning", moduleType.FullName + ".json");
+    }
 }

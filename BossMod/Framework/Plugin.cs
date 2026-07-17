@@ -29,6 +29,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private WorldState _ws = null!;
     private AIHints _hints = null!;
     private BossModuleManager _bossmod = null!;
+    private Coordination.Learning.PullObserver _pullObserver = null!;
     private FightTimeline.FightTimelineRecorder _fightTimeline = null!;
     private ZoneModuleManager _zonemod = null!;
     private AIHintsBuilder _hintsBuilder = null!;
@@ -155,6 +156,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
         // pre-pull hid the per-fight override from module-less consumers and the multibox
         // broadcast while module-full consumers already applied it, so clients diverged pre-pull
         Assignments.EffectiveAssignments.ActiveModuleProvider = () => _bossmod.ActiveModule;
+        _pullObserver = new(_ws, _bossmod);
+        // main thread only (fired from PullObserver.Update, polled in DrawUI): push the learned
+        // patch to alts the same way the manual SYNCPLAN command does (writer null on Alt role, so
+        // this is inherently a main-client-only push - see Plugin.cs OnCommand's SYNCPLAN case) and
+        // surface a toast + log lines so the user sees what learning did without opening the editor
+        _pullObserver.PatchApplied += (plan, report) =>
+        {
+            if (_mboxPlanWriter != null)
+                _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(plan));
+            Service.ChatGui.Print($"[BMR] Learned: {report.NewEntries} new, {report.Refined} refined, {report.Warnings} warnings, {report.Observing} observing");
+            foreach (var msg in report.Messages)
+                Service.Log($"[Learning] {msg}");
+        };
         _fightTimeline = new(_ws, _bossmod);
         _zonemod = new(_ws);
         _hintsBuilder = new(_ws, _bossmod, _zonemod, _rsr);
@@ -251,6 +265,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _hintsBuilder.Dispose();
         _zonemod.Dispose();
         _fightTimeline.Dispose();
+        _pullObserver.Dispose();
         _bossmod.Dispose();
         CommandManager.RemoveHandler("/bmr");
         GarbageCollection();
@@ -429,6 +444,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _bossmod.Update();
         _zonemod.ActiveModule?.Update();
         _hintsBuilder.Update(_hints, PartyState.PlayerSlot, moveImminent);
+        _pullObserver.Update();
         Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints, _amex);
         _amex.QueueManualActions();
         _rotation.Update(_amex.AnimationLockDelayEstimate, _movementOverride.IsMoving(), Service.Condition[ConditionFlag.DutyRecorderPlayback]);

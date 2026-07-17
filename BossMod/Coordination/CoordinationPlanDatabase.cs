@@ -20,6 +20,11 @@ public sealed class CoordinationPlanDatabase
     public Event<Type> ListModified = new();
     public Event<CoordinationPlan?, CoordinationPlan?> PlanModified = new(); // (old, new)
 
+    // the directory plans are stored under (== the ctor's rootPath); learning wants this to derive
+    // its own store path (BossMod/Coordination/Learning/PullObserver.cs:StorePathFor) rather than
+    // re-deriving ConfigDirectory + "/coordination" from Service.PluginInterface independently.
+    public string RootPath => _planStore.FullName;
+
     private readonly FileInfo _manifestPath;
     private readonly DirectoryInfo _planStore;
 
