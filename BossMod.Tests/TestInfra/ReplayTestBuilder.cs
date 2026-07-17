@@ -17,7 +17,7 @@ public sealed class ReplayTestBuilder
     public static readonly DateTime T0 = new(2026, 1, 1);
 
     private const uint MaxHP = 100000;
-    private const uint DefaultDamage = 50000;
+    private const float DefaultHpFraction = 0.5f;
 
     private readonly Replay _replay = new();
     private readonly List<Replay.Participant> _party = [];
@@ -73,6 +73,17 @@ public sealed class ReplayTestBuilder
     public ReplayTestBuilder AddCast(uint sourceOid, uint actionId, float castStart, float castEnd,
         float locX, float locZ, params (int slot, bool damage)[] targets)
     {
+        var withFraction = new (int slot, bool damage, float hpFraction)[targets.Length];
+        for (var i = 0; i < targets.Length; ++i)
+        {
+            withFraction[i] = (targets[i].slot, targets[i].damage, DefaultHpFraction);
+        }
+        return AddCast(sourceOid, actionId, castStart, castEnd, locX, locZ, withFraction);
+    }
+
+    public ReplayTestBuilder AddCast(uint sourceOid, uint actionId, float castStart, float castEnd,
+        float locX, float locZ, params (int slot, bool damage, float hpFraction)[] targets)
+    {
         if (!_bossByOid.TryGetValue(sourceOid, out var source))
         {
             throw new InvalidOperationException($"AddCast: no participant with oid {sourceOid:X8}; call AddBoss first.");
@@ -86,12 +97,12 @@ public sealed class ReplayTestBuilder
         });
 
         var evt = new Replay.Action(action, T0.AddSeconds(castEnd), source, null, loc, 0, 0, 0, default);
-        foreach (var (slot, damage) in targets)
+        foreach (var (slot, damage, hpFraction) in targets)
         {
             var effects = default(ActionEffects);
             if (damage)
             {
-                effects[0] = EncodeDamageEffect(DefaultDamage);
+                effects[0] = EncodeDamageEffect((uint)(hpFraction * MaxHP));
             }
             evt.Targets.Add(new(_party[slot], effects));
         }
