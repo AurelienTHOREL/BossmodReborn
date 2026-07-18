@@ -68,6 +68,25 @@ public class RaalmClientTests
     }
 
     [Fact]
+    public async Task ClientMalformedResponsePreservesStaleCache()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "spec_ranking_bard-bard_dancing-mad.json");
+        File.Copy(TestData.FixturePath("raalm_trimmed.json"), path);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow - TimeSpan.FromDays(30)); // expired
+        using var c = new RaalmClient(dir)
+        {
+            FetchOverride = _ => Task.FromResult("<html>rate limited</html>"u8.ToArray()),
+        };
+        var r = await c.GetRankingAsync("bard-bard", "dancing-mad");
+        Assert.True(r.Data != null, "stale cache survives a malformed refresh");
+        Assert.True(r.Error != null, "malformed response surfaced as error");
+        await using var cached = File.OpenRead(path);
+        Assert.True(RaalmSpecRanking.Parse(cached) != null,
+            "cache file still parses after failed refresh");
+    }
+
+    [Fact]
     public async Task ClientErrorNoCache()
     {
         using var c = new RaalmClient(TempDir())

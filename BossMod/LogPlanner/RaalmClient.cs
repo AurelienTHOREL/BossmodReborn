@@ -39,9 +39,18 @@ public sealed class RaalmClient(string cacheDir) : IDisposable
             {
                 var bytes = await (FetchOverride?.Invoke(url) ?? _http.GetByteArrayAsync(url))
                     .ConfigureAwait(false);
-                Directory.CreateDirectory(cacheDir);
-                await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(false);
-                haveCache = true;
+                // parse before touching disk: a malformed response (rate-limit page, truncated
+                // body) must never replace a previously good cache copy
+                using var mem = new MemoryStream(bytes);
+                var fetched = RaalmSpecRanking.Parse(mem);
+                if (fetched != null)
+                {
+                    await ReplaceCacheAsync(path, bytes).ConfigureAwait(false);
+                    return new(fetched, File.GetLastWriteTimeUtc(path), null);
+                }
+                error = $"{url}: response failed to parse";
+                Service.Log($"[LogPlanner] fetch returned malformed data, "
+                    + $"{(haveCache ? "keeping stale cache" : "no cache")}: {error}");
             }
             catch (Exception ex)
             {
@@ -66,6 +75,23 @@ public sealed class RaalmClient(string cacheDir) : IDisposable
         {
             Service.Log($"[LogPlanner] cache read failed for {path}: {ex.Message}");
             return new(null, null, error ?? $"{path}: {ex.Message}");
+        }
+    }
+
+    // temp-file + rename so a torn write can never leave a half-written cache behind
+    private async Task ReplaceCacheAsync(string path, byte[] bytes)
+    {
+        Directory.CreateDirectory(cacheDir);
+        var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(tmp, bytes).ConfigureAwait(false);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+                File.Delete(tmp);
         }
     }
 
