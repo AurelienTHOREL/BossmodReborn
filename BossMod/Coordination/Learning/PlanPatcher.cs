@@ -118,7 +118,9 @@ public static class PlanPatcher
         {
             if (lane[i].Value is CoordinationValue v && v.LearnedId.Length > 0 && v.LearnedId == adj.Value.LearnedId)
             {
-                lane[i] = lane[i] with { Value = adj.Value, Disabled = disable };
+                // a refine (disable: false) must not silently re-enable an entry the user manually
+                // disabled; a disable adjustment still disables regardless of prior state
+                lane[i] = lane[i] with { Value = adj.Value, Disabled = disable || lane[i].Disabled };
                 ++replaced;
             }
         }

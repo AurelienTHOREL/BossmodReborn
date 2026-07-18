@@ -104,6 +104,28 @@ public class PlanPatcherTests
         Assert.False(entry.Disabled);
     }
 
+    // I2 regression: a refine must not silently re-enable an entry the user manually disabled -
+    // the new value applies, but Disabled stays true
+    [Fact]
+    public void RefineValuePreservesManuallyDisabledEntry()
+    {
+        var plan = new CoordinationPlan("test", typeof(object));
+        plan.Constraint[0].Add(new(new CoordinationValue { Option = CoordinationDirective.KeepOut, LearnedId = "x", RangeMax = 5f })
+        {
+            StateID = 0x10,
+            TimeSinceActivation = 3f,
+            WindowLength = 6f,
+            Disabled = true,
+        });
+        var adj = new PlanAdjustment(AdjustmentKind.RefineValue, new(0x10, 1, 1, 0), 0, 0x10, 3f, 6f,
+            new() { Option = CoordinationDirective.KeepOut, LearnedId = "x", RangeMax = 8f });
+        var patched = PlanPatcher.Apply(plan, [adj], null, []);
+        Assert.NotNull(patched);
+        var entry = Assert.Single(patched!.Constraint[0]);
+        Assert.Equal(8f, ((CoordinationValue)entry.Value).RangeMax);
+        Assert.True(entry.Disabled);
+    }
+
     // RefineValue must be able to locate entries across BOTH Movement and Constraint lanes for the role
     [Fact]
     public void RefineValueSearchesBothMovementAndConstraintLanes()

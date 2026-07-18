@@ -34,8 +34,8 @@ public static class ShapeInference
 
     private static InferredZone? FromHitGeometry(PullSample sample)
     {
-        var hitDists = sample.Roles.Where(r => r.Hit).Select(Dist).ToList();
-        var unhitDists = sample.Roles.Where(r => !r.Hit).Select(Dist).ToList();
+        var hitDists = sample.Roles.Where(r => r.Hit).Select(r => Dist(r, sample)).ToList();
+        var unhitDists = sample.Roles.Where(r => !r.Hit).Select(r => Dist(r, sample)).ToList();
         if (hitDists.Count == 0 || unhitDists.Count == 0)
             return null; // nothing to bracket against - everyone hit (raidwide) or nobody
         var inner = hitDists.Max();
@@ -45,7 +45,14 @@ public static class ShapeInference
         return new(ZoneShape.Circle, Math.Min(inner + Padding, outer), 0f, 0f, 0f);
     }
 
-    private static float Dist(RoleSample r) => MathF.Sqrt(r.ArenaX * r.ArenaX + r.ArenaZ * r.ArenaZ);
+    // impact-relative: bracket against the sample's actual impact point, not the arena origin
+    // (mirrors WipeAnalyzer.RefinedRange/HitRolesInsideZone, which already do this correctly)
+    private static float Dist(RoleSample r, PullSample s)
+    {
+        var dx = r.ArenaX - s.ArenaX;
+        var dz = r.ArenaZ - s.ArenaZ;
+        return MathF.Sqrt(dx * dx + dz * dz);
+    }
 
     private static InferredZone ClipToAreaCap(InferredZone z, float arenaRadius)
     {

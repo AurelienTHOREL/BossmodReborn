@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using BossMod.Assignments;
 using BossMod.Coordination.Learning;
 using Xunit;
 
@@ -32,7 +33,8 @@ public class HintCoverageAnalyzerTests
         Dictionary<MechanicFingerprint, bool> result;
         try
         {
-            result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries);
+            result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries,
+                new Dictionary<ulong, PartyRolesConfig.Assignment>());
         }
         catch (TypeInitializationException ex) when (ex.InnerException is NullReferenceException)
         {
@@ -45,10 +47,54 @@ public class HintCoverageAnalyzerTests
         Assert.False(covered);
     }
 
+    // C1 guard: Reconstruct runs on PullObserver's background analysis thread and must NEVER call back
+    // into Assignments.EffectiveAssignments (its RemapProvider delegate mutates CoordinationManager's
+    // unsynchronized _execCache, which the main/framework thread mutates every frame via Apply() -
+    // final-review C1). The assignmentByInstance snapshot is the only source of truth here; pin that
+    // contract by wiring a flagging resolver and asserting it is never invoked.
+    [Fact]
+    public void NeverInvokesEffectiveAssignmentsRemapProvider()
+    {
+        var fingerprint = new MechanicFingerprint(0x10, 0x4501, 111, 0);
+        var queries = new List<CoverageQuery> { new(fingerprint, new DateTime(2026, 1, 1), 1UL) };
+
+        var invoked = false;
+        var previous = EffectiveAssignments.RemapProvider;
+        EffectiveAssignments.RemapProvider = _ =>
+        {
+            invoked = true;
+            return RolePermutation.Identity;
+        };
+        try
+        {
+            Dictionary<MechanicFingerprint, bool> result;
+            try
+            {
+                result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries,
+                    new Dictionary<ulong, PartyRolesConfig.Assignment>());
+            }
+            catch (TypeInitializationException ex) when (ex.InnerException is NullReferenceException)
+            {
+                Console.WriteLine("Skipping NeverInvokesEffectiveAssignmentsRemapProvider: WorldState's ctor " +
+                    $"requires Service.LuminaGameData (only set in-plugin with real game data); got: {ex}");
+                return;
+            }
+
+            Assert.False(invoked);
+            Assert.True(result.TryGetValue(fingerprint, out var covered));
+            Assert.False(covered);
+        }
+        finally
+        {
+            EffectiveAssignments.RemapProvider = previous;
+        }
+    }
+
     [Fact]
     public void NoQueriesProducesEmptyResult()
     {
-        var result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", []);
+        var result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", [],
+            new Dictionary<ulong, PartyRolesConfig.Assignment>());
 
         Assert.Empty(result);
     }
@@ -71,7 +117,8 @@ public class HintCoverageAnalyzerTests
         var replay = ReplayParserLog.Parse(log, ref progress, CancellationToken.None);
         Assert.NotEmpty(replay.Ops);
 
-        var res = HintCoverageAnalyzer.Reconstruct(replay.Ops, replay.QPF, replay.GameVersion, []);
+        var res = HintCoverageAnalyzer.Reconstruct(replay.Ops, replay.QPF, replay.GameVersion, [],
+            new Dictionary<ulong, PartyRolesConfig.Assignment>());
 
         Assert.Empty(res);
     }

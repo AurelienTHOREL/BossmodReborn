@@ -8,10 +8,18 @@ public sealed record class CoverageQuery(MechanicFingerprint Fingerprint, DateTi
 // (mirroring ReplayBuilder's setup) and, at each query's resolve time, checks whether the then-active
 // module's AIHints forbade the victim's position (spec par.2.1). Read-only over its inputs; the private
 // world/module-manager pair it builds is never exposed.
+//
+// Runs entirely on PullObserver's background analysis Task. It must NEVER call
+// Assignments.EffectiveAssignments (or anything reaching CoordinationManager) itself: that resolver's
+// RemapProvider delegate reaches CoordinationManager.GetExecution, which mutates the unsynchronized
+// _execCache - safe only from the main/framework thread, which calls CoordinationManager.Apply every
+// frame. A background call there raced that mutation (final-review C1). assignmentByInstance is a
+// plain snapshot dictionary built by PullObserver.CaptureRoles on the main thread instead.
 public static class HintCoverageAnalyzer
 {
     public static Dictionary<MechanicFingerprint, bool> Reconstruct(
-        IReadOnlyList<WorldState.Operation> ops, ulong qpf, string gameVersion, IReadOnlyList<CoverageQuery> queries)
+        IReadOnlyList<WorldState.Operation> ops, ulong qpf, string gameVersion, IReadOnlyList<CoverageQuery> queries,
+        IReadOnlyDictionary<ulong, PartyRolesConfig.Assignment> assignmentByInstance)
     {
         var result = new Dictionary<MechanicFingerprint, bool>();
         if (queries.Count == 0)
@@ -34,12 +42,12 @@ public static class HintCoverageAnalyzer
             var op = ops[i];
             if (op is WorldState.OpFrameStart && started)
             {
-                queryIndex = ResolvePendingQueries(ws, mgr, hints, sorted, queryIndex, result);
+                queryIndex = ResolvePendingQueries(ws, mgr, hints, sorted, queryIndex, result, assignmentByInstance);
             }
             ws.Execute(op);
             started = true;
         }
-        queryIndex = ResolvePendingQueries(ws, mgr, hints, sorted, queryIndex, result);
+        queryIndex = ResolvePendingQueries(ws, mgr, hints, sorted, queryIndex, result, assignmentByInstance);
 
         // queries whose resolve time falls after the last op ever advances the world past: unresolvable
         var count = sorted.Count;
@@ -54,13 +62,14 @@ public static class HintCoverageAnalyzer
     // finalizes the frame that just finished (mirrors ReplayBuilder.FinishFrame's mgr.Update() call at
     // frame boundaries) and evaluates every pending query whose resolve time has now been reached
     private static int ResolvePendingQueries(WorldState ws, BossModuleManager mgr, AIHints hints,
-        List<CoverageQuery> sorted, int queryIndex, Dictionary<MechanicFingerprint, bool> result)
+        List<CoverageQuery> sorted, int queryIndex, Dictionary<MechanicFingerprint, bool> result,
+        IReadOnlyDictionary<ulong, PartyRolesConfig.Assignment> assignmentByInstance)
     {
         mgr.Update();
         var count = sorted.Count;
         while (queryIndex < count && sorted[queryIndex].ResolveTime <= ws.CurrentTime)
         {
-            Evaluate(sorted[queryIndex], ws, mgr, hints, result);
+            Evaluate(sorted[queryIndex], ws, mgr, hints, result, assignmentByInstance);
             ++queryIndex;
         }
         return queryIndex;
@@ -70,7 +79,8 @@ public static class HintCoverageAnalyzer
     // path so a duplicated fingerprint keeps its earliest (properly resolved) classification instead
     // of being silently overwritten by a later fallback
     private static void Evaluate(CoverageQuery query, WorldState ws, BossModuleManager mgr, AIHints hints,
-        Dictionary<MechanicFingerprint, bool> result)
+        Dictionary<MechanicFingerprint, bool> result,
+        IReadOnlyDictionary<ulong, PartyRolesConfig.Assignment> assignmentByInstance)
     {
         // mirror the live pull gate (AIHintsBuilder.Update): the module only provides hints once its
         // encounter has actually started; a loaded-but-unpulled module means no coverage
@@ -83,8 +93,9 @@ public static class HintCoverageAnalyzer
             return;
         }
 
+        var assignment = assignmentByInstance.GetValueOrDefault(query.VictimInstanceId, PartyRolesConfig.Assignment.Unassigned);
         hints.Clear();
-        module.CalculateAIHints(slot, victim, ResolveAssignment(ws, slot, module), hints);
+        module.CalculateAIHints(slot, victim, assignment, hints);
         hints.Normalize();
 
         var pos = victim.Position;
@@ -102,23 +113,5 @@ public static class HintCoverageAnalyzer
             }
         }
         result.TryAdd(query.Fingerprint, covered);
-    }
-
-    // mirror the live assignment lookup (AIHintsBuilder.Update): the layered resolver, not a direct
-    // PartyRolesConfig read, so per-fight overrides and coordination role remaps shape the hints the
-    // same way they did during the pull. The resolver reads global config and an externally registered
-    // remap delegate; neither is under this analyzer's control, so degrade to Unassigned (with a log)
-    // rather than aborting the whole reconstruction if they misbehave in a minimal host.
-    private static PartyRolesConfig.Assignment ResolveAssignment(WorldState ws, int slot, BossModule module)
-    {
-        try
-        {
-            return Assignments.EffectiveAssignments.For(ws.Party.Members[slot].ContentId, module);
-        }
-        catch (Exception ex)
-        {
-            Service.Log($"[HintCoverage] assignment resolution failed for slot {slot}, falling back to Unassigned: {ex}");
-            return PartyRolesConfig.Assignment.Unassigned;
-        }
     }
 }

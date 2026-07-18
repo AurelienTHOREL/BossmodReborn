@@ -31,6 +31,23 @@ public class ShapeInferenceTests
         Assert.InRange(z!.RangeMax, 4f, 9f);
     }
 
+    // I1 regression: FromHitGeometry must bracket relative to the sample's actual impact point, not
+    // the arena origin. Impact at (10,0); hit role at (12,0) is 2m from impact, unhit role at (20,0)
+    // is 10m from impact - bracket must be (2, 10], not the (12, 20] you'd get measuring from origin.
+    [Fact]
+    public void FallbackBracketsRadiusRelativeToImpactPointNotArenaOrigin()
+    {
+        var sample = new PullSample(5f, 8f, 0f, 0f, 10f, 0f,
+        [
+            new RoleSample(0, 12f, 0f, 12f, 0f, true, false),
+            new RoleSample(1, 20f, 0f, 20f, 0f, false, false),
+        ]);
+        var z = ShapeInference.Infer(null, sample, arenaRadius: 20f);
+        Assert.NotNull(z);
+        Assert.InRange(z!.RangeMax, 2f, 10f);
+        Assert.Equal(MathF.Min(2f + ShapeInference.Padding, 10f), z.RangeMax);
+    }
+
     [Fact]
     public void NoUnhitPlayersNoFallbackInference()
     {

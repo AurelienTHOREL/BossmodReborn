@@ -59,8 +59,8 @@ internal sealed class OpBuffer
 public sealed class PullObserver : IDisposable
 {
     private sealed record class PullContext(Type ModuleType, uint OID, List<WorldState.Operation> Ops,
-        Dictionary<ulong, int> RoleByInstance, WPos ArenaCenter, float ArenaRadius,
-        ulong QPF, string GameVersion, CoordinationPlan? PlanSnapshot);
+        Dictionary<ulong, int> RoleByInstance, Dictionary<ulong, PartyRolesConfig.Assignment> AssignmentByInstance,
+        WPos ArenaCenter, float ArenaRadius, ulong QPF, string GameVersion, CoordinationPlan? PlanSnapshot);
 
     private sealed record class PendingResult(Type ModuleType, CoordinationPlan? PlanSnapshot, AnalysisResult Result);
 
@@ -72,6 +72,7 @@ public sealed class PullObserver : IDisposable
     private Type? _activeModuleType;
     private uint _activeOID;
     private Dictionary<ulong, int> _roleByInstance = [];
+    private Dictionary<ulong, PartyRolesConfig.Assignment> _assignmentByInstance = [];
     private WPos _arenaCenter;
     private float _arenaRadius;
     private bool _sessionDisabled;
@@ -117,7 +118,7 @@ public sealed class PullObserver : IDisposable
             return;
         try
         {
-            var roles = CaptureRoles(module);
+            var (roles, assignmentByInstance) = CaptureRoles(module);
             var initialOps = _ws.CompareToInitial();
             foreach (var op in initialOps)
                 op.Timestamp = _ws.CurrentTime;
@@ -125,6 +126,7 @@ public sealed class PullObserver : IDisposable
             _activeModuleType = module.GetType();
             _activeOID = module.PrimaryActor.OID;
             _roleByInstance = roles;
+            _assignmentByInstance = assignmentByInstance;
             _arenaCenter = module.Center;
             _arenaRadius = module.Bounds.Radius;
             _buffer.Begin(initialOps);
@@ -170,8 +172,8 @@ public sealed class PullObserver : IDisposable
             return;
         }
 
-        var ctx = new PullContext(_activeModuleType!, _activeOID, ops, _roleByInstance, _arenaCenter, _arenaRadius,
-            _ws.QPF, _ws.GameVersion, CoordinationManager.SelectedPlan(_activeModuleType!));
+        var ctx = new PullContext(_activeModuleType!, _activeOID, ops, _roleByInstance, _assignmentByInstance,
+            _arenaCenter, _arenaRadius, _ws.QPF, _ws.GameVersion, CoordinationManager.SelectedPlan(_activeModuleType!));
         Task.Run(() => RunAnalysis(ctx));
     }
 
@@ -199,7 +201,8 @@ public sealed class PullObserver : IDisposable
             var deaths = DeathAnalysis.FindDeaths(replay, enc, ctx.RoleByInstance);
             var observations = CastExtraction.Extract(replay, enc, ctx.RoleByInstance, deaths, ctx.ArenaCenter);
             var queries = BuildCoverageQueries(observations, ctx.RoleByInstance);
-            var moduleCovered = HintCoverageAnalyzer.Reconstruct(ctx.Ops, ctx.QPF, ctx.GameVersion, queries);
+            var moduleCovered = HintCoverageAnalyzer.Reconstruct(ctx.Ops, ctx.QPF, ctx.GameVersion, queries,
+                ctx.AssignmentByInstance);
 
             var storePath = StorePathFor(ctx.ModuleType);
             var store = LearningStore.Load(storePath);
@@ -314,11 +317,18 @@ public sealed class PullObserver : IDisposable
     }
 
     // controller adjudication: capture via the layered resolver (Assignments.EffectiveAssignments),
-    // never PartyRolesConfig directly - matches the live per-frame lookup (AIHintsBuilder.Update) and
-    // HintCoverageAnalyzer's own reconstruction (HintCoverageAnalyzer.cs:107-123)
-    private Dictionary<ulong, int> CaptureRoles(BossModule module)
+    // never PartyRolesConfig directly - matches the live per-frame lookup (AIHintsBuilder.Update).
+    // Runs on the MAIN thread only (ModuleActivated), one pass building both maps: the role map for
+    // the death/cast analyzers, and an instance-keyed assignment snapshot so the background analysis
+    // thread (RunAnalysis/HintCoverageAnalyzer.Reconstruct) never has to call back into
+    // EffectiveAssignments itself - that resolver mutates CoordinationManager's execution cache
+    // (RemapProvider -> CoordinationManager.GetExecution), which is unsynchronized and only safe from
+    // the main/framework thread (final-review C1: background access there raced per-frame Apply()).
+    private (Dictionary<ulong, int> RoleByInstance, Dictionary<ulong, PartyRolesConfig.Assignment> AssignmentByInstance)
+        CaptureRoles(BossModule module)
     {
-        var res = new Dictionary<ulong, int>();
+        var roles = new Dictionary<ulong, int>();
+        var assignments = new Dictionary<ulong, PartyRolesConfig.Assignment>();
         var members = _ws.Party.Members;
         for (var slot = 0; slot < PartyState.MaxPartySize; ++slot)
         {
@@ -326,11 +336,11 @@ public sealed class PullObserver : IDisposable
             if (!m.IsValid() || m.InstanceId == default)
                 continue;
             var assignment = Assignments.EffectiveAssignments.For(m.ContentId, module);
-            if (assignment == PartyRolesConfig.Assignment.Unassigned)
-                continue;
-            res[m.InstanceId] = (int)assignment;
+            assignments[m.InstanceId] = assignment;
+            if (assignment != PartyRolesConfig.Assignment.Unassigned)
+                roles[m.InstanceId] = (int)assignment;
         }
-        return res;
+        return (roles, assignments);
     }
 
     // uses CoordinationPlanDatabase.RootPath when available (matches Plugin.cs's

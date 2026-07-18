@@ -234,8 +234,7 @@ public static class WipeAnalyzer
     }
 
     // gate helper: every player the resolve actually hit must fall inside the inferred zone,
-    // measured against the impact point (ShapeInference.Dist measures from the arena origin instead
-    // - a known limitation there, so containment is computed here)
+    // measured against the impact point (mirrors ShapeInference.Dist, which is impact-relative too)
     private static bool HitRolesInsideZone(PullSample s, InferredZone zone)
     {
         var reach = zone.Shape == ZoneShape.Rect
