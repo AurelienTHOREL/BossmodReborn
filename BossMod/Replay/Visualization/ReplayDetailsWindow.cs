@@ -25,7 +25,7 @@ sealed class ReplayDetailsWindow : UIWindow
     private readonly ConfigUI _config;
     private readonly PartyRolesConfig _roles = Service.Config.Get<PartyRolesConfig>();
     private bool _showConfig;
-    private bool _showDebug;
+    private bool _showDebug = true;
     private readonly EventList _events;
     private readonly ReplayAnalysis.AnalysisManager _analysis;
 
@@ -148,6 +148,13 @@ sealed class ReplayDetailsWindow : UIWindow
                         DrawPathfindingArrow(_mgr.ActiveModule.Arena, naviDest, naviNext);
                     }
                 }
+            }
+
+            if (_showDebug && _povSlot == 0 && _mgr.WorldState.Party[0] is { } player)
+            {
+                var cursor = ImGui.GetCursorPos();
+                GaugeVisualizer.Instance().Draw(player, _mgr.WorldState.Client);
+                ImGui.SetCursorPos(cursor);
             }
 
             var compListSb = new System.Text.StringBuilder();
