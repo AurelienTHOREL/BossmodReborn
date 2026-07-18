@@ -362,61 +362,56 @@ public sealed class AIHints
 
     // query utilities
     public List<Enemy> PotentialTargetsEnumerable => PotentialTargets;
-    public List<Enemy> PriorityTargets
+    // contiguous prefix of the sorted PotentialTargets list; valid until the next PotentialTargets mutation
+    public ReadOnlySpan<Enemy> PriorityTargets
     {
         get
         {
-            var count = PotentialTargets.Count;
-            var targets = new List<Enemy>();
-            for (var i = 0; i < count; ++i)
+            var span = CollectionsMarshal.AsSpan(PotentialTargets);
+            var len = span.Length;
+            var count = 0;
+            while (count < len && span[count].Priority == HighestPotentialTargetPriority)
             {
-                var e = PotentialTargets[i];
-                if (e.Priority != HighestPotentialTargetPriority)
-                {
-                    break;
-                }
-
-                targets.Add(e);
+                ++count;
             }
-            return targets;
+            return span[..count];
         }
     }
 
-    public List<Enemy> ForbiddenTargets
+    // contiguous suffix of the sorted PotentialTargets list; valid until the next PotentialTargets mutation
+    public ReadOnlySpan<Enemy> ForbiddenTargets
     {
         get
         {
-            var count = PotentialTargets.Count;
-            var targets = new List<Enemy>();
-            for (var i = count - 1; i >= 0; --i)
+            var span = CollectionsMarshal.AsSpan(PotentialTargets);
+            var start = span.Length;
+            while (start > 0 && span[start - 1].Priority <= Enemy.PriorityUndesirable)
             {
-                var e = PotentialTargets[i];
-                if (e.Priority > Enemy.PriorityUndesirable)
-                {
-                    break;
-                }
-
-                targets.Add(e);
+                --start;
             }
-            return targets;
+            return span[start..];
         }
     }
 
     // TODO: verify how source/target hitboxes are accounted for by various aoe shapes
     public int NumPriorityTargetsInAOE(Func<Enemy, bool> pred)
     {
-        for (var fi = 0; fi < ForbiddenTargets.Count; ++fi)
+        var forbidden = ForbiddenTargets;
+        var lenForbidden = forbidden.Length;
+        for (var fi = 0; fi < lenForbidden; ++fi)
         {
-            if (pred(ForbiddenTargets[fi]))
+            if (pred(forbidden[fi]))
             {
                 return 0;
             }
         }
 
+        var priority = PriorityTargets;
+        var lenPriority = priority.Length;
         var count = 0;
-        for (var pi = 0; pi < PriorityTargets.Count; ++pi)
+        for (var pi = 0; pi < lenPriority; ++pi)
         {
-            if (pred(PriorityTargets[pi]))
+            if (pred(priority[pi]))
             {
                 ++count;
             }
@@ -481,11 +476,12 @@ public sealed class AIHints
     // simple goal zone that returns number of targets in aoes; note that performance is a concern for these functions, and perfection isn't required, so eg they ignore forbidden targets, etc
     public Func<WPos, float> GoalAOECircle(float radius)
     {
-        var count = PriorityTargets.Count;
+        var priorityTargets = PriorityTargets;
+        var count = priorityTargets.Length;
         var targets = new (WPos pos, float radius)[count];
         for (var i = 0; i < count; ++i)
         {
-            var e = PriorityTargets[i];
+            var e = priorityTargets[i];
             targets[i] = (e.Actor.Position, e.Actor.HitboxRadius);
         }
         return p =>
@@ -506,11 +502,12 @@ public sealed class AIHints
 
     public Func<WPos, float> GoalAOECone(Actor primaryTarget, float radius, Angle halfAngle)
     {
-        var count = PriorityTargets.Count;
+        var priorityTargets = PriorityTargets;
+        var count = priorityTargets.Length;
         var targets = new (WPos pos, float radius)[count];
         for (var i = 0; i < count; ++i)
         {
-            var e = PriorityTargets[i];
+            var e = priorityTargets[i];
             targets[i] = (e.Actor.Position, e.Actor.HitboxRadius);
         }
         var aimPoint = primaryTarget.Position;
@@ -542,11 +539,12 @@ public sealed class AIHints
 
     public Func<WPos, float> GoalAOERect(Actor primaryTarget, float lenFront, float halfWidth, float lenBack = default)
     {
-        var count = PriorityTargets.Count;
+        var priorityTargets = PriorityTargets;
+        var count = priorityTargets.Length;
         var targets = new (WPos pos, float radius)[count];
         for (var i = 0; i < count; ++i)
         {
-            var e = PriorityTargets[i];
+            var e = priorityTargets[i];
             targets[i] = (e.Actor.Position, e.Actor.HitboxRadius);
         }
         var aimPoint = primaryTarget.Position;

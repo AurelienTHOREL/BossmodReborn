@@ -85,7 +85,7 @@ sealed class P6MortalVow : Components.UniformStackSpread
         if (_config.P6MortalVowOrder == DSW2Config.P6MortalVow.None)
             return null;
 
-        var assignments = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignment(Raid);
+        var assignments = EffectiveSlotsPerAssignment();
         if (assignments.Length == 0)
             return null; // if assignments are unset, we can't define pass priority
 

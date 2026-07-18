@@ -84,6 +84,112 @@ public sealed class StateMachine(List<StateMachine.Phase> phases)
 
     public void Reset() => TransitionToPhase(-1);
 
+    // force the state machine to a specific phase/state, e.g. to resync with an external authoritative
+    // source after missing transition-triggering events (packet loss, transport-state invuln);
+    // forward jumps walk the transition path, firing every intermediate state/phase enter/exit so
+    // per-state component (de)activations happen like in a normal run; backward jumps and jumps to
+    // an unreachable branch fall back to a single hop that skips intermediate callbacks
+    public bool JumpToState(int phaseIndex, uint stateId, float timeSinceTransition, DateTime now)
+    {
+        if (phaseIndex < 0 || phaseIndex >= Phases.Count)
+        {
+            return false;
+        }
+
+        _curTime = now;
+
+        if (ActivePhaseIndex == phaseIndex && ActiveState != null)
+        {
+            var forward = FindPath(ActiveState, stateId);
+            if (forward != null)
+            {
+                WalkPath(forward, 1); // forward[0] is the already-active state
+                _lastTransition = _curTime.AddSeconds(-Math.Max(0f, timeSinceTransition));
+                return true;
+            }
+        }
+
+        var path = FindPath(Phases[phaseIndex].InitialState, stateId);
+        if (path == null)
+        {
+            return false;
+        }
+
+        if (ActivePhaseIndex < 0)
+        {
+            _activation = now;
+        }
+
+        if (ActivePhaseIndex != phaseIndex)
+        {
+            ActiveState?.Exit?.Invoke();
+            ActiveState = null;
+            ActivePhase?.Exit?.Invoke();
+            var next = ActivePhaseIndex >= 0 && ActivePhaseIndex < phaseIndex ? ActivePhaseIndex + 1 : phaseIndex;
+            for (ActivePhaseIndex = next; ActivePhaseIndex != phaseIndex; ++ActivePhaseIndex)
+            {
+                ActivePhase?.Enter?.Invoke();
+                ActivePhase?.Exit?.Invoke();
+            }
+            _phaseEnter = _curTime;
+            ActivePhase?.Enter?.Invoke();
+            WalkPath(path, 0);
+        }
+        else
+        {
+            TransitionToState(path[^1]);
+        }
+
+        _lastTransition = _curTime.AddSeconds(-Math.Max(0f, timeSinceTransition));
+        return true;
+    }
+
+    private void WalkPath(List<State> path, int startIndex)
+    {
+        var count = path.Count;
+        for (var i = startIndex; i < count; ++i)
+        {
+            TransitionToState(path[i]);
+        }
+    }
+
+    // BFS from start following NextStates; returns the shortest path (start..target inclusive) or null
+    private static List<State>? FindPath(State start, uint stateId)
+    {
+        var prev = new Dictionary<State, State?> { [start] = null };
+        var queue = new Queue<State>();
+        queue.Enqueue(start);
+        while (queue.Count > 0)
+        {
+            var state = queue.Dequeue();
+            if (state.ID == stateId)
+            {
+                var path = new List<State>();
+                for (var s = state; s != null; s = prev[s])
+                {
+                    path.Add(s);
+                }
+                path.Reverse();
+                return path;
+            }
+
+            if (state.NextStates == null)
+            {
+                continue;
+            }
+
+            foreach (var next in state.NextStates)
+            {
+                if (next != null && !prev.ContainsKey(next))
+                {
+                    prev[next] = state;
+                    queue.Enqueue(next);
+                }
+            }
+        }
+        return null;
+    }
+
     public void Update(DateTime now)
     {
         _curTime = now;

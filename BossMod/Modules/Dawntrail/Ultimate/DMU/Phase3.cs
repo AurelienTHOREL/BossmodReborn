@@ -7,7 +7,6 @@ class AeroIIIAssault(BossModule module) : Components.SimpleKnockbacks(module, (u
 class TheDecisiveBattle(BossModule module) : BossComponent(module) {
     private Actor? chaosBoss;
     private Actor? exDeathBoss;
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
         if (chaosBoss == null || exDeathBoss == null) {
@@ -28,12 +27,12 @@ class TheDecisiveBattle(BossModule module) : BossComponent(module) {
             Arena.Actor(player, player == pc ? Colors.PC : Colors.PlayerGeneric, true);
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
 
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         if (assignment == PartyRolesConfig.Assignment.MT || assignment == PartyRolesConfig.Assignment.H1 ||
             assignment == PartyRolesConfig.Assignment.M1 || assignment == PartyRolesConfig.Assignment.M2) {
@@ -149,7 +148,6 @@ class ThunderIII(BossModule module) : Components.SimpleAOEs(module, (uint)AID.Th
 
 class WaterCrystal(BossModule module) : Components.GenericBaitProximity(module) {
     private Crystals? crystals = module.FindComponent<Crystals>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void OnEventCast(Actor caster, ActorCastEvent spell) {
         if (spell.Action.ID == (uint)AID.Tsunami) {
@@ -197,11 +195,11 @@ class WaterCrystal(BossModule module) : Components.GenericBaitProximity(module) 
     }
 
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         if (crystals == null || crystals.crystalsStored.Count != 3) {
             return;
@@ -232,7 +230,6 @@ class WaterCrystal(BossModule module) : Components.GenericBaitProximity(module) 
 
 class FireCrystal(BossModule module) : Components.GenericBaitProximity(module) {
     private Crystals? crystals = module.FindComponent<Crystals>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void OnEventCast(Actor caster, ActorCastEvent spell) {
         if (spell.Action.ID == (uint)AID.Inferno) {
@@ -280,11 +277,11 @@ class FireCrystal(BossModule module) : Components.GenericBaitProximity(module) {
     }
 
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         if (crystals == null || crystals.crystalsStored.Count != 3) {
             return;
@@ -386,7 +383,6 @@ class ThunderIIITB(BossModule module) : Components.BaitAwayCast(module, (uint)AI
 
 class UmbraSmash(BossModule module) : Components.GenericBaitProximity(module) {
     private Crystals? crystals = module.FindComponent<Crystals>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private bool castStarted = false;
 
     public override void OnCastStarted(Actor caster, ActorCastInfo spell) {
@@ -435,11 +431,11 @@ class UmbraSmash(BossModule module) : Components.GenericBaitProximity(module) {
             return;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         var windCrystal = crystals.crystalsStored.First(c => c.actor.OID == (uint)OID.WindP3);
 
@@ -515,8 +511,6 @@ class UltimaBlasterLimitCut(BossModule module) : Components.GenericBaitAway(modu
     }
 }
 
-// TODO Functions (HeadTailWind & Cyclone) below work fine for the mechanics, but should be revisited and improved to solve how the mechanic works normally
-//  Most groups are currently doing LB strats which makes the mechanic resolve in a certain way / where stuff doesn't matter
 class HeadTailWind(BossModule module) : Components.GenericKnockback(module) {
     public SID[] Direction = new SID[8];
     private (WPos Origin, DateTime Activation, bool EventHappened) wave;
@@ -956,6 +950,69 @@ class P3Blizzard(BossModule module) : Components.GenericBaitAway(module, centerA
             CurrentBaits.Add(new(boss, player, new AOEShapeCircle(6.0f)));
         }
     }
+
+    public override void DrawArenaForeground(int pcSlot, Actor pc) {
+        base.DrawArenaForeground(pcSlot, pc);
+
+        if (NumCasts >= 16) { // TODO remove this when adding hints array
+            return;
+        }
+
+        var kefkaBoss = ((DMU)Module).BossP3();
+        if (kefkaBoss == null) {
+            return;
+        }
+
+        var slots = EffectiveSlotsPerAssignment();
+        if (slots.Length == 0) {
+            return;
+        }
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
+
+        if (pc.Class.IsDD()) {
+            if (NumCasts < 8) {
+                Arena.AddCircle(kefkaBoss.Position + 10.0f * kefkaBoss.Rotation.ToDirection(), 1.0f, Colors.Safe);
+            }
+
+            if (assignment == PartyRolesConfig.Assignment.M1 || assignment == PartyRolesConfig.Assignment.R1) {
+                if (NumCasts < 8) {
+                    Arena.AddCircle((kefkaBoss.Position + 10.0f * kefkaBoss.Rotation.ToDirection()) - 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Danger);
+                } else {
+                    Arena.AddCircle((kefkaBoss.Position + 10.0f * kefkaBoss.Rotation.ToDirection()) - 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Safe);
+                }
+            }
+
+            if (assignment == PartyRolesConfig.Assignment.M2 || assignment == PartyRolesConfig.Assignment.R2) {
+                if (NumCasts < 8) {
+                    Arena.AddCircle((kefkaBoss.Position + 10.0f * kefkaBoss.Rotation.ToDirection()) + 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Danger);
+                } else {
+                    Arena.AddCircle((kefkaBoss.Position + 10.0f * kefkaBoss.Rotation.ToDirection()) + 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Safe);
+                }
+            }
+        }
+
+        if (pc.Class.IsSupport()) {
+            if (NumCasts < 8) {
+                Arena.AddCircle(kefkaBoss.Position - 10.0f * kefkaBoss.Rotation.ToDirection(), 1.0f, Colors.Safe);
+            }
+
+            if (assignment == PartyRolesConfig.Assignment.MT || assignment == PartyRolesConfig.Assignment.H1) {
+                if (NumCasts < 8) {
+                    Arena.AddCircle((kefkaBoss.Position - 10.0f * kefkaBoss.Rotation.ToDirection()) - 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Danger);
+                } else {
+                    Arena.AddCircle((kefkaBoss.Position - 10.0f * kefkaBoss.Rotation.ToDirection()) - 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Safe);
+                }
+            }
+
+            if (assignment == PartyRolesConfig.Assignment.OT || assignment == PartyRolesConfig.Assignment.H2) {
+                if (NumCasts < 8) {
+                    Arena.AddCircle((kefkaBoss.Position - 10.0f * kefkaBoss.Rotation.ToDirection()) + 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Danger);
+                } else {
+                    Arena.AddCircle((kefkaBoss.Position - 10.0f * kefkaBoss.Rotation.ToDirection()) + 8.0f * kefkaBoss.Rotation.ToDirection().OrthoL(), 1.0f, Colors.Safe);
+                }
+            }
+        }
+    }
 }
 
 class P3BlizzardMove(BossModule module) : Components.StayMove(module, 5d) {
@@ -1064,13 +1121,11 @@ class BigBang(BossModule module) : Components.GenericAOEs(module) {
     }
 }
 
-// TODO verify towers always spawn this distance away from the boss and the angles are correct
 class StompAMole(BossModule module) : Components.GenericTowers(module) {
     private Actor? boss = null;
     private KnockDown? stacks = module.FindComponent<KnockDown>();
     private enum TowerSide { LEFT, RIGHT }
     private List<(Tower tower, TowerSide side, int wave)> towers = new List<(Tower tower, TowerSide side, int wave)>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     private IEnumerable<(Tower tower, TowerSide side, int wave)> currentTowers => towers.Where(t => t.wave == (NumCasts < 2 ? 0 : 1));
 
@@ -1132,9 +1187,9 @@ class StompAMole(BossModule module) : Components.GenericTowers(module) {
 
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
         TowerSide? assignmentTower = null;
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length > 0) {
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
             if (assignment == PartyRolesConfig.Assignment.MT || assignment == PartyRolesConfig.Assignment.H1 ||
                 assignment == PartyRolesConfig.Assignment.M1 || assignment == PartyRolesConfig.Assignment.R1) {
                 assignmentTower = TowerSide.LEFT;

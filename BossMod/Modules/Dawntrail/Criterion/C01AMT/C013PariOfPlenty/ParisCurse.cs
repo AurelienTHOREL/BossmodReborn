@@ -278,8 +278,8 @@ class ParisCurse(BossModule module) : Components.GenericAOEs(module) {
     }
 
     // To check if each player in the group has a unique role
-    private bool checkAssignmentRoles(PartyState partyState) {
-        var roles = Service.Config.Get<PartyRolesConfig>().EffectiveRolePerSlot(partyState);
+    private bool checkAssignmentRoles() {
+        var roles = EffectiveRolePerSlot();
         var tankRole = false;
         var healerRole = false;
         var meleeRole = false;
@@ -345,7 +345,7 @@ class ParisCurse(BossModule module) : Components.GenericAOEs(module) {
             return null;
         }
         
-        if (checkAssignmentRoles(Raid) == false) {
+        if (checkAssignmentRoles() == false) {
             return null;
         }
         
@@ -366,7 +366,7 @@ class ParisCurse(BossModule module) : Components.GenericAOEs(module) {
         
         // Get party and their debuffs
         List<Actor> party = WorldState.Party.WithoutSlot().ToList();
-        var roles = Service.Config.Get<PartyRolesConfig>().EffectiveRolePerSlot(Raid);
+        var roles = EffectiveRolePerSlot();
 
         var players = party.Select(p => new {
             Actor = p,

@@ -156,15 +156,16 @@ public sealed class ConfigUI : IDisposable
         ( "mbox", "Toggle the multibox position editor window." ),
         ( "mbox ui", "Toggle the multibox position editor window." ),
         ( "mbox syncai", "Sync current AI state (on/off + preset) to all alts. (Main only)" ),
-        ( "mbox syncai on", "Send AI on + preset sync pulse to all alts. (Main only)" ),
-        ( "mbox syncai off", "Send AI off pulse to all alts. (Main only)" ),
+        ( "mbox syncai on/off", "Send AI on + preset sync (or AI off) pulse to all alts, eg. /bmr mbox syncai on. (Main only)" ),
         ( "mbox syncpreset", "Send preset sync pulse to all alts. (Main only)" ),
+        ( "mbox syncplan", "Push the selected coordination plan for the active encounter to all alts. (Main only)" ),
         ( "mbox positions", "Toggle position override sync on/off." ),
-        ( "mbox positions on/off", "Enable or disable position override sync." ),
+        ( "mbox positions on/off", "Enable or disable position override sync, eg. /bmr mbox positions on." ),
         ( "mbox diveend", "Toggle DiveEnd invuln sync on/off." ),
-        ( "mbox diveend on/off", "Enable or disable DiveEnd invuln sync." ),
-        ( "mbox de", "Send a one-shot DiveEnd invuln pulse to all alts." ),
+        ( "mbox diveend on/off", "Enable or disable DiveEnd invuln sync, eg. /bmr mbox diveend off." ),
+        ( "mbox de", "Send a one-shot DiveEnd on/off pulse (based on Main's current state) to all clients." ),
         ( "mbox tp", "Teleport all alts onto the Main's current position. (Main only)" ),
+        ( "mbox cmd /<command>", "Execute an in-game text command on all alts, eg. /bmr mbox cmd /echo hello. (Main only)" ),
         ( "mbox clear", "Clear all position overrides from the position editor." ),
         ( "mbox status", "Print current multibox configuration to chat." ),
     ];
@@ -177,7 +178,11 @@ public sealed class ConfigUI : IDisposable
         ( "r", "Opens the replay menu." ),
         ( "r on/off", "Starts/stops recording a replay." ),
         ( "gc", "Triggers the garbage collection." ),
-        ( "cfg", "Lists all configs." )
+        ( "cfg", "Lists all configs." ),
+        ( "toggleanticheat", "Toggles the animation lock anticheat." ),
+        ( "coord", "Opens the coordination plan editor for the active boss module." ),
+        ( "tl", "Opens the fight timeline window for the active or last recorded boss module." ),
+        ( "timeline", "Same as tl." )
     ];
 
     private static void DrawAvailableCommands()
@@ -210,7 +215,7 @@ public sealed class ConfigUI : IDisposable
         ImGui.Separator();
         ImGui.Text("Other commands:");
         ImGui.Separator();
-        for (var i = 0; i < 7; ++i)
+        for (var i = 0; i < _availableOtherCommands.Length; ++i)
         {
             ref readonly var text = ref _availableOtherCommands[i];
             ImGui.Text($"/bmr {text.Item1}: {text.Item2}");

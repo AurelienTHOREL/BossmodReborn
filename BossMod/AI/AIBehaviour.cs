@@ -29,6 +29,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
     private DateTime _navStartTime; // if current time is < this, navigation won't start
     private static readonly SemaphoreSlim _semaphore = new(1, 1);
     private static readonly Random random = new();
+    private const float TeleportDodgeMargin = 0.3f; // teleport dodges fire this many seconds before the zone under our feet activates
 
     private bool cancel; // used to cancel autorotation AI preset during async
 
@@ -301,8 +302,37 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
         return masterIsMoving;
     }
 
+    // time until the player's current position becomes dangerous: min activation delay over forbidden
+    // zones containing it (0 if already active), MaxValue if the spot is safe. Tighter than
+    // NavigationDecision.LeewaySeconds, which budgets walking time a teleport doesn't need.
+    private float TimeToDangerAt(WPos p)
+    {
+        var res = float.MaxValue;
+        var now = WorldState.CurrentTime;
+        var zones = autorot.Hints.ForbiddenZones;
+        var count = zones.Count;
+        for (var i = 0; i < count; ++i)
+        {
+            ref var z = ref zones.Ref(i);
+            if (z.shapeDistance.Contains(p))
+            {
+                var t = Math.Max(0f, (float)(z.activation - now).TotalSeconds);
+                if (t < res)
+                    res = t;
+            }
+        }
+        return res;
+    }
+
     private void UpdateMovement(Actor player, Actor master, bool gazeOrPyreticImminent, Angle misdirectionAngle, ActionQueue? queueForSprint)
     {
+        // effective teleport-mode switch: config + in combat only (out-of-combat follow keeps walking).
+        // Gaze/pyretic keep the walking pipeline: a position write is server-visible movement and
+        // would likely proc pyretic; the branch below drops movement and cancels casts as before.
+        ctrl.UseTeleport = _config.UseTeleportMovement && player.InCombat && !gazeOrPyreticImminent;
+        ctrl.ForceTeleport = false;
+        ctrl.HoldTeleport = false;
+
         if (gazeOrPyreticImminent)
         {
             // gaze or pyretic imminent, drop any movement - we should have moved to safe zone already...
@@ -310,7 +340,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
             ctrl.NaviTargetVertical = null;
             ctrl.ForceCancelCast = true;
         }
-        else if (misdirectionAngle != default && _naviDecision.Destination is WPos destination)
+        else if (!ctrl.UseTeleport && misdirectionAngle != default && _naviDecision.Destination is WPos destination)
         {
             ctrl.AllowInterruptingCastByMovement = true;
             var dir = destination - player.Position;
@@ -366,8 +396,20 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
             var distSq = toDest.LengthSq();
             ctrl.NaviTargetPos = WorldState.CurrentTime >= _navStartTime ? _naviDecision.Destination : null;
             ctrl.NaviTargetVertical = master != player ? master.PosRot.Y : null;
-            ctrl.AllowInterruptingCastByMovement = player.CastInfo != null && _naviDecision.LeewaySeconds <= player.CastInfo.RemainingTime - 0.5d;
             ctrl.ForceCancelCast = false;
+            if (ctrl.UseTeleport)
+            {
+                // dodge case: current spot is inside a pending zone - stand still (keep uptime), snap at the margin.
+                // safe spot: range/goal move - TP as soon as the cast gate opens (handled in AIController).
+                var timeToDanger = TimeToDangerAt(player.Position);
+                ctrl.ForceTeleport = timeToDanger <= TeleportDodgeMargin;
+                ctrl.HoldTeleport = !ctrl.ForceTeleport && timeToDanger != float.MaxValue;
+                ctrl.AllowInterruptingCastByMovement = false;
+            }
+            else
+            {
+                ctrl.AllowInterruptingCastByMovement = player.CastInfo != null && _naviDecision.LeewaySeconds <= player.CastInfo.RemainingTime - 0.5d;
+            }
 
             //var cameraFacing = _ctrl.CameraFacing;
             //var dot = cameraFacing.Dot(_ctrl.TargetRot.Value);
@@ -377,7 +419,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
             //    _ctrl.TargetRot = cameraFacing.OrthoL().Dot(_ctrl.TargetRot.Value) > 0 ? _ctrl.TargetRot.Value.OrthoR() : _ctrl.TargetRot.Value.OrthoL();
 
             // sprint, if not in combat and far enough away from destination
-            if (player.InCombat ? _naviDecision.LeewaySeconds <= 0f && distSq > 25f : player != master && distSq > 400f)
+            if (!ctrl.UseTeleport && (player.InCombat ? _naviDecision.LeewaySeconds <= 0f && distSq > 25f : player != master && distSq > 400f))
             {
                 queueForSprint?.Push(ActionDefinitions.IDSprint, player, ActionQueue.Priority.Minimal + 100f);
             }

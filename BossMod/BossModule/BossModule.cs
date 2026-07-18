@@ -340,6 +340,7 @@ public abstract class BossModule : IDisposable
             Components[i].DrawArenaForeground(pcSlot, pc);
         }
 
+        Coordination.CoordinationOverlay.DrawArenaOverlay(this, pcSlot, pc);
         if (WindowConfig.ShowMeleeRangeIndicator)
         {
             var t = WorldState.Actors.Find(pc.TargetID);

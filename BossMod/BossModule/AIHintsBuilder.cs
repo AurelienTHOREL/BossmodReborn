@@ -17,6 +17,8 @@ public sealed class AIHintsBuilder : IDisposable
     private readonly Dictionary<ulong, (Actor Caster, Actor? Target, AOEShape Shape)> _activeGazes = [];
     private readonly List<Actor> _invincible = [];
     private ArenaBoundsCircle? _activeFateBounds;
+    private ArenaBoundsRect? _obstacleMapBounds;
+    private (int Width, int Height, float Resolution) _obstacleMapBoundsKey;
 
     private static readonly uint[] invincibleStatuses =
     [
@@ -28,7 +30,6 @@ public sealed class AIHintsBuilder : IDisposable
         4410u, 4175u
     ];
     private static readonly HashSet<uint> ignore = [27503u, 33626u]; // action IDs that the AI should ignore
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
     private static readonly ActionTweaksConfig _config = Service.Config.Get<ActionTweaksConfig>();
     private static readonly Dictionary<uint, (byte, byte, byte, uint, string, string, string, int, bool, uint)> _spellCache = [];
 
@@ -67,8 +68,10 @@ public sealed class AIHintsBuilder : IDisposable
 
         if (player != null)
         {
-            var playerAssignment = _partyConfig[_ws.Party.Members[playerSlot].ContentId];
             var activeModule = _bmm.ActiveModule?.StateMachine.ActivePhase != null ? _bmm.ActiveModule : null;
+            // un-gated module for the assignment lookup: the per-fight override and remap layers
+            // should apply pre-pull too, even though CalculateAIHints itself stays phase-gated below
+            var playerAssignment = Assignments.EffectiveAssignments.For(_ws.Party.Members[playerSlot].ContentId, _bmm.ActiveModule);
             var outOfCombatPriority = activeModule?.ShouldPrioritizeAllEnemies == true ? 0 : AIHints.Enemy.PriorityUndesirable;
             var isTank = playerAssignment == PartyRolesConfig.Assignment.MT;
             if (!isTank && playerAssignment == PartyRolesConfig.Assignment.OT)
@@ -202,7 +205,12 @@ public sealed class AIHintsBuilder : IDisposable
             originZ = Math.Max(originZ, e.ViewHeight);
             // TODO: consider quantizing even more, to reduce jittering when player moves?..
             hints.PathfindMapCenter = e.Origin + resolution * new WDir(originX, originZ);
-            hints.PathfindMapBounds = new ArenaBoundsRect(e.ViewWidth * resolution, e.ViewHeight * resolution, mapResolution: resolution); // note: we don't bother caching these bounds, they are very lightweight
+            if (_obstacleMapBounds == null || _obstacleMapBoundsKey != (e.ViewWidth, e.ViewHeight, resolution))
+            {
+                _obstacleMapBounds = new ArenaBoundsRect(e.ViewWidth * resolution, e.ViewHeight * resolution, mapResolution: resolution);
+                _obstacleMapBoundsKey = (e.ViewWidth, e.ViewHeight, resolution);
+            }
+            hints.PathfindMapBounds = _obstacleMapBounds;
             hints.PathfindMapObstacles = new(bitmap, new(originX - e.ViewWidth, originZ - e.ViewHeight, originX + e.ViewWidth, originZ + e.ViewHeight));
         }
         else

@@ -311,6 +311,15 @@ public sealed class ModuleViewer : IDisposable
                             }
 
                             ImGui.SameLine();
+                            using (ImRaii.Disabled(Coordination.CoordinationManager.Database == null))
+                            {
+                                if (UIMisc.IconButton(FontAwesomeIcon.Users, $"{mod.Info.ModuleType.FullName}_coord"))
+                                {
+                                    ImGui.OpenPopup($"{mod.Info.ModuleType.FullName}_coord_popup");
+                                }
+                            }
+
+                            ImGui.SameLine();
                             UIMisc.HelpMarker(() => ModuleHelpText(mod));
                             ImGui.SameLine();
                             var textColor = mod.Info.Maturity switch
@@ -330,6 +339,14 @@ public sealed class ModuleViewer : IDisposable
                                 if (popup)
                                 {
                                     ModulePlansPopup(mod.Info);
+                                }
+                            }
+
+                            using (var popup = ImRaii.Popup($"{mod.Info.ModuleType.FullName}_coord_popup"))
+                            {
+                                if (popup)
+                                {
+                                    ModuleCoordinationPlansPopup(mod.Info);
                                 }
                             }
                         }
@@ -420,6 +437,45 @@ public sealed class ModuleViewer : IDisposable
         }
 
         return sb.ToString();
+    }
+
+    private void ModuleCoordinationPlansPopup(BossModuleRegistry.Info info)
+    {
+        var db = Coordination.CoordinationManager.Database;
+        if (db == null)
+        {
+            return;
+        }
+
+        var list = db.GetPlans(info.ModuleType);
+        foreach (var plan in list.Plans)
+        {
+            if (ImGui.Selectable($"Edit '{plan.Name}' ({plan.Guid})"))
+            {
+                StartCoordinationPlanEditor(db, plan);
+            }
+        }
+
+        if (ImGui.Selectable("New coordination plan..."))
+        {
+            var plan = new Coordination.CoordinationPlan($"New {list.Plans.Count + 1}", info.ModuleType) { Guid = Guid.NewGuid().ToString() };
+            db.ModifyPlan(null, plan);
+            if (list.SelectedIndex < 0)
+            {
+                list.SelectedIndex = list.Plans.Count - 1;
+                db.ModifyManifest(info.ModuleType);
+            }
+            StartCoordinationPlanEditor(db, plan);
+        }
+    }
+
+    private void StartCoordinationPlanEditor(Coordination.CoordinationPlanDatabase db, Coordination.CoordinationPlan plan)
+    {
+        var m = BossModuleRegistry.CreateModuleForConfigPlanning(plan.Encounter);
+        if (m != null)
+        {
+            _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, m.StateMachine, _ws);
+        }
     }
 
     private void ModulePlansPopup(BossModuleRegistry.Info info)

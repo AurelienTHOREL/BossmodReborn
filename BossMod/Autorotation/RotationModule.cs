@@ -292,8 +292,10 @@ public abstract class RotationModule(RotationModuleManager manager, Actor player
 
         var bestTarget = initial;
         var bestPrio = initial != null ? prioFunc(initial) : default;
-        foreach (var enemy in Hints.PriorityTargets.Where(x => x.Actor != initial && inRange(x.Actor) && (filterFunc?.Invoke(x) ?? true)))
+        foreach (var enemy in Hints.PriorityTargets)
         {
+            if (enemy.Actor == initial || !inRange(enemy.Actor) || !(filterFunc?.Invoke(enemy) ?? true))
+                continue;
             var newPrio = prioFunc(enemy.Actor);
             if (newPrio.CompareTo(bestPrio) > 0)
             {

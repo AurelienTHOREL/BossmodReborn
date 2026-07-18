@@ -22,14 +22,23 @@ public static class AssignmentHintBridge
     // how far away the linear attraction gradient reaches (arena-spanning)
     public const float AttractionRange = 50f;
 
+    // reference floor for a hard acceptance radius (the default arena grid resolution). A hard
+    // circle smaller than a pathfinder cell forbids every cell - no cell center lands inside it -
+    // so the AI is left with no safe destination and freezes in place. The runtime floors against
+    // the live arena resolution; validators use this constant for authoring warnings.
+    public const float MinHardRadiusFallback = 0.5f;
+
     public static void Apply(in PlayerPlan plan, AIHints hints)
     {
         if (plan.TargetPos is { } pos)
         {
             if (plan.Hard)
             {
-                // "you must stand here": forbid everything outside the acceptance circle.
-                hints.AddForbiddenZone(new SDInvertedCircle(pos, plan.Radius), plan.Activation);
+                // "you must stand here": forbid everything outside the acceptance circle. Floor the
+                // radius to the pathfinder grid so at least one reachable cell stays on-assignment -
+                // a sub-cell radius would forbid the whole map and strand the AI in the mechanic.
+                var radius = Math.Max(hints.PathfindMapBounds.MapResolution, plan.Radius);
+                hints.AddForbiddenZone(new SDInvertedCircle(pos, radius), plan.Activation);
             }
             else
             {

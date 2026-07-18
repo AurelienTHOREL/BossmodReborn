@@ -605,8 +605,6 @@ sealed class Replication1Guidance : BossComponent
     const float StaticWaymarkRadius = 13.65f;
 
     readonly Replication1SecondBait _bait;
-    readonly PartyRolesConfig _prc = Service.Config.Get<PartyRolesConfig>();
-    readonly PartyRolesConfig.Assignment[] _assignments;
     readonly M12S2LindwurmConfig.Replication1Effective _rep1;
 
     // Cached on first non-null hit so we don't pay FindComponent's type-lookup every frame. The two components are
@@ -649,7 +647,6 @@ sealed class Replication1Guidance : BossComponent
     public Replication1Guidance(BossModule module) : base(module)
     {
         _bait = module.FindComponent<Replication1SecondBait>()!;
-        _assignments = _prc.AssignmentsPerSlot(Module.WorldState.Party);
         _rep1 = Service.Config.Get<M12S2LindwurmConfig>().GetReplication1();
     }
 
@@ -894,7 +891,7 @@ sealed class Replication1Guidance : BossComponent
 
     WPos? CloneRelativeOrDNFinalPosition(int slot, Actor actor, WPos nearFire, WPos farFire, WPos nearDark, WPos farDark)
     {
-        var assign = _assignments[slot];
+        var assign = EffectiveAssignmentsPerSlot()[slot];
         var mech = BaitType(actor);
 
         var inner =
@@ -1012,7 +1009,7 @@ sealed class Replication1Guidance : BossComponent
         if (!BuildNewNorthBasis(farDark, out var north, out var east))
             return null;
 
-        var assignment = _assignments[slot];
+        var assignment = EffectiveAssignmentsPerSlot()[slot];
         var baitsDark = BaitType(actor) == Replication1SecondBait.Assignment.Dark;
 
         // Bait-dark melee/tank hug the non-new-north dark clone, just off it on their side, in the cone's safe gap.
@@ -1122,7 +1119,7 @@ sealed class Replication1Guidance : BossComponent
     // debuffs land, then the strat-specific bait/safe spot once they do. This is the one
     // function the overlay draws and the AI walks to, so they can never disagree.
     WPos? ResolvedSpot(int slot, Actor actor)
-        => DebuffsAssigned() ? FinalPosition(slot, actor) : InitialPosition(_assignments[slot]);
+        => DebuffsAssigned() ? FinalPosition(slot, actor) : InitialPosition(EffectiveAssignmentsPerSlot()[slot]);
 
     // ------------------------------------------------------------
     // DRAW
@@ -1130,7 +1127,7 @@ sealed class Replication1Guidance : BossComponent
 
     public override void DrawArenaForeground(int pcSlot, Actor pc)
     {
-        if (_assignments.Length != 8)
+        if (EffectiveAssignmentsPerSlot().Length != 8)
             return;
 
         // Mark the wall-dark clone as "new North" for Static strategy.
@@ -1164,7 +1161,7 @@ sealed class Replication1Guidance : BossComponent
     // never path the player into danger). Same ResolvedSpot the overlay draws, so they can't drift.
     public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
     {
-        if (_assignments.Length != 8 || !Service.Config.Get<M12S2LindwurmConfig>().ExperimentalRep1Assignment)
+        if (EffectiveAssignmentsPerSlot().Length != 8 || !Service.Config.Get<M12S2LindwurmConfig>().ExperimentalRep1Assignment)
             return;
 
         if (ResolvedSpot(slot, actor) is { } pos)

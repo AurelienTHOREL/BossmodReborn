@@ -40,7 +40,7 @@ class RevoltingRuinIII(BossModule module) : Components.GenericBaitAway(module, (
         {
             NumCasts++;
             secondTB = true;
-            activation = WorldState.FutureTime(0.3f); // TODO random guess find the actual timing
+            activation = WorldState.FutureTime(0.3f);
         }
 
         if (spell.Action.ID == (uint)AID.RevoltingRuinIII1)
@@ -117,6 +117,10 @@ class StackSpreadOrbs(BossModule module) : Components.UniformStackSpread(module,
 {
     private bool? spread = null;
     private IconID? iconID = null;
+
+    // actual behavior after applying the FireRing inversion; null until both icons are seen
+    public bool? ResolvedSpread => spread == null || iconID == null ? null
+        : iconID == IconID.FireRingBlueOrb ? spread : !spread;
 
     public override void OnEventCast(Actor caster, ActorCastEvent spell)
     {
@@ -208,56 +212,8 @@ class StackSpreadOrbs(BossModule module) : Components.UniformStackSpread(module,
     }
 }
 
-class BlizzardSafeSpots(BossModule module) : Components.GenericAOEs(module) {
-    protected bool questionMark = false;
-    private readonly List<(uint AID, AOEInstance AOE)> aoesAvailable = [];
-    private readonly List<AOEInstance> aoes = [];
-
-    public override void OnEventIcon(Actor actor, uint iconID, ulong targetID) {
-        if (iconID == (uint)IconID.BlueRingQuestionMark) {
-            questionMark = true;
-        }
-
-        if (iconID == (uint)IconID.BlueRingBlueOrb) {
-            questionMark = false;
-        }
-    }
-
-    public override void OnCastStarted(Actor caster, ActorCastInfo spell) {
-        if (spell.Action.ID is ((uint)AID.BlizzardIIIBlowout) or ((uint)AID.BlizzardIIIBlowout1) or
-            ((uint)AID.BlizzardIIIBlowout2)) {
-            aoesAvailable.Add((spell.Action.ID, new AOEInstance(new AOEShapeCone(40f, 45f.Degrees()), caster.Position, caster.Rotation, actorID: caster.InstanceID)));
-        }
-    }
-
-    public override void OnEventCast(Actor caster, ActorCastEvent spell) {
-        if (spell.Action.ID is ((uint)AID.BlizzardIIIBlowout) or ((uint)AID.BlizzardIIIBlowout1) or
-            ((uint)AID.BlizzardIIIBlowout2)) {
-            NumCasts++;
-            aoesAvailable.Clear();
-        }
-    }
-
-    public override ReadOnlySpan<AOEInstance> ActiveAOEs(int slot, Actor actor) {
-        aoes.Clear();
-
-        foreach (var currentAOE in aoesAvailable) {
-            if (questionMark) {
-                if (currentAOE.AID == (uint)AID.BlizzardIIIBlowout) {
-                    aoes.Add(currentAOE.AOE);
-                }
-            }
-
-            if (!questionMark) {
-                if (currentAOE.AID is ((uint)AID.BlizzardIIIBlowout1) or ((uint)AID.BlizzardIIIBlowout2)) {
-                    aoes.Add(currentAOE.AOE);
-                }
-            }
-        }
-
-        return CollectionsMarshal.AsSpan(aoes);
-    }
-}
+class BlizzardSafeSpots(BossModule module) : Components.SimpleAOEGroups(module,
+    [(uint)AID.BlizzardIIIBlowout, (uint)AID.BlizzardIIIBlowout2], new AOEShapeCone(40f, 45f.Degrees()));
 
 class WaveCannon(BossModule module) : Components.BaitAwayEveryone(module,
     module.Enemies((uint)OID.StatueBodyOrb).FirstOrDefault(), new AOEShapeRect(100f, 3f),
@@ -274,7 +230,6 @@ class WaveCannon(BossModule module) : Components.BaitAwayEveryone(module,
     }
 }
 
-// TODO add priority system
 class WaveCannonTowers(BossModule module) : Components.CastTowers(module, (uint)AID.TowerExplosion, 4)
 {
     private readonly DateTime[] magicVulnerability = new DateTime[PartyState.MaxPartySize];
@@ -454,14 +409,12 @@ class Gravitas(BossModule module) : Components.UniformStackSpread(module, 5, 5, 
     private enum TetherGroup { Support, DPS }
     private TetherGroup tetherGroup = TetherGroup.Support;
 
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
-
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
         base.DrawArenaForeground(pcSlot, pc);
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         bool partyConfigRolesSet = true;
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             partyConfigRolesSet = false;
         }
@@ -763,9 +716,6 @@ class GravitationalWave(BossModule module) : Components.GenericAOEs(module)
     }
 }
 
-// TODO make it so it leaves behind a puddle of the AOE
-// TODO add support to allow different points of views for different players in the reply
-//      Not needed as it only helps with the development and testing, just need to expand the variables to list and store all players debuffs instead
 class TeleTrouncing(BossModule module) : BossComponent(module) {
     public int NumCasts = 0;
     private (Direction direction, DateTime activation)? Debuff1;
@@ -1001,7 +951,6 @@ class TeleTrouncing(BossModule module) : BossComponent(module) {
 }
 
 class GravenImage3(BossModule module) : Components.UniformStackSpread(module, 5, 5, 1, 1) {
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
 
     private enum TetherGroup { Support, DPS }
@@ -1037,12 +986,12 @@ class GravenImage3(BossModule module) : Components.UniformStackSpread(module, 5,
     public override void DrawArenaForeground(int pcSlot, Actor pc) {
         base.DrawArenaForeground(pcSlot, pc);
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0) {
             return;
         }
 
-        var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
 
         // Static strategy - keep separate to make it easier to manage
         if (dmuConfig.P1TeleTrouncing == DMUConfig.P1TeleTrouncingStrategy.Modified_Xolo && dmuConfig.P1GravenImage3Static) {

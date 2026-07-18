@@ -1,4 +1,7 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using Dalamud.Interface.Colors;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 
 namespace BossMod;
@@ -11,7 +14,13 @@ public class PartyRolesConfig : ConfigNode
     [PropertyDisplay("Automatically assign roles on zone change")]
     public bool AutoAssignOnDutyEnter = false;
 
+    [PropertyDisplay("Preferred auto-assigned role", tooltip: "Only applied when auto-assigning roles (via the 'Auto-Assign Roles' button or on zone change when that option is enabled). Biases the player toward the chosen slot when their job matches the role; otherwise it falls back to the default logic.")]
+    public Assignment PreferredAutoAssignedRole = Assignment.Unassigned;
+
     public Dictionary<ulong, Assignment> Assignments = [];
+
+    public Class[] MainTankPriority = [Class.WAR, Class.PLD, Class.DRK, Class.GNB];
+    public Class[] OffTankPriority = [Class.GNB, Class.DRK, Class.PLD, Class.WAR];
 
     public Assignment this[ulong contentID] => Assignments.GetValueOrDefault(contentID, Assignment.Unassigned);
 
@@ -60,6 +69,60 @@ public class PartyRolesConfig : ConfigNode
         return res;
     }
 
+    // relaxed variant for partial parties (solo/light-party testing): empty slots and NPCs (no
+    // content id) simply stay unassigned; real members must still hold pairwise-unique roles.
+    // returns [] if any real member is unassigned or a role is duplicated
+    public Assignment[] AssignmentsPerSlotPartial(PartyState party)
+    {
+        var counts = new int[(int)Assignment.Unassigned];
+        var res = Utils.MakeArray(PartyState.MaxPartySize, Assignment.Unassigned);
+        var anyAssigned = false;
+        for (var i = 0; i < PartyState.MaxPartySize; ++i)
+        {
+            ref var m = ref party.Members[i];
+            if (!m.IsValid() || m.ContentId == 0)
+            {
+                continue;
+            }
+
+            var r = this[m.ContentId];
+            if (r == Assignment.Unassigned)
+            {
+                return [];
+            }
+
+            if (counts[(int)r]++ > 0)
+            {
+                return [];
+            }
+
+            res[i] = r;
+            anyAssigned = true;
+        }
+        return anyAssigned ? res : [];
+    }
+
+    // relaxed variant of SlotsPerAssignment: -1 for roles nobody in the current party holds;
+    // [] if the assignments are invalid (see AssignmentsPerSlotPartial)
+    public int[] SlotsPerAssignmentPartial(PartyState party)
+    {
+        var assignments = AssignmentsPerSlotPartial(party);
+        if (assignments.Length == 0)
+        {
+            return [];
+        }
+
+        var res = Utils.MakeArray((int)Assignment.Unassigned, -1);
+        for (var i = 0; i < assignments.Length; ++i)
+        {
+            if (assignments[i] != Assignment.Unassigned)
+            {
+                res[(int)assignments[i]] = i;
+            }
+        }
+        return res;
+    }
+
     // return array of effective roles per party slot
     public Role[] EffectiveRolePerSlot(PartyState party)
     {
@@ -96,15 +159,23 @@ public class PartyRolesConfig : ConfigNode
             }
         }
 
+        // build preferred-auto-assign context for the player (ignore when preference is Unassigned or player is absent)
+        var preference = BuildPreferredAutoAssignContext(party, members);
+
         // separate by role
         List<(ulong contentId, Class job, Role role, ClassCategory category)> tanks = [];
         List<(ulong contentId, Class job, Role role, ClassCategory category)> healers = [];
         List<(ulong contentId, Class job, Role role, ClassCategory category)> melee = [];
         List<(ulong contentId, Class job, Role role, ClassCategory category)> ranged = [];
 
-        foreach (var member in members)
+        var countMembers = members.Count;
+        for (var i = 0; i < countMembers; ++i)
         {
-            if (member.role == Role.Tank)
+            ref var member = ref members.Ref(i);
+            // special-case: ranged player wanting melee, needs 3+ ranged total - pre-classify into melee role family
+            if (preference.ForceMeleePromotion && member.contentId == preference.PlayerContentId)
+                melee.Add(member);
+            else if (member.role == Role.Tank)
                 tanks.Add(member);
             else if (member.role == Role.Healer)
                 healers.Add(member);
@@ -114,31 +185,30 @@ public class PartyRolesConfig : ConfigNode
                 ranged.Add(member);
         }
 
-        // tank priority: PLD > WAR > DRK > GNB for MT, reverse for OT
-        tanks.Sort((a, b) => GetTankPriority(a.job).CompareTo(GetTankPriority(b.job)));
-        if (tanks.Count > 0)
-            Assignments[tanks[0].contentId] = Assignment.MT;
-        if (tanks.Count > 1)
-            Assignments[tanks[1].contentId] = Assignment.OT;
+        // MT chosen by MainTankPriority; OT chosen from the remaining tanks by OffTankPriority (defaults are reverses of each other, so a 2-tank party is unaffected)
+        OrderTanksForAssignment(tanks);
+        PlayerToPreferredSlot(tanks, preference, Assignment.MT, Assignment.OT);
+        AssignRolesRespectingPreference(tanks, preference, Assignment.MT, Assignment.OT);
 
         // healer priority: WHM > AST > SCH > SGE for H1, reverse for H2
-        healers.Sort((a, b) => GetHealerPriority(a.job).CompareTo(GetHealerPriority(b.job)));
-        if (healers.Count > 0)
-            Assignments[healers[0].contentId] = Assignment.H1;
-        if (healers.Count > 1)
-            Assignments[healers[1].contentId] = Assignment.H2;
+        healers.Sort(static (a, b) => GetHealerPriority(a.job).CompareTo(GetHealerPriority(b.job)));
+        PlayerToPreferredSlot(healers, preference, Assignment.H1, Assignment.H2);
+        AssignRolesRespectingPreference(healers, preference, Assignment.H1, Assignment.H2);
 
         // sort ranged by priority first
-        ranged.Sort((a, b) => GetRangedPriority(a.job).CompareTo(GetRangedPriority(b.job)));
+        ranged.Sort(static (a, b) => GetRangedPriority(a.job).CompareTo(GetRangedPriority(b.job)));
 
-        // melee DPS - if 3+ ranged, fill melee slots from the lowest priority ranged
-        if (ranged.Count >= 3)
+        var countM = melee.Count;
+        var countR = ranged.Count;
+
+        // melee DPS — if 3+ ranged, fill melee slots from the lowest priority ranged
+        if (countR >= 3)
         {
             // first try to move RDM to melee (if it exists and is low priority)
             var rdmIndex = -1;
-            for (var i = 0; i < ranged.Count; ++i)
+            for (var i = 0; i < countR; ++i)
             {
-                if (ranged[i].job == Class.RDM)
+                if (ranged.Ref(i).job == Class.RDM)
                 {
                     rdmIndex = i;
                     break;
@@ -150,40 +220,152 @@ public class PartyRolesConfig : ConfigNode
                 melee.Add(ranged[rdmIndex]);
                 ranged.RemoveAt(rdmIndex);
             }
+            countM = melee.Count;
+            countR = ranged.Count;
         }
 
         // if we still need more melee slots and have ranged to spare, move lowest priority ranged
-        while (melee.Count < 2 && ranged.Count > 2)
+        while (countM < 2 && countR > 2)
         {
             // take from the end (lowest priority)
-            var lastIndex = ranged.Count - 1;
+            var lastIndex = countR - 1;
             melee.Add(ranged[lastIndex]);
             ranged.RemoveAt(lastIndex);
+
+            countM = melee.Count;
+            countR = ranged.Count;
         }
 
-        // assign melee by party order
-        for (var i = 0; i < melee.Count && i < 2; ++i)
-        {
-            Assignments[melee[i].contentId] = i == 0 ? Assignment.M1 : Assignment.M2;
-        }
+        // pin the player into their preferred melee/ranged slot AFTER the promotion block, so the pin survives any list mutations
+        PlayerToPreferredSlot(melee, preference, Assignment.M1, Assignment.M2);
+        PlayerToPreferredSlot(ranged, preference, Assignment.R1, Assignment.R2);
 
-        // assign ranged (already sorted by priority)
-        if (ranged.Count > 0)
-            Assignments[ranged[0].contentId] = Assignment.R1;
-        if (ranged.Count > 1)
-            Assignments[ranged[1].contentId] = Assignment.R2;
+        // finally, write the assignments (honors a lone player's secondary preference too, e.g. lone melee picking M2)
+        AssignRolesRespectingPreference(melee, preference, Assignment.M1, Assignment.M2);
+        AssignRolesRespectingPreference(ranged, preference, Assignment.R1, Assignment.R2);
 
         Modified.Fire();
     }
 
-    private static int GetTankPriority(Class job) => job switch
+    // bundles all preferred-auto-assign state needed by the role-family/pinning helpers; HasPreference is false when no override should apply
+    private readonly record struct PreferredAutoAssignContext(bool HasPreference, ulong PlayerContentId, Assignment Preference, bool ForceMeleePromotion);
+
+    private PreferredAutoAssignContext BuildPreferredAutoAssignContext(PartyState party, List<(ulong contentId, Class job, Role role, ClassCategory category)> members)
     {
-        Class.PLD or Class.GLA => 1,
-        Class.WAR or Class.MRD => 2,
-        Class.DRK => 3,
-        Class.GNB => 4,
-        _ => 99
+        var pref = PreferredAutoAssignedRole;
+        var prefFamily = GetRoleFamilyForPreferredAssignment(pref);
+        if (prefFamily == null)
+            return default;
+
+        var playerCid = party.Members[PartyState.PlayerSlot].ContentId;
+        if (playerCid == 0)
+            return default;
+
+        var playerIdx = members.FindIndex(m => m.contentId == playerCid);
+        if (playerIdx < 0)
+            return default;
+
+        var playerEntry = members[playerIdx];
+
+        // ranged player wanting a melee slot is only legal when the existing algorithm would have promoted someone (3+ ranged in party)
+        var forceMeleePromotion = playerEntry.role == Role.Ranged
+            && (pref == Assignment.M1 || pref == Assignment.M2)
+            && members.Count(m => m.role == Role.Ranged) >= 3;
+
+        // silently ignore preferences whose role family the player doesn't satisfy (and isn't eligible to be promoted into)
+        if (playerEntry.role != prefFamily && !forceMeleePromotion)
+            return default;
+
+        return new PreferredAutoAssignContext(true, playerCid, pref, forceMeleePromotion);
+    }
+
+    private static Role? GetRoleFamilyForPreferredAssignment(Assignment a) => a switch
+    {
+        Assignment.MT or Assignment.OT => Role.Tank,
+        Assignment.H1 or Assignment.H2 => Role.Healer,
+        Assignment.M1 or Assignment.M2 => Role.Melee,
+        Assignment.R1 or Assignment.R2 => Role.Ranged,
+        _ => null
     };
+
+    // moves the player to index 0 (when preference matches primary slot) or index 1 (when it matches secondary) of the role family;
+    // the secondary case is only honored here when the role family already has at least 2 entries — solo role family secondary is handled by AssignRolesRespectingPreference
+    private static void PlayerToPreferredSlot(
+        List<(ulong contentId, Class job, Role role, ClassCategory category)> roleFamily,
+        PreferredAutoAssignContext preference,
+        Assignment primary,
+        Assignment secondary)
+    {
+        if (!preference.HasPreference)
+            return;
+
+        int targetIndex;
+        if (preference.Preference == primary)
+            targetIndex = 0;
+        else if (preference.Preference == secondary)
+            targetIndex = 1;
+        else
+            return;
+
+        var currentIndex = roleFamily.FindIndex(m => m.contentId == preference.PlayerContentId);
+        if (currentIndex < 0 || targetIndex >= roleFamily.Count || currentIndex == targetIndex)
+            return;
+
+        var entry = roleFamily[currentIndex];
+        roleFamily.RemoveAt(currentIndex);
+        roleFamily.Insert(targetIndex, entry);
+    }
+
+    // writes primary/secondary assignments for a role family, honoring a secondary-slot preference for the local player
+    // even when they are the only member in the role family (e.g. lone melee picking M2)
+    private void AssignRolesRespectingPreference(
+        List<(ulong contentId, Class job, Role role, ClassCategory category)> roleFamily,
+        PreferredAutoAssignContext preference,
+        Assignment primary,
+        Assignment secondary)
+    {
+        if (roleFamily.Count == 0)
+            return;
+
+        var playerWantsSecondary = preference.HasPreference
+            && preference.Preference == secondary
+            && roleFamily[0].contentId == preference.PlayerContentId;
+
+        if (roleFamily.Count == 1)
+        {
+            Assignments[roleFamily[0].contentId] = playerWantsSecondary ? secondary : primary;
+            return;
+        }
+
+        Assignments[roleFamily[0].contentId] = primary;
+        Assignments[roleFamily[1].contentId] = secondary;
+    }
+
+    // orders the tank list so index 0 = MT (best per MainTankPriority) and index 1 = OT (best per OffTankPriority among the rest)
+    private void OrderTanksForAssignment(List<(ulong contentId, Class job, Role role, ClassCategory category)> tanks)
+    {
+        if (tanks.Count < 2)
+            return;
+
+        tanks.Sort((a, b) => GetTankPriority(a.job, MainTankPriority).CompareTo(GetTankPriority(b.job, MainTankPriority)));
+        var mt = tanks[0];
+        tanks.RemoveAt(0);
+
+        tanks.Sort((a, b) => GetTankPriority(a.job, OffTankPriority).CompareTo(GetTankPriority(b.job, OffTankPriority)));
+        tanks.Insert(0, mt);
+    }
+
+    private static int GetTankPriority(Class job, Class[] order)
+    {
+        var canonical = job switch
+        {
+            Class.MRD => Class.WAR,
+            Class.GLA => Class.PLD,
+            _ => job
+        };
+        var idx = Array.IndexOf(order, canonical);
+        return idx >= 0 ? idx : 99;
+    }
 
     private static int GetHealerPriority(Class job) => job switch
     {
@@ -209,6 +391,91 @@ public class PartyRolesConfig : ConfigNode
         _ => 99
     };
 
+    // draws a drag-to-reorder list of tank jobs for the given priority order array (index 0 = highest priority)
+    // the id suffix on the selectable's label keeps each job's widget identity stable across the underlying array while dragging (see also UIPresetEditor.DrawModulesList)
+    private void DrawTankPriority(string id, Class[] order)
+    {
+        var dl = ImGui.GetWindowDrawList();
+        var textColor = ImGui.GetColorU32(ImGuiCol.Text);
+        var fontSize = ImGui.GetFontSize();
+        var iconFont = Service.IconFont;
+        var icon = FontAwesomeIcon.Minus.ToIconString();
+        var iconPadding = 3f * ImGuiHelpers.GlobalScale;
+
+        var len = order.Length;
+        for (var i = 0; i < len; ++i)
+        {
+            var cursor = ImGui.GetCursorScreenPos();
+
+            ImGui.Selectable($"##{id}{order[i]}");
+
+            if (ImGui.IsItemActive() && !ImGui.IsItemHovered())
+            {
+                var j = i + (ImGui.GetMouseDragDelta().Y < 0f ? -1 : 1);
+                if (j >= 0 && j < len)
+                {
+                    (order[i], order[j]) = (order[j], order[i]);
+                    Modified.Fire();
+                    ImGui.ResetMouseDragDelta();
+                }
+            }
+
+            var iconSize = ImGui.CalcTextSizeA(iconFont, fontSize, float.MaxValue, float.MaxValue, icon, out _);
+            dl.AddText(iconFont, fontSize, cursor, textColor, icon);
+            dl.AddText(cursor with { X = cursor.X + iconSize.X + iconPadding }, textColor, order[i].ToString());
+        }
+    }
+
+    // shared 10-column role radio grid (8 roles + unassigned + name). get returns the value to
+    // display; set applies a selection, where Unassigned means "clear" (global page: remove
+    // assignment; per-fight page: remove override = inherit). isOverridden != null draws a '*'
+    // marker after overridden players' names. Returns true if anything changed (caller fires Modified).
+    internal static bool DrawAssignmentsGrid(string id, WorldState ws,
+        Func<ulong, Assignment> get, Action<ulong, Assignment> set, Func<ulong, bool>? isOverridden = null)
+    {
+        var changed = false;
+        using var table = ImRaii.Table(id, 10, ImGuiTableFlags.SizingFixedFit);
+        if (!table)
+            return false;
+
+        foreach (var r in typeof(Assignment).GetEnumValues())
+        {
+            ImGui.TableSetupColumn(r.ToString(), ImGuiTableColumnFlags.None, 25);
+        }
+
+        ImGui.TableSetupColumn("Name");
+        ImGui.TableHeadersRow();
+
+        List<(ulong cid, string name, char role, Assignment assignment)> party = [];
+        for (var i = 0; i < PartyState.MaxPartySize; ++i)
+        {
+            ref var m = ref ws.Party.Members[i];
+            if (m.IsValid())
+            {
+                party.Add((m.ContentId, m.Name, ws.Party[i]?.Role.ToString()[0] ?? '?', get(m.ContentId)));
+            }
+        }
+
+        party.Sort(static (a, b) => a.role.CompareTo(b.role));
+        foreach (var (contentID, name, classRole, assignment) in party)
+        {
+            ImGui.TableNextRow();
+            foreach (var r in (Assignment[])typeof(Assignment).GetEnumValues())
+            {
+                ImGui.TableNextColumn();
+                if (ImGui.RadioButton($"###{id}{contentID:X}:{r}", assignment == r))
+                {
+                    set(contentID, r);
+                    changed = true;
+                }
+            }
+            ImGui.TableNextColumn();
+            var marker = isOverridden != null && isOverridden(contentID) ? " *" : "";
+            ImGui.TextUnformatted($"({classRole}) {name}{marker}");
+        }
+        return changed;
+    }
+
     public override void DrawCustom(UITree tree, WorldState ws)
     {
         if (ImGui.Button("Auto-Assign Roles"))
@@ -218,53 +485,19 @@ public class PartyRolesConfig : ConfigNode
         ImGui.SameLine();
         ImGui.TextUnformatted("Click to automatically assign party roles based on job and party order");
 
-        using (var table = ImRaii.Table("tab2", 10, ImGuiTableFlags.SizingFixedFit))
+        foreach (var _ in tree.Node("Tank auto-assign priority (drag to reorder, highest to lowest)"))
         {
-            if (table)
-            {
-                foreach (var r in typeof(Assignment).GetEnumValues())
-                {
-                    ImGui.TableSetupColumn(r.ToString(), ImGuiTableColumnFlags.None, 25);
-                }
+            ImGui.TextColored(ImGuiColors.TankBlue, "Main Tank:");
+            DrawTankPriority("mt", MainTankPriority);
+            ImGui.TextColored(ImGuiColors.TankBlue, "Off Tank:");
+            DrawTankPriority("ot", OffTankPriority);
+        }
 
-                ImGui.TableSetupColumn("Name");
-                ImGui.TableHeadersRow();
-
-                List<(ulong cid, string name, char role, Assignment assignment)> party = [];
-                for (var i = 0; i < PartyState.MaxPartySize; ++i)
-                {
-                    ref var m = ref ws.Party.Members[i];
-                    if (m.IsValid())
-                    {
-                        party.Add((m.ContentId, m.Name, ws.Party[i]?.Role.ToString()[0] ?? '?', this[m.ContentId]));
-                    }
-                }
-
-                party.Sort(static (a, b) => a.role.CompareTo(b.role));
-                foreach (var (contentID, name, classRole, assignment) in party)
-                {
-                    ImGui.TableNextRow();
-                    foreach (var r in (Assignment[])typeof(Assignment).GetEnumValues())
-                    {
-                        ImGui.TableNextColumn();
-                        if (ImGui.RadioButton($"###{contentID:X}:{r}", assignment == r))
-                        {
-                            if (r != Assignment.Unassigned)
-                            {
-                                Assignments[contentID] = r;
-                            }
-                            else
-                            {
-                                Assignments.Remove(contentID);
-                            }
-
-                            Modified.Fire();
-                        }
-                    }
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted($"({classRole}) {name}");
-                }
-            }
+        if (DrawAssignmentsGrid("tab2", ws,
+            get: cid => this[cid],
+            set: (cid, r) => { if (r != Assignment.Unassigned) Assignments[cid] = r; else Assignments.Remove(cid); }))
+        {
+            Modified.Fire();
         }
 
         if (AssignmentsPerSlot(ws.Party).Length == 0)

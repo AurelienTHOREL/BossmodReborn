@@ -1,4 +1,4 @@
-using Dalamud.Bindings.ImGui;
+﻿using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 
@@ -109,7 +109,7 @@ public sealed unsafe class DebugAddon : IDisposable
                 AtkValueType.Int => $"int {values[i].Int}",
                 AtkValueType.Bool => $"bool {values[i].Byte}",
                 AtkValueType.UInt => $"uint {values[i].UInt}",
-                AtkValueType.Float => $"int {values[i].Float}",
+                AtkValueType.Float => $"float {values[i].Float}",
                 AtkValueType.String => $"string",
                 AtkValueType.ConstString => $"conststring",
                 AtkValueType.Vector => $"vector",

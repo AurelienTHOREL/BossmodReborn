@@ -25,14 +25,13 @@ sealed class DMUStates : StateMachineBuilder {
 
     private void Phase5(uint id) {
         ActorTargetable(id, _module.KefkaP5, true, 0.1f, "Boss appears")
-            .ActivateOnEnter<FellForces>()
             .SetHint(StateMachine.StateHint.DowntimeEnd);
 
         ActorCast(id + 0x10, _module.KefkaP5, (uint)AID.UltimaRepeaterCast, 3.0f, 5.0f, true, "Ultima Repeater")
             .ActivateOnEnter<UltimaRepeater>()
             .DeactivateOnExit<UltimaRepeater>()
             .ActivateOnEnter<FellForces>()
-            .ExecOnExit<FellForces>(o => o.active = true);
+            .ExecOnEnter<FellForces>(o => o.active = true);
 
         ComponentCondition<FellForces>(id + 0x20, 6.0f, o => o.NumCasts > 0, "1st Auto Attack Stack");
         ComponentCondition<FellForces>(id + 0x25, 3.1f, o => o.NumCasts > 3, "2nd Auto Attack Stack");
@@ -64,10 +63,11 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<MaddeningOrchestra>()
             .ActivateOnExit<ChaoticHolyFlareDiffusion>();
 
-        ComponentCondition<ChaoticHolyFlareDiffusion>(id + 0x110, 3.5f, o => o.NumCasts > 0, "Tank Baits Resolve")
+        ComponentCondition<ChaoticHolyFlareDiffusion>(id + 0x110, 3.5f, o => o.NumCasts >= 2, "Tank Baits Resolve")
             .DeactivateOnExit<ChaoticHolyFlareDiffusion>()
-            .ActivateOnExit<FellForces>()
-            .ExecOnExit<FellForces>(a => a.active = true && a.expectedCasts == 6);
+            .ActivateOnEnter<FellForces>()
+            .ExecOnExit<FellForces>(a => a.active = true)
+            .ExecOnExit<FellForces>(a => a.expectedCasts = 6);
 
         ComponentCondition<FellForces>(id + 0x120, 4.6f, o => o.NumCasts > 0, "1st Auto Attack Stack");
         ComponentCondition<FellForces>(id + 0x130, 3.1f, o => o.NumCasts > 3, "2nd Auto Attack Stack")
@@ -87,13 +87,14 @@ sealed class DMUStates : StateMachineBuilder {
             .ActivateOnEnter<UltimaRepeater>()
             .DeactivateOnExit<UltimaRepeater>()
             .ActivateOnEnter<FellForces>()
-            .ExecOnExit<FellForces>(o => o.active = true && o.expectedCasts == 6);
+            .ExecOnEnter<FellForces>(o => o.active = true)
+            .ExecOnEnter<FellForces>(o => o.expectedCasts = 6);
 
         ComponentCondition<FellForces>(id + 0x190, 6.0f, o => o.NumCasts > 0, "1st Auto Attack Stack");
         ComponentCondition<FellForces>(id + 0x200, 3.1f, o => o.NumCasts > 3, "2nd Auto Attack Stack")
             .DeactivateOnExit<FellForces>();
 
-        ActorCast(id + 0x210, _module.KefkaP5, (uint)AID.StrayApocalypseCast, 20.0f, 5.0f, true, "Exa-flares start")
+        ActorCast(id + 0x210, _module.KefkaP5, (uint)AID.StrayApocalypseCast, 1.5f, 5.0f, true, "Exa-flares start")
             .ActivateOnEnter<StrayApocalypse>()
             .ActivateOnEnter<StrayEntropy>();
 
@@ -136,7 +137,7 @@ sealed class DMUStates : StateMachineBuilder {
         ActorTargetable(id, _module.KefkaP4, true, 2.1f, "Boss appears")
             .SetHint(StateMachine.StateHint.DowntimeEnd);
 
-        ActorCast(id + 0x05, _module.KefkaP4, (uint)AID.KefkaSays, 5.1f, 5.0f, true, "Other bosses spawn")
+        ActorCast(id + 0x05, _module.KefkaP4, (uint)AID.KefkaSays, 5.2f, 5.0f, true, "Other bosses spawn")
             .ActivateOnEnter<GrandCrossOrder>()
             .ActivateOnEnter<TsunamiInfernoOrder>();
 
@@ -151,7 +152,7 @@ sealed class DMUStates : StateMachineBuilder {
         ComponentCondition<GrandCrossOrder>(id + 0x30, 4.4f, o => o.currentCast > 0, "Raidwide (1st Grand Cross)")
             .ActivateOnEnter<GrandCrossRaidwide>()
             .DeactivateOnExit<GrandCrossRaidwide>();
-        ComponentCondition<TsunamiInfernoOrder>(id + 0x40, 5.0f, o => o.currentCast > 0, "Raidwide (1st Tsunami Inferno)")
+        ComponentCondition<TsunamiInfernoOrder>(id + 0x40, 5.1f, o => o.currentCast > 0, "Raidwide (1st Tsunami Inferno)")
             .ActivateOnEnter<TsunamiRaidwide>()
             .ActivateOnEnter<InfernoRaidwide>()
             .DeactivateOnExit<TsunamiRaidwide>()
@@ -165,7 +166,7 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<LightningSafeSpots>()
             .DeactivateOnExit<BlizzardSafeSpots>();
 
-        ComponentCondition<GrandCrossOrder>(id + 0x70, 4.4f, o => o.currentCast > 1, "Raidwide (2nd Grand Cross)")
+        ComponentCondition<GrandCrossOrder>(id + 0x70, 4.2f, o => o.currentCast > 1, "Raidwide (2nd Grand Cross)")
             .ActivateOnEnter<GrandCrossRaidwide>()
             .DeactivateOnExit<GrandCrossRaidwide>();
         ComponentCondition<TsunamiInfernoOrder>(id + 0x80, 5.2f, o => o.currentCast > 1, "Raidwide (2nd Tsunami Inferno)")
@@ -182,74 +183,81 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<LightningSafeSpots>()
             .DeactivateOnExit<BlizzardSafeSpots>();
 
-        ComponentCondition<GrandCrossOrder>(id + 0x110, 4.2f, o => o.currentCast > 2, "Raidwide (3rd Grand Cross)")
+        ComponentCondition<GrandCrossOrder>(id + 0x110, 3.9f, o => o.currentCast > 2, "Raidwide (3rd Grand Cross)")
             .ActivateOnEnter<GrandCrossRaidwide>()
             .DeactivateOnExit<GrandCrossRaidwide>()
-            .ActivateOnExit<Antilight>()
+            .ActivateOnExit<AntiLight>()
             .ActivateOnExit<EdgeOfDeath>();
 
-        ComponentCondition<Antilight>(id + 0x120, 12.6f, o => o.NumCasts >= 4, "Antilight + Edge of Death")
-            .DeactivateOnExit<Antilight>()
+        ComponentCondition<AntiLight>(id + 0x120, 12.6f, o => o.NumCasts >= 4, "Antilight + Edge of Death")
+            .DeactivateOnExit<AntiLight>()
             .DeactivateOnExit<EdgeOfDeath>()
             .ActivateOnExit<ForkedWater>()
             .ActivateOnExit<AccelerationBomb>();
 
-        ComponentCondition<ForkedWater>(id + 0x130, 8.4f, o => o.NumCasts >= 4, "Spreads + Stacks + Acceleration Bombs Resolve")
+        Condition(id + 0x130, 8.4f, () => Module.FindComponent<AccelerationBomb>()!.NumCasts >= 4 &&
+                                          Module.FindComponent<ForkedWater>()!.NumCasts >= 4,
+            "Spreads + Stacks + Acceleration Bombs Resolve")
             .DeactivateOnExit<ForkedWater>()
             .DeactivateOnExit<AccelerationBomb>()
             .ActivateOnEnter<LightningSafeSpots>()
             .ActivateOnExit<CursedShriek>()
             .ActivateOnExit<KefkaOrder>();
 
-        ComponentCondition<LightningSafeSpots>(id + 0x140, 7.9f, o => o.NumCasts > 0, "Lightning Safe Spots")
-            .DeactivateOnExit<LightningSafeSpots>();
+        ComponentCondition<LightningSafeSpots>(id + 0x140, 8.1f, o => o.NumCasts > 0, "Lightning Safe Spots");
 
-        ComponentCondition<CursedShriek>(id + 0x150, 1.1f, o => o.NumCasts > 0, "Gazes Resolve")
+        ComponentCondition<CursedShriek>(id + 0x150, 0.8f, o => o.NumCasts > 0, "Gazes Resolve")
             .DeactivateOnExit<CursedShriek>()
+            .DeactivateOnExit<LightningSafeSpots>()
             .ActivateOnExit<Inferno>()
             .ActivateOnExit<InfernoBaits>();
 
-        ActorCastStart(id + 0x160, _module.KefkaP4, (uint)AID.UltimaUpsurge, 4.1f, true, "Ultima Upsurge")
+        ActorCastStart(id + 0x160, _module.KefkaP4, (uint)AID.UltimaUpsurge, 4.3f, true, "Ultima Upsurge")
             .ActivateOnEnter<UltimaUpsurge>()
             .ActivateOnEnter<ForkedWater>()
             .ActivateOnEnter<AccelerationBomb>()
             .ExecOnEnter<ForkedWater>(o => o.active = false);
 
-        ComponentCondition<Inferno>(id + 0x165, 2.7f, o => o.active == true, "Baits dropped")
+        ComponentCondition<Inferno>(id + 0x165, 2.5f, o => o.active == true, "Baits dropped")
             .ExecOnExit<ForkedWater>(o => o.active = true);
 
-        ComponentCondition<UltimaUpsurge>(id + 0x166, 2.3f, o => o.NumCasts > 0, "Raidwide")
+        ComponentCondition<UltimaUpsurge>(id + 0x166, 2.5f, o => o.NumCasts > 0, "Raidwide")
             .DeactivateOnExit<UltimaUpsurge>();
 
-        ComponentCondition<Inferno>(id + 0x170, 2.7f, o => o.NumCasts >= 8, "Inferno Baits")
-            .DeactivateOnExit<Inferno>();
+        ComponentCondition<InfernoBaits>(id + 0x170, 2.5f, o => o.NumCasts >= 8, "Inferno Baits")
+            .DeactivateOnExit<Inferno>()
+            .DeactivateOnExit<InfernoBaits>();
 
-        ComponentCondition<ForkedWater>(id + 0x180, 4.2f, o => o.NumCasts >= 4, "Spreads + Stacks + Acceleration Bombs Resolve")
+        Condition(id + 0x180, 4.2f, () => Module.FindComponent<AccelerationBomb>()!.NumCasts >= 4 &&
+                                          Module.FindComponent<ForkedWater>()!.NumCasts >= 4,
+                "Spreads + Stacks + Acceleration Bombs Resolve")
             .DeactivateOnExit<ForkedWater>()
             .DeactivateOnExit<AccelerationBomb>()
             .ActivateOnEnter<BlizzardSafeSpots>();
 
-        ComponentCondition<BlizzardSafeSpots>(id + 0x190, 1.0f, o => o.NumCasts > 0, "Blizzard Safe spots")
+        ComponentCondition<BlizzardSafeSpots>(id + 0x190, 1.5f, o => o.NumCasts > 0, "Blizzard Safe spots")
             .DeactivateOnExit<BlizzardSafeSpots>()
             .ActivateOnExit<CursedShriek>();
 
         ComponentCondition<CursedShriek>(id + 0x200, 7.1f, o => o.NumCasts > 0, "Gazes Resolve")
             .DeactivateOnExit<CursedShriek>()
-            .ActivateOnExit<Tsunami>();
+            .ActivateOnExit<Tsunami>()
+            .ActivateOnExit<TsunamiBaits>();
 
-        ComponentCondition<Tsunami>(id + 0x210, 10.7f, o => o.NumCasts >= 8, "Tsunami Baits")
+        ComponentCondition<TsunamiBaits>(id + 0x210, 10.7f, o => o.NumCasts >= 8, "Tsunami Baits")
             .DeactivateOnExit<Tsunami>()
-            .ActivateOnEnter<P4BlizzardSafeSpots>()
+            .DeactivateOnExit<TsunamiBaits>()
+            .ActivateOnEnter<BlizzardSafeSpots>()
             .ActivateOnEnter<P4LightningSafeSpots>();
 
         ComponentCondition<LightningSafeSpots>(id + 0x220, 0.5f, o => o.NumCasts > 0, "Blizzard + Lightning Safe Spots")
-            .DeactivateOnExit<LightningSafeSpots>()
+            .DeactivateOnExit<P4LightningSafeSpots>()
             .DeactivateOnExit<BlizzardSafeSpots>()
             .DeactivateOnExit<GrandCrossOrder>()
             .DeactivateOnExit<TsunamiInfernoOrder>()
             .DeactivateOnExit<KefkaOrder>();
 
-        ActorCast(id + 0x40000, _module.KefkaP4, (uint)AID.UltimaUpsurge, 7.7f, 5.0f, true, "Enrage")
+        ActorCast(id + 0x40000, _module.KefkaP4, (uint)AID.UltimaUpsurge, 4.2f, 5.0f, true, "Enrage")
             .ActivateOnEnter<UltimaUpsurge>()
             .DeactivateOnExit<UltimaUpsurge>();
 
@@ -445,13 +453,13 @@ sealed class DMUStates : StateMachineBuilder {
         ComponentCondition<BlackHole>(id + 0x480, 7.3f, o => o.NumCasts > 21, "Tethers set 4-1")
             .ActivateOnEnter<LookUponMeAndDespairAOE>();
         ComponentCondition<BlackHole>(id + 0x490, 7.0f, o => o.NumCasts > 23, "Tethers set 4-2 + Middle line AOE")
-            .DeactivateOnExit<LookUponMeAndDespairAOE>();
+            .DeactivateOnExit<LookUponMeAndDespairAOE>()
+            .ActivateOnExit<P3Blizzard>();
 
         ActorCast(id + 0x500, _module.ExdeathP3, (uint)AID.BlizzardIIICast, 5.3f, 3.0f, true, "1st Blizzard Baits")
             .DeactivateOnEnter<KefkaMax>()
             .DeactivateOnEnter<BlackHoleActors>()
             .DeactivateOnEnter<BlackHole>()
-            .ActivateOnEnter<P3Blizzard>()
             .ActivateOnEnter<P3BlizzardBaits>()
             .ActivateOnEnter<KnockDown>()
             .ActivateOnEnter<StompAMole>();
@@ -482,10 +490,10 @@ sealed class DMUStates : StateMachineBuilder {
     private void Phase2(uint id) {
         ActorTargetable(id, _module.BossP2, true, 10.3f, "Boss appears")
             .SetHint(StateMachine.StateHint.DowntimeEnd);
-        ActorCast(id + 0x10, _module.BossP2, (uint)AID.UltimateEmbrace, 7.0f, 5.0f, true, "Tankbuster")
+        ActorCast(id + 0x10, _module.BossP2, (uint)AID.UltimateEmbrace, 7.2f, 5.0f, true, "Tankbuster")
             .ActivateOnEnter<UltimateEmbrace>()
             .DeactivateOnExit<UltimateEmbrace>();
-        ActorCast(id + 0x20, _module.BossP2, (uint)AID.Forsaken, 8.0f, 7.0f, true, "Raidwide")
+        ActorCast(id + 0x20, _module.BossP2, (uint)AID.Forsaken, 8.2f, 7.0f, true, "Raidwide")
             .ActivateOnEnter<Forsaken>()
             .DeactivateOnExit<Forsaken>()
             .ActivateOnEnter<ForsakenShapes>()
@@ -505,17 +513,19 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<ForsakenSolverSet2>()
             .ActivateOnExit<ForsakenSolverSet1>()
             .ExecOnExit<ForsakenSolverSet1>(s => s.colourCircle = Colors.AOE)
-            .ActivateOnEnter<AllThingsEnding>();
+            .ActivateOnEnter<AllThingsEnding>()
+            .ActivateOnEnter<AllThingsEndingCasts>()
+            .ExecOnExit<AllThingsEnding>(o => o.aoesLocked = false);
 
         // Clones baits
-        ComponentCondition<AllThingsEnding>(id + 0x50, 5.7f, o => o.NumCasts > 0, "Boss/Clones baits")
+        ComponentCondition<AllThingsEnding>(id + 0x50, 5.7f, o => o.aoesLocked, "Boss/Clones baits")
             .ExecOnExit<ForsakenSolverSet1>(s => s.colourCircle = Colors.Safe);
 
-        ComponentCondition<AllThingsEnding>(id + 0x55, 5.0f, o => o.NumCasts > 4, "Boss/Clones baits Resolve")
-            .DeactivateOnExit<AllThingsEnding>();
-
         // Tower set 3
-        ComponentCondition<ForsakenShapes>(id + 0x60, 0.4f, o => o.currentTowerSet > 3, "3rd Tower Set")
+        Condition(id + 0x60, 5.4f, () => Module.FindComponent<AllThingsEndingCasts>()!.NumCasts >= 4 &&
+                                         Module.FindComponent<ForsakenShapes>()!.currentTowerSet > 3, "3rd Tower Set + baits")
+            .DeactivateOnExit<AllThingsEnding>()
+            .DeactivateOnExit<AllThingsEndingCasts>()
             .DeactivateOnExit<ForsakenSolverSet1>()
             .ActivateOnExit<ForsakenSolverSet2>();
 
@@ -524,17 +534,19 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<ForsakenSolverSet2>()
             .ActivateOnExit<ForsakenSolverSet1>()
             .ExecOnExit<ForsakenSolverSet1>(s => s.colourCircle = Colors.AOE)
-            .ActivateOnEnter<AllThingsEnding>();
+            .ActivateOnEnter<AllThingsEnding>()
+            .ActivateOnEnter<AllThingsEndingCasts>()
+            .ExecOnExit<AllThingsEnding>(o => o.aoesLocked = false);
 
         // Clones baits
-        ComponentCondition<AllThingsEnding>(id + 0x80, 5.7f, o => o.NumCasts > 0, "Boss/Clones baits")
+        ComponentCondition<AllThingsEnding>(id + 0x80, 5.7f, o => o.aoesLocked, "Boss/Clones baits")
             .ExecOnExit<ForsakenSolverSet1>(s => s.colourCircle = Colors.Safe);
 
-        ComponentCondition<AllThingsEnding>(id + 0x85, 5.0f, o => o.NumCasts > 4, "Boss/Clones baits Resolve")
-            .DeactivateOnExit<AllThingsEnding>();
-
         // Tower set 5
-        ComponentCondition<ForsakenShapes>(id + 0x90, 0.4f, o => o.currentTowerSet > 5, "5th Tower Set")
+        Condition(id + 0x90, 5.4f, () => Module.FindComponent<AllThingsEndingCasts>()!.NumCasts >= 4 &&
+                                         Module.FindComponent<ForsakenShapes>()!.currentTowerSet > 5, "5th Tower Set + baits")
+            .DeactivateOnExit<AllThingsEnding>()
+            .DeactivateOnExit<AllThingsEndingCasts>()
             .DeactivateOnExit<ForsakenSolverSet1>()
             .ActivateOnExit<ForsakenSolverSet2>();
 
@@ -543,34 +555,39 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<ForsakenSolverSet2>()
             .ActivateOnExit<ForsakenSolverSet1>()
             .ExecOnExit<ForsakenSolverSet1>(s => s.colourCircle = Colors.AOE)
-            .ActivateOnEnter<AllThingsEnding>();
+            .ActivateOnEnter<AllThingsEnding>()
+            .ActivateOnEnter<AllThingsEndingCasts>()
+            .ExecOnExit<AllThingsEnding>(o => o.aoesLocked = false);
 
         // Clones baits
-        ComponentCondition<AllThingsEnding>(id + 0x110, 5.7f, o => o.NumCasts > 0, "Boss/Clones baits")
+        ComponentCondition<AllThingsEnding>(id + 0x110, 5.7f, o => o.aoesLocked, "Boss/Clones baits")
             .ExecOnExit<ForsakenSolverSet1>(s => s.colourCircle = Colors.Safe);
 
-        ComponentCondition<AllThingsEnding>(id + 0x115, 5.0f, o => o.NumCasts > 4, "Boss/Clones baits Resolve")
-            .DeactivateOnExit<AllThingsEnding>();
-
         // Tower set 7
-        ComponentCondition<ForsakenShapes>(id + 0x120, 0.4f, o => o.currentTowerSet > 7, "7th Tower Set")
+        Condition(id + 0x120, 5.4f, () => Module.FindComponent<AllThingsEndingCasts>()!.NumCasts >= 4 &&
+                                         Module.FindComponent<ForsakenShapes>()!.currentTowerSet > 7, "7th Tower Set + baits")
+            .DeactivateOnExit<AllThingsEnding>()
+            .DeactivateOnExit<AllThingsEndingCasts>()
             .DeactivateOnExit<ForsakenSolverSet1>()
             .ActivateOnExit<ForsakenSolverSet2>();
 
         // Tower set 8
         ComponentCondition<ForsakenShapes>(id + 0x130, 10.0f, o => o.currentTowerSet > 8, "8th Tower Set")
             .DeactivateOnExit<ForsakenSolverSet2>()
-            .ActivateOnEnter<AllThingsEnding>();
+            .ActivateOnEnter<AllThingsEnding>()
+            .ActivateOnEnter<AllThingsEndingCasts>()
+            .ExecOnEnter<AllThingsEnding>(o => o.aoesLocked = false);
 
         // Clones baits
-        ComponentCondition<AllThingsEnding>(id + 0x140, 5.4f, o => o.NumCasts > 0, "Boss/Clones baits");
+        ComponentCondition<AllThingsEnding>(id + 0x140, 5.4f, o => o.aoesLocked, "Boss/Clones baits");
 
-        ComponentCondition<AllThingsEnding>(id + 0x145, 5.0f, o => o.NumCasts > 7, "Boss/Clones baits Resolve")
+        ComponentCondition<AllThingsEndingCasts>(id + 0x145, 5.2f, o => o.NumCasts >= 4, "Boss/Clones baits Resolve")
             .DeactivateOnExit<ForsakenShapes>()
             .DeactivateOnExit<ForsakenBaitsSpreadStacks>()
             .DeactivateOnExit<ForsakenBaitsCone>()
             .DeactivateOnExit<ForsakenBaitsBossClones>()
-            .DeactivateOnExit<AllThingsEnding>();
+            .DeactivateOnExit<AllThingsEnding>()
+            .DeactivateOnExit<AllThingsEndingCasts>();
 
         ActorCast(id + 0x150, _module.BossP2, (uint)AID.LightOfJudgmentP2, 4.1f, 5.0f, true, "Raidwide")
             .ActivateOnEnter<LightOfJudgmentP2>()
@@ -590,7 +607,7 @@ sealed class DMUStates : StateMachineBuilder {
             .DeactivateOnExit<Trine>();
         ComponentCondition<WingsOfDestructionTB>(id + 0x220, 0.6f, o => o.NumCasts > 0, "Tankbuster")
             .DeactivateOnExit<WingsOfDestructionTB>();
-        ActorCast(id + 0x220, _module.BossP2, (uint)AID.UltimateEmbrace, 2.0f, 5.0f, true, "Tankbuster")
+        ActorCast(id + 0x220, _module.BossP2, (uint)AID.UltimateEmbrace, 2.1f, 5.0f, true, "Tankbuster")
             .ActivateOnEnter<UltimateEmbrace>()
             .DeactivateOnExit<UltimateEmbrace>();
 
@@ -601,6 +618,12 @@ sealed class DMUStates : StateMachineBuilder {
     private void Phase1(uint id) {
         Phase1RevoltingRuinIII(id, 10.1f);
         Phase1GravenImage(id + 0x1000, 7.7f);
+    }
+
+    // stack/spread fork target: the rest of P1 lives in a per-variant subsequence (0x10 = stack,
+    // 0x11 = spread), so plans can anchor variant-specific entries to the branch's state ids
+    private void Phase1StackSpreadBranch(uint id) {
+        Phase1GravenImageResolve(id + 0x1000);
         Phase1Gravitas(id + 0x2000, 4.0f);
         Phase1TeleTrouncing(id + 0x3000, 6.8f);
     }
@@ -623,7 +646,17 @@ sealed class DMUStates : StateMachineBuilder {
         ComponentCondition<BlizzardSafeSpots>(id + 0x40, 2.3f, o => o.NumCasts > 0, "Blizzard safe spots")
             .DeactivateOnExit<BlizzardSafeSpots>();
 
-        ComponentCondition<StackSpreadOrbs>(id + 0x40, 0.8f, o => !o.Active, "Stack / Spread")
+        // both icons land before the blizzard resolve, so this dispatches immediately
+        ComponentConditionFork<StackSpreadOrbs, bool>(id + 0x41, 0f,
+            o => o.ResolvedSpread != null, o => o.ResolvedSpread!.Value,
+            new() {
+                [false] = (0x10u, Phase1StackSpreadBranch),
+                [true] = (0x11u, Phase1StackSpreadBranch),
+            }, "Stack or Spread?");
+    }
+
+    void Phase1GravenImageResolve(uint id) {
+        ComponentCondition<StackSpreadOrbs>(id + 0x41, 0.8f, o => !o.Active, "Stack / Spread")
             .DeactivateOnExit<StackSpreadOrbs>()
             .ActivateOnEnter<WaveCannon>()
             .ActivateOnExit<DoubleTroubleTrapKnockback>()

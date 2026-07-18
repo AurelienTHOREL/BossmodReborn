@@ -247,9 +247,14 @@ public abstract class Basexan<AID, TraitID, TValues>(RotationModuleManager manag
         {
             if (Player.DistanceToHitbox(primaryTarget) > range)
             {
-                var newTarget = Hints.PriorityTargets.FirstOrDefault(x => Player.DistanceToHitbox(x.Actor) <= range);
-                if (newTarget != null)
-                    primaryTarget = newTarget;
+                foreach (var x in Hints.PriorityTargets)
+                {
+                    if (Player.DistanceToHitbox(x.Actor) <= range)
+                    {
+                        primaryTarget = x;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -283,8 +288,14 @@ public abstract class Basexan<AID, TraitID, TValues>(RotationModuleManager manag
 
         P targetPrio(Actor potentialTarget)
         {
-            var numForbidden = Hints.ForbiddenTargets.Count(enemy => isInAOE(potentialTarget, enemy.Actor));
-            var numOk = Hints.PriorityTargets.Count(enemy => isInAOE(potentialTarget, enemy.Actor));
+            var numForbidden = 0;
+            foreach (var enemy in Hints.ForbiddenTargets)
+                if (isInAOE(potentialTarget, enemy.Actor))
+                    ++numForbidden;
+            var numOk = 0;
+            foreach (var enemy in Hints.PriorityTargets)
+                if (isInAOE(potentialTarget, enemy.Actor))
+                    ++numOk;
 
             var numTargets = targetOutOfCombat && numForbidden == 1 && numOk == 0
                 // primary target will be the only one hit by aoe so they are ok to target

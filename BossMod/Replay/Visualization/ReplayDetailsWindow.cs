@@ -137,6 +137,17 @@ sealed class ReplayDetailsWindow : UIWindow
                     _mgr.ActiveModule.Arena.AddLine(from, to, (col & 0xffffff) | 0x80000000);
                     _mgr.ActiveModule.Arena.AddCircle(to, 0.5f, (col & 0xffffff) | 0x80000000);
                 }
+
+                _pfVisu ??= new(_hints, _mgr.WorldState, pc, _pfTargetRadius, _pfCushion);
+                var navi = _pfVisu.GetNavigationDecision();
+                if (navi.Destination is { } naviDest)
+                {
+                    DrawPathfindingArrow(_mgr.ActiveModule.Arena, pc.Position, naviDest);
+                    if (navi.NextWaypoint is { } naviNext)
+                    {
+                        DrawPathfindingArrow(_mgr.ActiveModule.Arena, naviDest, naviNext);
+                    }
+                }
             }
 
             var compListSb = new System.Text.StringBuilder();
@@ -206,6 +217,11 @@ sealed class ReplayDetailsWindow : UIWindow
                 }
             }
 
+            if (_mgr.ActiveModule != null && Coordination.CoordinationManager.Database is { } coordDB)
+            {
+                DrawCoordinationPlanControls(_mgr.ActiveModule, coordDB);
+            }
+
             // TODO: more fancy action history/queue...
             ImGui.TextUnformatted($"Modules: {_rmm}");
             ImGui.TextUnformatted($"GCD={_mgr.WorldState.Client.Cooldowns[ActionDefinitions.GCDGroup].Remaining:f3}, AnimLock={_mgr.WorldState.Client.AnimationLock:f3}, Combo={_mgr.WorldState.Client.ComboState.Remaining:f3}, RBIn={_mgr.RaidCooldowns.NextDamageBuffIn():f3}");
@@ -240,6 +256,58 @@ sealed class ReplayDetailsWindow : UIWindow
         {
             ResetPF();
         }
+    }
+
+    // coordination plan selection + editor entry point for the replayed encounter; the editor's
+    // preview-at-cursor and entry popup draw on the replay arena via the same overlay as the live one
+    private void DrawCoordinationPlanControls(BossModule module, Coordination.CoordinationPlanDatabase db)
+    {
+        var plans = db.GetPlans(module.GetType());
+        ImGui.SetNextItemWidth(200);
+        using (var combo = ImRaii.Combo("###coordplan", plans.SelectedIndex >= 0 ? plans.Plans[plans.SelectedIndex].Name : "<no coordination plan>"))
+        {
+            if (combo)
+            {
+                for (var i = 0; i < plans.Plans.Count; ++i)
+                {
+                    if (ImGui.Selectable(plans.Plans[i].Name, i == plans.SelectedIndex))
+                    {
+                        plans.SelectedIndex = i;
+                        db.ModifyManifest(module.GetType());
+                    }
+                }
+            }
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button(plans.SelectedIndex >= 0 ? "Edit coordination plan" : "New coordination plan"))
+        {
+            var plan = plans.SelectedIndex >= 0 ? plans.Plans[plans.SelectedIndex] : null;
+            if (plan == null)
+            {
+                plan = new Coordination.CoordinationPlan("New coordination plan", module.GetType()) { Guid = Guid.NewGuid().ToString() };
+                db.ModifyPlan(null, plan);
+                plans.SelectedIndex = plans.Plans.Count - 1;
+                db.ModifyManifest(module.GetType());
+            }
+            _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _player.WorldState, module);
+        }
+    }
+
+    // line with a filled triangle head at 'to', showing the pathfinding movement decision
+    private static void DrawPathfindingArrow(MiniArena arena, WPos from, WPos to)
+    {
+        var dir = to - from;
+        var len = dir.Length();
+        if (len < 0.1f)
+        {
+            return;
+        }
+
+        dir /= len;
+        var head = to - 0.8f * dir;
+        arena.AddLine(from, head, Colors.Safe, 2f);
+        arena.AddTriangleFilled(to, head + 0.4f * dir.OrthoL(), head + 0.4f * dir.OrthoR(), Colors.Safe);
     }
 
     private void DrawControlRow()

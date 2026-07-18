@@ -4,7 +4,7 @@ using Dalamud.Bindings.ImGui;
 namespace BossMod;
 
 // ImGui window for the main client to assign per-role positions for mechanics
-sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, RotationModuleManager rotation, Func<MultiboxAltReport> getAltReport, Func<long> getFrameSequence, Action<byte> setCommandFlags, Action<byte> setDiveEndFlags) : UIWindow("Multibox Position Editor###mbox_pos", false, new(380, 580))
+sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, RotationModuleManager rotation, Func<MultiboxAltReport> getAltReport, Func<long> getFrameSequence, Action<byte> setCommandFlags, Action<byte> setDiveEndFlags, Action<string> sendAltCommand) : UIWindow("Multibox Position Editor###mbox_pos", false, new(380, 580))
 {
     private enum Preset { None, Cardinals, Intercardinals, ClockSpots, LightParties, StackCenter }
 
@@ -249,13 +249,16 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
         ImGui.SameLine();
         if (ImGui.Button("DE Off"))
             setDiveEndFlags(2);
-        var tpOn = AI.AIManager.Instance?.Controller.UseTeleport == true;
+        var aiMoveCfg = Service.Config.Get<AI.AIConfig>();
+        var tpOn = aiMoveCfg.UseTeleportMovement;
         ImGui.SameLine();
         if (ImGui.Button(tpOn ? "TP Off" : "TP On"))
         {
-            if (AI.AIManager.Instance != null)
-                AI.AIManager.Instance.Controller.UseTeleport = !tpOn;
-            setCommandFlags((byte)(tpOn ? 0x40 : 0x20));
+            aiMoveCfg.UseTeleportMovement = !tpOn;
+            aiMoveCfg.Modified.Fire();
+            // push the toggle to alts via the one-shot command channel; the old 0x20/0x40 command
+            // flags collide with the click-TP pulse (0x20 raw-TPs alts to the last click target)
+            sendAltCommand($"/bmrai tpmove {(tpOn ? "off" : "on")}");
         }
         ImGui.SameLine();
         if (ImGui.Button("Leave"))

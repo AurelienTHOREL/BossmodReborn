@@ -267,7 +267,20 @@ public sealed class AkechiGNB(RotationModuleManager manager, Actor player) : Ake
         Rstatus = Status(SID.ReadyToReign, 30f);
         (BestSplashTargets, NumSplashTargets) = GetBestTarget(primaryTarget, 3.5f, IsSplashTarget);
         BestSplashTarget = Unlocked(AID.ReignOfBeasts) && NumSplashTargets > 1 ? BestSplashTargets : primaryTarget;
-        BestDOTTarget = Hints.PriorityTargets.Where(x => Player.DistanceToHitbox(x.Actor) <= 3.5f).OrderByDescending(x => (float)x.Actor.HPMP.CurHP / x.Actor.HPMP.MaxHP).FirstOrDefault();
+        Enemy? bestDOT = null;
+        var bestDOTRatio = float.MinValue;
+        foreach (var x in Hints.PriorityTargets)
+        {
+            if (Player.DistanceToHitbox(x.Actor) > 3.5f)
+                continue;
+            var ratio = (float)x.Actor.HPMP.CurHP / x.Actor.HPMP.MaxHP;
+            if (ratio > bestDOTRatio)
+            {
+                bestDOTRatio = ratio;
+                bestDOT = x;
+            }
+        }
+        BestDOTTarget = bestDOT;
         var aoe = strategy.Option(Track.AOE);
         var aoeStrat = aoe.As<AOEStrategy>();
         ForceAOE = aoeStrat is AOEStrategy.ForceAOEFinishWithoutOvercap or AOEStrategy.ForceAOEBreakWithoutOvercap or AOEStrategy.ForceAOEFinishWithOvercap or AOEStrategy.ForceAOEBreakWithOvercap;

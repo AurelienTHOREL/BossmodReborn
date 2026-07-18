@@ -11,13 +11,18 @@ public sealed class UICoordinationPlanEditorWindow : UIWindow
     private readonly CoordinationPlannerColumns _planner;
     private int _selectedPhase;
     private readonly WorldState? _ws;
+    private readonly BossModule? _liveModule;
+    private bool _previewEnabled;
+    private bool _ownsPreview;
+    private int _pushedModCount = -1;
 
-    public UICoordinationPlanEditorWindow(CoordinationPlanDatabase db, CoordinationPlan plan, StateMachine sm, WorldState? ws = null)
+    public UICoordinationPlanEditorWindow(CoordinationPlanDatabase db, CoordinationPlan plan, StateMachine sm, WorldState? ws = null, BossModule? liveModule = null)
         : base($"Coordination planner: {plan.Guid}", true, new(1200, 900))
     {
         _db = db;
         _original = plan;
         _ws = ws;
+        _liveModule = liveModule;
 
         var tree = new StateMachineTree(sm);
         var phaseBranches = Enumerable.Repeat(0, tree.Phases.Count).ToList();
@@ -26,6 +31,7 @@ public sealed class UICoordinationPlanEditorWindow : UIWindow
 
         _timeline.MinTime = -30;
         _timeline.MaxTime = tree.TotalMaxTime;
+        _timeline.CurrentTime = 0; // seed so the click-to-seek marker on the time axis is active
     }
 
     public override void PreOpenCheck() => RespectCloseHotkey = !_planner.Modified;
@@ -45,8 +51,38 @@ public sealed class UICoordinationPlanEditorWindow : UIWindow
         foreach (var warning in CoordinationValidator.Validate(_planner.Plan, _ws))
             ImGui.TextColored(new Vector4(1f, 0.8f, 0.3f, 1f), warning);
 
+        ImGui.Checkbox("Preview at timeline cursor (drag the marker on the time axis)", ref _previewEnabled);
+        if (_previewEnabled && _liveModule != null)
+        {
+            if (CoordinationOverlay.PreviewPlan == null || _pushedModCount != _planner.ModCount)
+            {
+                CoordinationOverlay.PreviewPlan = _planner.Plan.MakeClone();
+                _pushedModCount = _planner.ModCount;
+            }
+            CoordinationOverlay.PreviewTime = _timeline.CurrentTime;
+            _ownsPreview = true;
+        }
+        else if (_ownsPreview)
+        {
+            ClearPreview();
+        }
+
         _timeline.MaxTime = _colStates.Tree.TotalMaxTime;
         _timeline.Draw();
+    }
+
+    private void ClearPreview()
+    {
+        CoordinationOverlay.PreviewTime = null;
+        CoordinationOverlay.PreviewPlan = null;
+        _ownsPreview = false;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (_ownsPreview)
+            ClearPreview();
+        base.Dispose(disposing);
     }
 
     private void Save()

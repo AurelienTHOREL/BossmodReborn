@@ -64,8 +64,10 @@ public sealed class FightTimelineRecorder : IDisposable
     public const int MaxRecordingsPerModule = 8;
 
     private readonly WorldState _ws;
+    private readonly BossModuleManager _bmm;
     private readonly EventSubscriptions _subscriptions;
     private readonly Dictionary<(ulong instanceID, int index), FightTimelineRecording.StatusRecord> _activeStatuses = [];
+    private int _openWindows; // recording is only active while at least one timeline window is open
 
     public readonly Dictionary<Type, List<FightTimelineRecording>> History = [];
     public FightTimelineRecording? Current { get; private set; }
@@ -73,9 +75,12 @@ public sealed class FightTimelineRecorder : IDisposable
     public Type? LastModuleType { get; private set; }
     public int Version { get; private set; } // incremented whenever recorded data changes, so UI can rebuild lazily
 
+    private bool Enabled => _openWindows > 0;
+
     public FightTimelineRecorder(WorldState ws, BossModuleManager bmm)
     {
         _ws = ws;
+        _bmm = bmm;
         _subscriptions = new
         (
             bmm.ModuleActivated.Subscribe(OnModuleActivated),
@@ -89,6 +94,26 @@ public sealed class FightTimelineRecorder : IDisposable
     }
 
     public void Dispose() => _subscriptions.Dispose();
+
+    // called when a timeline window is opened; the first open arms recording and, if a fight is already in progress,
+    // starts capturing it from this point on
+    public void OnWindowOpened()
+    {
+        if (_openWindows++ == 0 && Current == null && _bmm.ActiveModule is BossModule module and not DemoModule)
+        {
+            StartRecording(module);
+        }
+    }
+
+    // called when a timeline window is closed; the last close disarms recording and persists the in-progress pull (if any)
+    // so it stays reviewable when a window is reopened
+    public void OnWindowClosed()
+    {
+        if (_openWindows > 0 && --_openWindows == 0)
+        {
+            FinalizeCurrent();
+        }
+    }
 
     // all recordings for a module type, oldest first, including the in-progress one
     public List<FightTimelineRecording> RecordingsFor(Type moduleType)
@@ -148,12 +173,17 @@ public sealed class FightTimelineRecorder : IDisposable
 
     private void OnModuleActivated(BossModule module)
     {
-        if (module is DemoModule)
+        if (!Enabled || module is DemoModule)
         {
             return;
         }
 
         FinalizeCurrent();
+        StartRecording(module);
+    }
+
+    private void StartRecording(BossModule module)
+    {
         CurrentModule = module;
         LastModuleType = module.GetType();
         Current = new(module.GetType(), _ws.CurrentTime);

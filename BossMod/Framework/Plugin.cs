@@ -29,6 +29,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private WorldState _ws = null!;
     private AIHints _hints = null!;
     private BossModuleManager _bossmod = null!;
+    private Coordination.Learning.PullObserver _pullObserver = null!;
     private FightTimeline.FightTimelineRecorder _fightTimeline = null!;
     private ZoneModuleManager _zonemod = null!;
     private AIHintsBuilder _hintsBuilder = null!;
@@ -47,6 +48,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private IMultiboxSyncReader? _mboxReader;
     private IMultiboxAltReportReader? _mboxAltReportReader;
     private IMultiboxAltReportWriter? _mboxAltReportWriter;
+    private IMultiboxPlanSyncWriter? _mboxPlanWriter;
+    private IMultiboxPlanSyncReader? _mboxPlanReader;
+    private IMultiboxCmdSyncWriter? _mboxCmdWriter;
+    private IMultiboxCmdSyncReader? _mboxCmdReader;
+    private EventSubscription? _mboxPlanModifiedSub;
+    private EventSubscription? _mboxPlanListSub;
     private MultiboxAltReport _altReport;
     private MultiboxPositionEditor _mboxPosEditor = null!;
     private MultiboxPositionalTp _mboxPositionalTp = null!;
@@ -58,11 +65,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private bool _mboxTpClickPrevLmb;
     private bool _mboxTpClickPrevRmb;
     private bool _mboxTpClickLoggedArm;
+    // last time a fresh mbox state frame was successfully read; backs the alt-snapshot staleness
+    // grace below (a stalled poll isn't proof the main died - see UpdateMultiboxSyncAlt)
+    private DateTime _mboxLastFreshState;
     // After a click-TP fires, schedule a follow-up "TP-to-main" pulse N frames later, using
     // main's settled (post-terrain-snap) position. Corrects for height/snap drift between the
     // click target and where main actually ends up.
     private int _mboxTpFollowupFramesLeft;
     private const int MboxTpFollowupDelayFrames = 2;
+    private DateTime _mboxModuleMismatchSince;
     private PartyRolesManager _partyRoles = null!;
     private TimeSpan _prevUpdateTime;
     private DateTime _throttleJump;
@@ -141,6 +152,24 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _rsr = new(_dalamud);
         _hints = new();
         _bossmod = new(_ws);
+        // deliberately NOT phase-gated (unlike AIHintsBuilder's activeModule local): gating this
+        // pre-pull hid the per-fight override from module-less consumers and the multibox
+        // broadcast while module-full consumers already applied it, so clients diverged pre-pull
+        Assignments.EffectiveAssignments.ActiveModuleProvider = () => _bossmod.ActiveModule;
+        _pullObserver = new(_ws, _bossmod);
+        // main thread only (fired from PullObserver.Update, polled in DrawUI): surface a toast +
+        // log lines so the user sees what learning did without opening the editor. Deliberately NO
+        // explicit sync push here: the learned patch lands via CoordinationPlanDatabase.TryModifyPlan,
+        // which fires PlanModified, and the multibox auto-push subscription (InitMultiboxSync ->
+        // SendCoordinationPlanToAlts) already forwards it to alts, gated by
+        // _mboxConfig.SyncCoordinationPlans - a second write here would duplicate the push when
+        // the toggle is on and bypass the user's setting when it's off.
+        _pullObserver.PatchApplied += (_, report) =>
+        {
+            Service.ChatGui.Print($"[BMR] Learned: {report.NewEntries} new, {report.Refined} refined, {report.Warnings} warnings, {report.Observing} observing");
+            foreach (var msg in report.Messages)
+                Service.Log($"[Learning] {msg}");
+        };
         _fightTimeline = new(_ws, _bossmod);
         _zonemod = new(_ws);
         _hintsBuilder = new(_ws, _bossmod, _zonemod, _rsr);
@@ -169,7 +198,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                     _pendingDiveEndEnable = true;
                 if ((flags & 2) != 0)
                     _pendingDiveEndDisable = true;
-            });
+            },
+            cmd => _mboxCmdWriter?.WriteCommand(cmd));
         _mboxPositionalTp = new(_ws, _hints, _amex, _mboxConfig);
         _partyRoles = new(_ws);
         _wndBossmod = new(_bossmod, _zonemod);
@@ -206,12 +236,24 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _wndBossmod.Dispose();
         _mboxPosEditor.Dispose();
         _configUI.Dispose();
+        _mboxPlanModifiedSub?.Dispose();
+        _mboxPlanListSub?.Dispose();
         _mboxWriter?.Dispose();
         _mboxReader?.Dispose();
+        // plugin unload tears down the alt session (if any) — never leave a role snapshot behind
+        Assignments.EffectiveAssignments.ClearAltSnapshot();
         if (_mboxAltReportReader is IDisposable altReader && altReader != _mboxWriter as IDisposable)
             altReader.Dispose();
         if (_mboxAltReportWriter is IDisposable altWriter && altWriter != _mboxReader as IDisposable)
             altWriter.Dispose();
+        if (_mboxPlanWriter is IDisposable planWriter && planWriter != _mboxWriter as IDisposable)
+            planWriter.Dispose();
+        if (_mboxPlanReader is IDisposable planReader && planReader != _mboxReader as IDisposable)
+            planReader.Dispose();
+        if (_mboxCmdWriter is IDisposable cmdWriter && cmdWriter != _mboxWriter as IDisposable)
+            cmdWriter.Dispose();
+        if (_mboxCmdReader is IDisposable cmdReader && cmdReader != _mboxReader as IDisposable)
+            cmdReader.Dispose();
         _partyRoles.Dispose();
         _mbox.Dispose();
         _dtr.Dispose();
@@ -224,6 +266,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _hintsBuilder.Dispose();
         _zonemod.Dispose();
         _fightTimeline.Dispose();
+        _pullObserver.Dispose();
         _bossmod.Dispose();
         CommandManager.RemoveHandler("/bmr");
         GarbageCollection();
@@ -331,7 +374,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             list.SelectedIndex = list.Plans.Count - 1;
             db.ModifyManifest(module.GetType());
         }
-        _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _ws);
+        _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _ws, module);
     }
 
     private void HandleFightTimelineCommand()
@@ -402,7 +445,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _bossmod.Update();
         _zonemod.ActiveModule?.Update();
         _hintsBuilder.Update(_hints, PartyState.PlayerSlot, moveImminent);
-        Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints);
+        _pullObserver.Update();
+        Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints, _amex);
         _amex.QueueManualActions();
         _rotation.Update(_amex.AnimationLockDelayEstimate, _movementOverride.IsMoving(), Service.Condition[ConditionFlag.DutyRecorderPlayback]);
         UpdateMultiboxSyncAlt();
@@ -702,6 +746,32 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 _mboxState.CommandFlags |= 4;
                 Service.ChatGui.Print($"[BMR] Multibox: sent preset sync pulse ({_rotation.Preset?.Name ?? "none"}).");
                 break;
+            case "SYNCPLAN":
+                if (_mboxConfig.Role != MultiboxRole.Main)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox sync commands are only available on Main.");
+                    return;
+                }
+                if (_mboxPlanWriter == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: plan sync transport not initialized.");
+                    return;
+                }
+                var syncPlanModule = _bossmod.ActiveModule;
+                if (syncPlanModule == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: enter the encounter first (no active boss module).");
+                    return;
+                }
+                var syncPlan = Coordination.CoordinationManager.SelectedPlan(syncPlanModule.GetType());
+                if (syncPlan == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: no coordination plan selected for this encounter.");
+                    return;
+                }
+                _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(syncPlan));
+                Service.ChatGui.Print($"[BMR] Multibox: coordination plan '{syncPlan.Name}' pushed to alts.");
+                break;
             case "POSITIONS":
                 if (split.Length > 2)
                 {
@@ -771,6 +841,31 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 _mboxState.CommandFlags |= 0x20;
                 Service.ChatGui.Print("[BMR] Multibox: TP-to-main pulse sent to all alts.");
                 break;
+            case "CMD":
+                if (_mboxConfig.Role != MultiboxRole.Main)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox sync commands are only available on Main.");
+                    return;
+                }
+                if (_mboxCmdWriter == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: command sync transport not initialized.");
+                    return;
+                }
+                if (split.Length < 3 || !split[2].StartsWith('/'))
+                {
+                    Service.ChatGui.Print("[BMR] Usage: /bmr mbox cmd /<command>, eg. /bmr mbox cmd /echo hello.");
+                    return;
+                }
+                var altCommand = string.Join(' ', split, 2, split.Length - 2);
+                if (Encoding.UTF8.GetByteCount(altCommand) > MaxAltCommandBytes)
+                {
+                    Service.ChatGui.Print($"[BMR] Multibox: command too long (max {MaxAltCommandBytes} bytes).");
+                    return;
+                }
+                _mboxCmdWriter.WriteCommand(altCommand);
+                Service.ChatGui.Print($"[BMR] Multibox: sent '{altCommand}' to alts.");
+                break;
             case "CLEAR":
                 _mboxPosEditor.ClearAllPositions();
                 Service.ChatGui.Print("[BMR] Multibox: cleared all position overrides.");
@@ -784,9 +879,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
                     Service.ChatGui.Print($"[BMR] MMF group: {_mboxConfig.SyncGroupName}");
                 Service.ChatGui.Print($"[BMR] Position sync: {(_mboxConfig.SyncPositionOverrides ? "on" : "off")}");
                 Service.ChatGui.Print($"[BMR] DiveEnd sync: {(_mboxConfig.SyncDiveEndInvuln ? "on" : "off")}");
+                Service.ChatGui.Print($"[BMR] Coordination plan sync: {(_mboxConfig.SyncCoordinationPlans ? "on" : "off")}");
                 break;
             default:
-                Service.ChatGui.Print($"[BMR] Unknown mbox command: {split[1]}. Use: ui, syncai, syncpreset, positions, diveend, de, tp, clear, status.");
+                Service.ChatGui.Print($"[BMR] Unknown mbox command: {split[1]}. Use: ui, syncai, syncpreset, syncplan, positions, diveend, de, tp, cmd, clear, status.");
                 break;
         }
     }
@@ -811,6 +907,25 @@ public sealed class Plugin : IAsyncDalamudPlugin
             _amex.ExecuteCommand(201, 0);
             Service.Log("[MultiboxSync] Disabled DiveEnd invuln on alt");
         }
+    }
+
+    internal const int MaxAltCommandBytes = 500; // game chat input limit
+
+    internal static unsafe void ExecuteTextCommand(string command)
+    {
+        // only accept single-line slash commands so a corrupt/malicious payload can never post plain chat
+        if (!command.StartsWith('/') || command.Contains('\n') || command.Contains('\r') || Encoding.UTF8.GetByteCount(command) > MaxAltCommandBytes)
+        {
+            Service.Log($"[MultiboxSync] Rejected text command: '{command}'");
+            return;
+        }
+        var uiModule = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.Instance()->GetUIModule();
+        if (uiModule == null)
+            return;
+        var str = FFXIVClientStructs.FFXIV.Client.System.String.Utf8String.FromString(command);
+        uiModule->ProcessChatBoxEntry(str);
+        str->Dtor(true);
+        Service.Log($"[MultiboxSync] Executed text command: {command}");
     }
 
     internal static unsafe void ExecuteGameMacro(int number)
@@ -855,11 +970,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         var server = new TcpSyncServer(_mboxConfig.TcpAddress, _mboxConfig.TcpPort);
                         _mboxWriter = server;
                         _mboxAltReportReader = server;
+                        _mboxPlanWriter = server;
+                        _mboxCmdWriter = server;
                     }
                     else
                     {
                         _mboxWriter = new MultiboxSyncWriter(_mboxConfig.SyncGroupName);
                         _mboxAltReportReader = new MultiboxAltReportReader(_mboxConfig.SyncGroupName);
+                        _mboxPlanWriter = new MultiboxPlanSyncWriter(_mboxConfig.SyncGroupName);
+                        _mboxCmdWriter = new MultiboxCmdSyncWriter(_mboxConfig.SyncGroupName);
                     }
                     break;
                 case MultiboxRole.Alt:
@@ -868,11 +987,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         var client = new TcpSyncClient(_mboxConfig.TcpAddress, _mboxConfig.TcpPort);
                         _mboxReader = client;
                         _mboxAltReportWriter = client;
+                        _mboxPlanReader = client;
+                        _mboxCmdReader = client;
                     }
                     else
                     {
                         _mboxReader = new MultiboxSyncReader(_mboxConfig.SyncGroupName);
                         _mboxAltReportWriter = new MultiboxAltReportWriter(_mboxConfig.SyncGroupName);
+                        _mboxPlanReader = new MultiboxPlanSyncReader(_mboxConfig.SyncGroupName);
+                        _mboxCmdReader = new MultiboxCmdSyncReader(_mboxConfig.SyncGroupName);
                     }
                     break;
             }
@@ -881,15 +1004,84 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             Service.Log($"[MultiboxSync] Failed to initialize: {ex.Message}");
         }
+
+        // Main auto-pushes the selected coordination plan whenever it is saved (editor) or the
+        // selection changes (popup/command); alts consume it in UpdateMultiboxSyncAlt
+        var coordDB = Coordination.CoordinationManager.Database;
+        if (_mboxPlanWriter != null && coordDB != null)
+        {
+            _mboxPlanModifiedSub = coordDB.PlanModified.Subscribe((_, modified) =>
+            {
+                if (modified != null)
+                    SendCoordinationPlanToAlts(modified.Encounter);
+            });
+            _mboxPlanListSub = coordDB.ListModified.Subscribe(SendCoordinationPlanToAlts);
+        }
+    }
+
+    private void SendCoordinationPlanToAlts(Type encounter)
+    {
+        if (!_mboxConfig.SyncCoordinationPlans || _mboxPlanWriter == null)
+            return;
+        var plan = Coordination.CoordinationManager.SelectedPlan(encounter);
+        if (plan == null)
+            return;
+        _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(plan));
+        Service.Log($"[MultiboxSync] Coordination plan '{plan.Name}' pushed to alts");
     }
 
     private void UpdateMultiboxSyncAlt()
     {
         if (_mboxConfig.Role != MultiboxRole.Alt || _mboxReader == null)
+        {
+            // not (or no longer) an active alt session — never let a role snapshot from a
+            // previous session/role outlive it
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
+
+        // plan sync is independent of the per-frame state stream — consume it before the stale-frame early-out
+        if (_mboxConfig.SyncCoordinationPlans && _mboxPlanReader?.TryRead(out var planJson) == true)
+        {
+            var planName = Coordination.CoordinationPlanSync.Apply(planJson);
+            if (planName != null)
+                Service.Log($"[MultiboxSync] Coordination plan sync: applied '{planName}'");
+        }
+
+        // one-shot text command channel — also independent of the per-frame state stream
+        if (_mboxCmdReader?.TryReadCommand(out var altCommand) == true)
+            ExecuteTextCommand(altCommand);
 
         if (!_mboxReader.TryRead(out var state))
+        {
+            // no new frame this tick - happens on every poll where the writer's FrameSequence
+            // hasn't advanced yet, not just on a stalled/crashed main, so treat it as a stale poll
+            // rather than proof the main is gone. Only clear the snapshot once nothing fresh has
+            // arrived for a while (2s grace, matching the existing StateId resync grace) - an
+            // immediate clear here caused per-frame role oscillation when the alt polls faster
+            // than the main writes.
+            if (DateTime.Now - _mboxLastFreshState > TimeSpan.FromSeconds(2))
+                Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
+        _mboxLastFreshState = DateTime.Now;
+
+        if (state.EffectiveRolesValid == 1)
+        {
+            Span<(ulong ContentId, PartyRolesConfig.Assignment Role)> entries = stackalloc (ulong, PartyRolesConfig.Assignment)[MultiboxSyncState.MaxSlots];
+            var n = 0;
+            for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            {
+                ref var sd = ref state.Slot(i);
+                if (sd.ContentId != 0)
+                    entries[n++] = ((ulong)sd.ContentId, state.GetEffectiveRole(i));
+            }
+            Assignments.EffectiveAssignments.SetAltSnapshot(entries[..n]);
+        }
+        else
+        {
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
+        }
 
         var player = _rotation.Player;
         if (player == null)
@@ -1015,7 +1207,40 @@ public sealed class Plugin : IAsyncDalamudPlugin
             _mboxAltReportWriter.Write(ref report, mySlot);
         }
 
+        SyncModuleStateFromMain(in state);
+
         _mboxPositionalTp.Update(in state, clickTpHandledThisFrame);
+    }
+
+    // DiveEnd invuln / packet loss can make this client miss the events that drive boss module state
+    // transitions, leaving the local module stuck while the fight moves on. Main broadcasts its state
+    // machine position every frame - on persistent disagreement, force-jump to main's state.
+    private void SyncModuleStateFromMain(in MultiboxSyncState state)
+    {
+        const float mismatchGraceSeconds = 2f; // normal transition skew between clients is well below this
+
+        var module = _bossmod.ActiveModule;
+        if (module == null || state.StateId == 0 || state.TerritoryId != _ws.CurrentZone || module.StateMachine.ActiveState?.ID == state.StateId)
+        {
+            _mboxModuleMismatchSince = default;
+            return;
+        }
+
+        var now = _ws.CurrentTime;
+        if (_mboxModuleMismatchSince == default)
+        {
+            _mboxModuleMismatchSince = now;
+            return;
+        }
+        if ((now - _mboxModuleMismatchSince).TotalSeconds < mismatchGraceSeconds)
+            return;
+
+        _mboxModuleMismatchSince = default;
+        var localState = module.StateMachine.ActiveState?.ID ?? 0;
+        if (module.StateMachine.JumpToState(state.PhaseIndex, state.StateId, state.StateTime, now))
+            Service.Log($"[MultiboxSync] Module state resync: {localState:X} -> phase {state.PhaseIndex} state {state.StateId:X} t={state.StateTime:f2}");
+        else
+            Service.Log($"[MultiboxSync] Module state resync failed: state {state.StateId:X} not found in phase {state.PhaseIndex}");
     }
 
     private unsafe void UpdateMultiboxSync()
@@ -1077,6 +1302,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
             slot.Assignment = (byte)_mboxPrc[member.ContentId];
             slot.Flags = 0;
         }
+
+        var effectiveRoles = Assignments.EffectiveAssignments.PerSlotPartial(_ws.Party);
+        _mboxState.EffectiveRolesValid = (byte)(effectiveRoles.Length != 0 ? 1 : 0);
+        for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            _mboxState.SetEffectiveRole(i, effectiveRoles.Length != 0 ? effectiveRoles[i] : PartyRolesConfig.Assignment.Unassigned);
 
         if (_mboxConfig.SyncPositionOverrides)
             _mboxPosEditor.WritePositionsToState(ref _mboxState, _ws.Party, _mboxPrc);

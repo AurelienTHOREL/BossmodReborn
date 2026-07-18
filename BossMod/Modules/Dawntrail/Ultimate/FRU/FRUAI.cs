@@ -24,14 +24,14 @@ sealed class FRUAI(RotationModuleManager manager, Actor player) : AIRotationModu
         return res;
     }
 
-    private readonly PartyRolesConfig _prc = Service.Config.Get<PartyRolesConfig>();
     private readonly FRUConfig _config = Service.Config.Get<FRUConfig>();
 
     public override void Execute(StrategyValues strategy, Actor? primaryTarget, float estimatedAnimLockDelay, bool isMoving)
     {
         if (Bossmods.ActiveModule is FRU module && module.Raid.FindSlot(Player.InstanceID) is var playerSlot && playerSlot >= 0)
         {
-            SetForcedMovement(CalculateDestination(module, primaryTarget, strategy.Option(Track.Movement), _prc[module.Raid.Members[playerSlot].ContentId]));
+            var assignment = Assignments.EffectiveAssignments.For(module.Raid.Members[playerSlot].ContentId, module);
+            SetForcedMovement(CalculateDestination(module, primaryTarget, strategy.Option(Track.Movement), assignment));
         }
     }
 

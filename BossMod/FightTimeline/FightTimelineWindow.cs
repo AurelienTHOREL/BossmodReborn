@@ -25,6 +25,7 @@ public sealed class FightTimelineWindow : UIWindow
     private bool _showCasts = true;
     private bool _showDebuffs = true;
     private bool _showDamage = true;
+    private bool _recordingArmed; // true once this instance has armed recording, so disposal disarms exactly once
 
     public FightTimelineWindow(FightTimelineRecorder recorder, Type moduleType) : base($"Fight timeline: {moduleType.Name}", true, new(1000f, 900f))
     {
@@ -45,6 +46,24 @@ public sealed class FightTimelineWindow : UIWindow
 
         _timeline.MinTime = -10;
         _timeline.MaxTime = _tree.TotalMaxTime;
+
+        // a detached window whose name already exists is left unregistered with IsOpen == false; only arm recording for
+        // the instance that is actually registered and shown
+        if (IsOpen)
+        {
+            _recordingArmed = true;
+            _recorder.OnWindowOpened();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (_recordingArmed)
+        {
+            _recordingArmed = false;
+            _recorder.OnWindowClosed();
+        }
+        base.Dispose(disposing);
     }
 
     public override void Draw()
