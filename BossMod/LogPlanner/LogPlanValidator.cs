@@ -8,8 +8,13 @@ public sealed record class PlanIssue(string Severity, string Message);
 // raalm data; this catches the mechanical impossibilities (recharge, level) before push.
 public static class LogPlanValidator
 {
-    public static List<PlanIssue> Validate(Plan plan, StateMachineTree tree)
+    public static List<PlanIssue> Validate(Plan plan, StateMachine sm)
     {
+        // absolute times must come from the plan's own timeline: Phases[].StartTime is only
+        // computed by ApplyTimings (an untimed tree reads every phase at t=0, collapsing phases
+        // onto each other); an empty PhaseDurations falls back to the module's expected durations
+        var tree = new StateMachineTree(sm);
+        tree.ApplyTimings(plan.PhaseDurations);
         List<PlanIssue> issues = [];
         foreach (var module in plan.Modules)
         {
@@ -57,9 +62,25 @@ public static class LogPlanValidator
     // top logs stagger these, tight overlap usually means fill-in fights disagree on coverage
     public const float OverlapWindowSeconds = 5f;
 
+    // party-wide mitigation tracks by utility-module internal name; Effect > 0 alone can't
+    // distinguish these from personal defensives (Vengeance is self-targeted with Effect 15),
+    // and StrategyOption carries no party-wide flag, so this list is the discriminator
+    public static readonly HashSet<string> PartyMitigationTracks =
+    [
+        "Reprisal", "Feint", "Addle", "Dismantle", // enemy-targeted party-wide debuffs
+        "ShakeItOff", "DivineVeil", "PassageOfArms", "DarkMissionary", "HeartOfLight", // tanks
+        "Troubadour", "Tactician", "Shield Samba", "Magick Barrier", // ranged/caster raidwides
+        "Temperance", "Sacred Soil", "Fey Illumination", "Expedient", // healers
+        "Kerachole", "Holos", "Panhaima", "CollectiveUnconscious", "SunSign",
+    ];
+
     public static List<PlanIssue> ValidateParty(
-        IReadOnlyList<(Class Class, Plan Plan)> plans, StateMachineTree tree)
+        IReadOnlyList<(Class Class, Plan Plan)> plans, StateMachine sm)
     {
+        // cross-plan comparison needs ONE timeline, but each plan carries durations from its own
+        // log; the module's expected phase durations are the only timeline all plans share
+        var tree = new StateMachineTree(sm);
+        tree.ApplyTimings(null);
         List<(Class Cls, string Track, float At)> mits = [];
         foreach (var (cls, plan) in plans)
         {
@@ -73,7 +94,8 @@ public static class LogPlanValidator
                     continue;
                 for (var ti = 0; ti < module.Tracks.Count; ++ti)
                 {
-                    if (module.Definition.Configs[ti] is not StrategyConfigTrack track)
+                    if (module.Definition.Configs[ti] is not StrategyConfigTrack track
+                        || !PartyMitigationTracks.Contains(track.InternalName))
                         continue;
                     foreach (var entry in module.Tracks[ti])
                     {

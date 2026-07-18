@@ -29,7 +29,7 @@ public sealed class UILogPlannerWindow : UIWindow
     private RaalmClient? _client;
 
     private BossModuleRegistry.Info? _encounter;
-    private (StateMachine Sm, StateMachineTree Tree)? _encCache;
+    private StateMachine? _encSm;
     private string _bossSlug = "";
     private List<(int Slot, string Name, Class Class, Type StandardModule)> _party = [];
     private Task<Dictionary<Class, RaalmFetchResult>>? _fetchTask;
@@ -116,9 +116,7 @@ public sealed class UILogPlannerWindow : UIWindow
         _encounter = info;
         _bossSlug = RaalmSlugs.BossSlug(info.ModuleType) ?? "";
         var module = BossModuleRegistry.CreateModuleForConfigPlanning(info.ModuleType);
-        _encCache = module != null
-            ? (module.StateMachine, new StateMachineTree(module.StateMachine))
-            : null;
+        _encSm = module?.StateMachine;
         _candidates = [];
         _selectedCandidate = -1;
         _generated.Clear();
@@ -375,7 +373,7 @@ public sealed class UILogPlannerWindow : UIWindow
     {
         _generated.Clear();
         _partyIssues = [];
-        if (_encounter is not { } enc || _encCache is not { } cache
+        if (_encounter is not { } enc || _encSm is not { } sm
             || _selectedCandidate < 0 || _selectedCandidate >= _candidates.Count)
             return;
 
@@ -390,11 +388,11 @@ public sealed class UILogPlannerWindow : UIWindow
             if (fight == null)
                 continue; // job has no raalm data at all - surfaced as a missing row in DrawResults
             var gen = LogPlanGenerator.Generate(
-                enc.ModuleType, enc.PlanLevel, cls, std, fight, reportId, cache.Sm);
-            _generated.Add((cls, gen, LogPlanValidator.Validate(gen.Plan, cache.Tree), isFill));
+                enc.ModuleType, enc.PlanLevel, cls, std, fight, reportId, sm);
+            _generated.Add((cls, gen, LogPlanValidator.Validate(gen.Plan, sm), isFill));
         }
         _partyIssues = LogPlanValidator.ValidateParty(
-            [.. _generated.Select(g => (g.Class, g.Gen.Plan))], cache.Tree);
+            [.. _generated.Select(g => (g.Class, g.Gen.Plan))], sm);
     }
 
     // note: g.Issues was computed once by LogPlanValidator.Validate() at Generate() time against
@@ -444,12 +442,12 @@ public sealed class UILogPlannerWindow : UIWindow
     // this is the first time it's being reviewed (Generate() itself deliberately does not insert)
     private void EditPlan((Class Class, GeneratedPlan Gen, List<PlanIssue> Issues, bool FillIn) g)
     {
-        if (_encCache is not { } cache)
+        if (_encSm is not { } sm)
             return;
         var list = _planDB.GetPlans(g.Gen.Plan.Encounter, g.Gen.Plan.Class);
         if (!list.Plans.Exists(p => p.Guid == g.Gen.Plan.Guid))
             _planDB.ModifyPlan(null, g.Gen.Plan);
-        UIPlanDatabaseEditor.StartPlanEditor(_planDB, g.Gen.Plan, cache.Sm);
+        UIPlanDatabaseEditor.StartPlanEditor(_planDB, g.Gen.Plan, sm);
     }
 
     private void DrawPushControls()
