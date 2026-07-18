@@ -45,7 +45,7 @@ public static class LearningBackfill
     // list index equals party slot only for a full clean 8-man of real players. Anything else
     // would silently misattribute roles, so those encounters are skipped instead of guessed at.
     private static bool IsCleanEightMan(Replay.Encounter enc)
-        => enc.PartyMembers.Count <= CoordinationPlan.NumRoles
+        => enc.PartyMembers.Count == CoordinationPlan.NumRoles
             && enc.PartyMembers.All(m => m.p.Type == ActorType.Player);
 
     // offline default: party slot order == role order (MT,OT,H1,H2,M1,M2,R1,R2 = 0..7); the harness

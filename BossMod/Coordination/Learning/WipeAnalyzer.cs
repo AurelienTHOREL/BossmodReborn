@@ -68,7 +68,7 @@ public static class WipeAnalyzer
             return;
         }
 
-        var frame = FrameElection.Elect(rec);
+        var frame = FrameElection.Elect(rec, AllowBossFrame(input, obs));
         var sheet = input.Shapes.GetShape(obs.Cast.ID);
         var zone = frame != LearnedFrame.None && sheet?.Targeted != true
             ? ShapeInference.Infer(sheet, obs.Sample, input.ArenaRadius)
@@ -171,7 +171,7 @@ public static class WipeAnalyzer
             return;
         }
 
-        var frame = FrameElection.Elect(rec);
+        var frame = FrameElection.Elect(rec, AllowBossFrame(input, obs));
         if (frame == LearnedFrame.None)
         {
             ++observing; // unstable geometry - never refine on it, even with an existing entry
@@ -232,6 +232,11 @@ public static class WipeAnalyzer
         var radius = anyHit && anyUnhit && outer > inner ? MathF.Min(inner + ShapeInference.Padding, outer) : current;
         return MathF.Min(cap, radius);
     }
+
+    // the record's caster-relative frame only maps to PositionRef.Boss when the caster IS the
+    // encounter's primary actor; add/helper casts would resolve against the wrong actor
+    private static bool AllowBossFrame(AnalysisInput input, CastObservation obs)
+        => obs.Fingerprint.SourceOID == input.Encounter.OID;
 
     // gate helper: every player the resolve actually hit must fall inside the inferred zone,
     // measured against the impact point (mirrors ShapeInference.Dist, which is impact-relative too)

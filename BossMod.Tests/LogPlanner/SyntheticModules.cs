@@ -73,6 +73,11 @@ internal static class SyntheticModules
             [FallbackNoneAction, new ActionID(ActionType.Spell, 777004u)]));
         util.Configs.Add(Track_("SharedUtil",
             [new("None", ""), new("Use", "")], [DualClaimAction]));
+        // party-wide mitigation track: name matches LogPlanValidator's party-mit whitelist, so
+        // party-overlap facts use this while self-only Vengeance above must never trigger them
+        util.Configs.Add(Track_("ShakeItOff",
+            [new("None", ""), new("Use", "") { Cooldown = 90, Effect = 30 }],
+            [ActionID.MakeSpell(WAR.AID.ShakeItOff)]));
 
         var std = new RotationModuleDefinition(
             "Standard WAR", "", "Standard rotation", "test",
