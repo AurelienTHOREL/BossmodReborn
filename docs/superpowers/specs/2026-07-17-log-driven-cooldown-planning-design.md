@@ -183,3 +183,14 @@ review (link into `UIPlanEditorWindow`) → **Push to party**.
 - Cross-job "role-slot" mitigation translation.
 - Statistical consensus across logs (single-report + fill-in only).
 - Cross-log time scaling within phases.
+
+## Errata (post-implementation)
+
+- Phase-count mismatch between log and module does NOT mark the candidate non-generatable as
+  originally described above; it falls back to whole-fight offsets and records a warning, and
+  generation proceeds normally.
+- The 0x03 cd-plan batch channel DOES deliver to late-joining/reloaded alts (unlike the 0x02
+  one-shot text-command channel, which deliberately never replays to late joiners) — see
+  `MultiboxCdPlanSyncMMFReader`/`TcpSyncServer`'s per-client `SentCdPlanVersion`.
+- Oversize batches (over the transport's frame limit) are rejected with a visible error shown in
+  the push UI, not chunked across multiple messages.

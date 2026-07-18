@@ -20,10 +20,11 @@ public static class RaalmSlugs
         [Class.PCT] = "pictomancer-pictomancer",
     };
 
-    // key: boss module Type.FullName. Extend as encounters get raalm coverage.
+    // key: boss module Type.FullName, value: raalm boss slug, e.g.
+    // ["BossMod.Dawntrail.Ultimate.DMU.DMU"] = "dancing-mad". Extend as encounters get raalm
+    // coverage.
     private static readonly Dictionary<string, string> _bossByEncounter = new()
     {
-        // ["BossMod.Dawntrail.Ultimate.DMU.DMU"] = "dancing-mad", // enable once module lands
     };
 
     public static IReadOnlyDictionary<string, Class> ClassBySpecSlug { get; } =

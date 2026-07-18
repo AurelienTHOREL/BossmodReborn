@@ -2260,6 +2260,13 @@ Expected: zero warnings, every registered check passes.
 3. Push → alts log `applied cd-plan batch`; ack table shows all applied; alts' `PlanDatabase` dirs contain the guid files; plan selected in each alt's rotation UI.
 4. Pull the boss on alts with AI + preset active: preset suspends (rotation still runs from the plan's standard module), mits/pots fire at planned times; wipe → preset resumes.
 5. Re-push after editing → same guids overwrite, no duplicates.
+6. potion-option-fires check
+7. hold-detection-on-real-registry check
+8. utility-module breadth check
+9. edit-then-push round trip
+10. mixed-build guard
+11. MMF stale-batch pickup
+12. oversize sanity
 
 - [x] **Step 4: Commit**
 

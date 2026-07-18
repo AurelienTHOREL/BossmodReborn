@@ -110,3 +110,14 @@ can come from *different* kills/reports when no single log covers the whole part
 - **Mitigation target data** — the full report's damage-taken events would let the generator
   infer which specific mitigation target/ability pairing was used, rather than treating all
   defensive casts as untargeted utility-track presses.
+
+## Known limitations (v1)
+
+- `LogTimeAnchor` walks the default/most-likely branch of a branching state machine; entries
+  anchored inside a non-default branch are NOT flagged as such in the review UI (only
+  phase-count mismatches and past-phase-end clamps are surfaced today).
+- `RaalmSlugs`' boss-slug table ships empty — no encounter has a curated entry yet. Every
+  encounter currently requires the user to type the raalm boss slug free-text into the UI; see
+  the format documented next to `_bossByEncounter` for how to add one.
+- `GeneratedPlan.UnmappedActions` lists unmapped casts by raw spell/item id (`spellId=12345`),
+  not by human-readable action name — resolving names is a v1.1 follow-up.
