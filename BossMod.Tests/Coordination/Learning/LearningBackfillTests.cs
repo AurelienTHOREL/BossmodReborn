@@ -119,6 +119,20 @@ public class LearningBackfillTests
     }
 
     [Fact]
+    public void UndersizedPartyIsSkippedNotMisattributed()
+    {
+        // 7 members = a missing middle slot compacted away; every later index shifts one role
+        var (replay, moduleType) = BuildDeathReplay("small.log", partyCount: 7);
+        var store = new LearningStore();
+
+        var processed = LearningBackfill.ProcessReplay(replay, moduleType, store,
+            new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
+
+        Assert.Equal(0, processed);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
     public void NonPlayerPartyMemberIsSkippedNotMisattributed()
     {
         // an NPC ally (trust/duty-support) in the party list breaks the slot->role assumption
