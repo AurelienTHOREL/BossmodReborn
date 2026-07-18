@@ -76,4 +76,18 @@ public class BatchSyncTests
         var db = MakeDb();
         Assert.True(LogPlanBatchSync.Apply("not json", db, Class.WAR) == null, "garbage -> null");
     }
+
+    [Fact]
+    public void MaliciousGuidSkipped()
+    {
+        var enc = PickEncounter();
+        var db = MakeDb();
+        var json = LogPlanBatchSync.Serialize(9, enc, [MakePlan(enc, Class.WAR, "../evil")]);
+
+        var applied = LogPlanBatchSync.Apply(json, db, Class.WAR);
+
+        Assert.True(applied != null, "batch itself still parses");
+        Assert.True(applied!.Value.PlanName == null, "malicious item skipped, nothing applied");
+        Assert.Empty(db.GetPlans(enc, Class.WAR).Plans);
+    }
 }

@@ -26,6 +26,18 @@ internal static class SyntheticModules
     internal static readonly ActionID FallbackNoneAction = new(ActionType.Spell, 777003u);
     internal static readonly ActionID DualClaimAction = new(ActionType.Spell, 777100u);
 
+    // fallback track shaped like a real potion/burst-window track: a single associated action
+    // mapped against 2 non-default options, one of which (the scheduling option) has Cooldown = 0
+    // and the other (the direct-cast option) carries the real recharge time - the fallback must
+    // pick the latter, not Options[1] by position.
+    internal static readonly ActionID BurstWindowAction = new(ActionType.Spell, 777200u);
+
+    // convention track (2 associated actions <-> 2 non-default options) where the action actually
+    // being resolved maps to a Cooldown = 0 option, while the track's OTHER option carries the
+    // ability's real cooldown - exercises TrackMaxCooldown independent of the resolved option.
+    internal static readonly ActionID HoldTrackZeroAction = new(ActionType.Spell, 777300u);
+    internal static readonly ActionID HoldTrackBigAction = new(ActionType.Spell, 777301u);
+
     private static StrategyConfigTrack Track_(
         string name, StrategyOption[] options, ActionID[] actions)
     {
@@ -70,6 +82,18 @@ internal static class SyntheticModules
             [new ActionID(ActionType.Item, 1049235u)]));
         std.Configs.Add(Track_("SharedStd",
             [new("None", ""), new("UseStd", "")], [DualClaimAction]));
+        // offensive (non-utility) tracks: hold detection only runs for these, so the
+        // Cooldown = 0 vs TrackMaxCooldown distinction is only observable here in generator tests
+        std.Configs.Add(Track_("BurstWindow",
+            [new("Manual", ""),
+             new("AlignBuffs", "") { Cooldown = 0 },
+             new("Immediate", "") { Cooldown = 270 }],
+            [BurstWindowAction]));
+        std.Configs.Add(Track_("HoldTrack",
+            [new("None", ""),
+             new("Zero", "") { Cooldown = 0 },
+             new("Big", "") { Cooldown = 120 }],
+            [HoldTrackZeroAction, HoldTrackBigAction]));
 
         // standard module first, so the utility preference in Resolve is load-bearing
         return new()

@@ -1,6 +1,7 @@
 using BossMod.Autorotation;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
+using System.Text.RegularExpressions;
 
 namespace BossMod.LogPlanner;
 
@@ -14,6 +15,8 @@ public sealed class UILogPlannerWindow : UIWindow
     private static readonly Vector4 ColorYellow = new(1f, 0.8f, 0.3f, 1f);
     private static readonly Vector4 ColorGreen = new(0.4f, 1f, 0.4f, 1f);
     private static readonly Vector4 ColorGray = new(0.7f, 0.7f, 0.7f, 1f);
+    // guards RaalmClient.CachePath's Path.Combine from traversal/invalid filename characters
+    private static readonly Regex ValidBossSlug = new("^[a-z0-9-]+$", RegexOptions.Compiled);
 
     private readonly PlanDatabase _planDB;
     private readonly WorldState _ws;
@@ -40,6 +43,7 @@ public sealed class UILogPlannerWindow : UIWindow
     private List<PlanIssue> _partyIssues = [];
     private long _pushedBatchId;
     private bool _mainApplied;
+    private bool _pushFailed;
     // bumped whenever the fetch inputs change (encounter/slug); a completed fetch task whose
     // captured generation no longer matches is stale and its results are discarded
     private int _fetchGeneration;
@@ -258,6 +262,11 @@ public sealed class UILogPlannerWindow : UIWindow
 
     private void StartFetch(bool force)
     {
+        if (!ValidBossSlug.IsMatch(_bossSlug))
+        {
+            _fetchErrors = ["invalid boss slug: use only lowercase letters, digits, and hyphens"];
+            return;
+        }
         var client = _client ??= new(_cacheDir);
         var jobs = _party.Select(p => p.Class).Distinct().ToList();
         var slug = _bossSlug;
@@ -388,6 +397,10 @@ public sealed class UILogPlannerWindow : UIWindow
             [.. _generated.Select(g => (g.Class, g.Gen.Plan))], cache.Tree);
     }
 
+    // note: g.Issues was computed once by LogPlanValidator.Validate() at Generate() time against
+    // the plan as originally generated; editing the plan in UIPlanDatabaseEditor does not
+    // re-validate it, so these warnings/errors can go stale relative to the edited DB copy that
+    // Push() actually serializes (see CurrentDbCopy).
     private void DrawResults()
     {
         if (_generated.Count == 0)
@@ -447,6 +460,8 @@ public sealed class UILogPlannerWindow : UIWindow
         var pushLabel = "Apply locally + push to alts";
         if (UIMisc.Button(pushLabel, _generated.Count == 0, "Generate plans first"))
             Push();
+        if (_pushFailed)
+            ImGui.TextColored(ColorRed, "push failed: batch too large for the transport");
 
         if (_pushedBatchId == 0)
             return;
@@ -516,15 +531,22 @@ public sealed class UILogPlannerWindow : UIWindow
         }
     }
 
+    // the plan editor's Save (UIPlanDatabaseEditor) replaces the DB entry with an edited clone,
+    // so _generated's captured Plan goes stale the moment a user edits and saves; always
+    // re-resolve the current DB copy by guid before serializing so pushes carry the latest edits.
+    private Plan CurrentDbCopy(Class cls, GeneratedPlan gen) =>
+        _planDB.GetPlans(gen.Plan.Encounter, cls).Plans.Find(p => p.Guid == gen.Plan.Guid)
+            ?? gen.Plan;
+
     private void Push()
     {
         var enc = _encounter!.ModuleType;
         _pushedBatchId = DateTime.UtcNow.Ticks;
-        var plans = _generated.Select(g => g.Gen.Plan);
+        var plans = _generated.Select(g => CurrentDbCopy(g.Class, g.Gen)).ToList();
         var json = LogPlanBatchSync.Serialize(_pushedBatchId, enc, plans);
         var mainClass = _ws.Party.Player()?.Class ?? Class.None;
         var applied = LogPlanBatchSync.Apply(json, _planDB, mainClass); // main's own local apply
         _mainApplied = applied?.PlanName != null;
-        _pushWriter?.WriteCdPlanBatch(json);
+        _pushFailed = _pushWriter != null && !_pushWriter.WriteCdPlanBatch(json);
     }
 }

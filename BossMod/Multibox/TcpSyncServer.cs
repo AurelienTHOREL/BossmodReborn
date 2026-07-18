@@ -137,7 +137,7 @@ sealed class TcpSyncServer :
     }
 
     // Called from the main (UI) thread when a cd-plan batch should be pushed to alts.
-    public void WriteCdPlanBatch(string batchJson)
+    public bool WriteCdPlanBatch(string batchJson)
     {
         // Same padding guard as plans: a payload of exactly MultiboxSyncState.TotalSize bytes
         // would be parsed by the client as a legacy raw state frame.
@@ -150,7 +150,7 @@ sealed class TcpSyncServer :
         {
             Service.Log($"[MultiboxSync] CD-plan batch too large to broadcast " +
                 $"({payload.Length} bytes, max {maxClientFrame - 5})");
-            return;
+            return false;
         }
 
         var message = new byte[4 + 1 + payload.Length];
@@ -164,6 +164,7 @@ sealed class TcpSyncServer :
             ++_cdPlanVersion;
         }
         _latestReady.Set();
+        return true;
     }
 
     private void SenderLoop()

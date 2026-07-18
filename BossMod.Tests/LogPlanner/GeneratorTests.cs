@@ -48,6 +48,40 @@ public class GeneratorTests
         typeof(FakeEncounter), 100, Class.WAR, SyntheticModules.StandardType,
         WarFight(), "R1", BuildSM(), SyntheticModules.Build());
 
+    // single delayed cast of a track whose RESOLVED option carries Cooldown = 0 (a scheduling
+    // option, not the ability's real recharge) while the track's other, unresolved option
+    // carries the real cooldown (120s) - regression for hold detection going inert when it uses
+    // the resolved option's own Cooldown instead of the track-wide max.
+    private static RaalmFight HoldTrackFight() => new()
+    {
+        FightId = 2,
+        DurationMS = 320_000,
+        Phases =
+        [
+            new() { TimestampMS = 1, Name = "P1" },
+            new() { TimestampMS = 20_000, Name = "P2" },
+        ],
+        Composition = ["warrior-warrior"],
+        Players = [new()
+        {
+            ClassSlug = "warrior", SpecSlug = "warrior-warrior",
+            Casts = [new() { SpellId = 777300, TimestampMS = 50_000 }], // past opener slack (30s)
+        }],
+    };
+
+    [Fact]
+    public void GeneratorHoldDetectionUsesTrackMaxCooldownNotResolvedOptionCooldown()
+    {
+        var g = LogPlanGenerator.Generate(
+            typeof(FakeEncounter), 100, Class.WAR, SyntheticModules.StandardType,
+            HoldTrackFight(), "R2", BuildSM(), SyntheticModules.Build());
+
+        var stdModule = g.Plan.Modules.First(m => m.Type == SyntheticModules.StandardType);
+        var trackIndex = stdModule.Definition.Configs.FindIndex(c => c.InternalName == "HoldTrack");
+        Assert.True(trackIndex >= 0, "HoldTrack registered");
+        Assert.NotEmpty(stdModule.Tracks[trackIndex]);
+    }
+
     [Fact]
     public void GeneratorEmitsPlan()
     {

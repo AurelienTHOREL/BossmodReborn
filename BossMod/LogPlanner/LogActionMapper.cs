@@ -7,7 +7,8 @@ public sealed record class TrackBinding(
     StrategyConfigTrack Track, bool IsUtility);
 
 public sealed record class MappedAction(
-    TrackBinding Binding, int OptionIndex, StrategyOption Option, bool Ambiguous);
+    TrackBinding Binding, int OptionIndex, StrategyOption Option, bool Ambiguous,
+    float TrackMaxCooldown);
 
 // Reverse index from log cast ActionIDs to plannable strategy tracks. AssociatedActions is
 // track-level metadata; the option inside a track is resolved by level bounds, using the
@@ -19,7 +20,8 @@ public sealed class LogActionMapper
     private readonly Dictionary<ActionID, List<(TrackBinding Binding, int AssocIndex)>> _index = [];
     private readonly TrackBinding? _potionTrack;
 
-    public List<Type> ModuleTypes { get; } = [];
+    private readonly List<Type> _moduleTypes = [];
+    public IReadOnlyList<Type> ModuleTypes => _moduleTypes;
 
     // 'modules' is a test seam: tests inject a synthetic registry, production passes null
     // and resolves against the process-wide RotationModuleRegistry.Modules.
@@ -37,7 +39,7 @@ public sealed class LogActionMapper
                 || def.Category.Contains("Utility", StringComparison.OrdinalIgnoreCase);
             if (!isUtility && type != standardModuleType)
                 continue;
-            ModuleTypes.Add(type);
+            _moduleTypes.Add(type);
             for (var ci = 0; ci < def.Configs.Count; ++ci)
             {
                 if (def.Configs[ci] is not StrategyConfigTrack track)
@@ -50,7 +52,7 @@ public sealed class LogActionMapper
                     _index.GetOrAdd(track.AssociatedActions[ai]).Add((binding, ai));
             }
         }
-        ModuleTypes.Sort((a, b) => modules[a].Definition.Order
+        _moduleTypes.Sort((a, b) => modules[a].Definition.Order
             .CompareTo(modules[b].Definition.Order));
         _potionTrack ??= FindPotionTrackByName(modules, standardModuleType);
     }
@@ -72,25 +74,52 @@ public sealed class LogActionMapper
     private MappedAction? ResolveOption(TrackBinding binding, int assocIndex)
     {
         var opts = binding.Track.Options;
+        var trackMaxCooldown = TrackMaxCooldown(opts);
         // convention: AssociatedActions[i] <-> Options[i+1]; validated by level bounds
         if (binding.Track.AssociatedActions.Count == opts.Count - 1)
         {
             var byConvention = opts[assocIndex + 1];
             if (_level >= byConvention.MinLevel && _level <= byConvention.MaxLevel)
-                return new(binding, assocIndex + 1, byConvention, Ambiguous: false);
+                return new(
+                    binding, assocIndex + 1, byConvention, Ambiguous: false, trackMaxCooldown);
         }
+        // fallback: the convention doesn't hold (real tracks often mix a scheduling option like
+        // "AlignWithRaidBuffs" with a plain "Immediate" one, or 0/N options don't line up 1:1 with
+        // associated actions) - among the level-valid non-default options, prefer the one with the
+        // largest (Cooldown, Effect); ties keep the first (lowest index) one
         List<int> valid = [];
         for (var i = 1; i < opts.Count; ++i)
         {
             if (_level >= opts[i].MinLevel && _level <= opts[i].MaxLevel)
                 valid.Add(i);
         }
-        return valid.Count switch
+        if (valid.Count == 0)
+            return null;
+        var best = valid[0];
+        for (var vi = 1; vi < valid.Count; ++vi)
         {
-            0 => null,
-            1 => new(binding, valid[0], opts[valid[0]], Ambiguous: false),
-            _ => new(binding, valid[0], opts[valid[0]], Ambiguous: true),
-        };
+            var i = valid[vi];
+            if (opts[i].Cooldown > opts[best].Cooldown
+                || (opts[i].Cooldown == opts[best].Cooldown && opts[i].Effect > opts[best].Effect))
+                best = i;
+        }
+        return new(binding, best, opts[best], Ambiguous: valid.Count > 1, trackMaxCooldown);
+    }
+
+    // max Cooldown across all of the track's level-valid, non-default options - independent of
+    // which option actually got resolved. Real tracks sometimes record the underlying ability's
+    // true cooldown only on one option (e.g. "Immediate") while a scheduling option for the same
+    // action (e.g. "AlignWithRaidBuffs") carries Cooldown = 0; using the resolved option's own
+    // Cooldown for hold detection would then be permanently inert.
+    private float TrackMaxCooldown(List<StrategyOption> opts)
+    {
+        var max = 0f;
+        for (var i = 1; i < opts.Count; ++i)
+        {
+            if (_level >= opts[i].MinLevel && _level <= opts[i].MaxLevel && opts[i].Cooldown > max)
+                max = opts[i].Cooldown;
+        }
+        return max;
     }
 
     private static TrackBinding? FindPotionTrackByName(

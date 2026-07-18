@@ -31,18 +31,19 @@ sealed class MultiboxCdPlanSyncMMFWriter : IMultiboxCdPlanSyncWriter
         Service.Log($"[MultiboxSync] CD-plan sync writer created for group '{groupName}'");
     }
 
-    public void WriteCdPlanBatch(string batchJson)
+    public bool WriteCdPlanBatch(string batchJson)
     {
         var payload = Encoding.UTF8.GetBytes(batchJson);
         if (payload.Length > MultiboxCdPlanSyncLayout.MaxPayload)
         {
             Service.Log($"[MultiboxSync] CD-plan batch too large to sync " +
                 $"({payload.Length} bytes, max {MultiboxCdPlanSyncLayout.MaxPayload})");
-            return;
+            return false;
         }
         _accessor.Write(8, payload.Length);
         _accessor.WriteArray(MultiboxCdPlanSyncLayout.HeaderSize, payload, 0, payload.Length);
         _accessor.Write(0, ++_sequence);
+        return true;
     }
 
     public void Dispose()

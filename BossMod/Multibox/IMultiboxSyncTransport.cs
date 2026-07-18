@@ -47,7 +47,8 @@ interface IMultiboxCmdSyncReader : IDisposable
 // cd-plan batches: latest-wins like plans, delivered to late joiners (SentCdPlanVersion starts 0)
 public interface IMultiboxCdPlanSyncWriter : IDisposable
 {
-    void WriteCdPlanBatch(string batchJson);
+    // returns false when the batch was rejected (oversize for the transport) instead of queued
+    bool WriteCdPlanBatch(string batchJson);
 }
 
 public interface IMultiboxCdPlanSyncReader : IDisposable

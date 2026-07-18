@@ -9,6 +9,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.Fate;
 using System.IO;
 using System.Reflection;
+using System.Text.Json;
 using System.Threading;
 
 namespace BossMod;
@@ -55,6 +56,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private IMultiboxCdPlanSyncReader? _mboxCdPlanReader;
     private long _mboxLastCdPlanBatchId;
     private byte _mboxLastCdPlanStatus;
+    // batch drained from the reader but not yet applied because Party.Player() was transiently
+    // null; retried every frame until a player exists. A newer batch read from the channel
+    // replaces the stash (latest-wins), matching the channel's own semantics.
+    private string? _mboxPendingCdPlanJson;
     private EventSubscription? _mboxPlanModifiedSub;
     private EventSubscription? _mboxPlanListSub;
     private MultiboxAltReport _altReport;
@@ -376,12 +381,30 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     private void HandleLogPlanCommand()
     {
-        if (_mboxConfig.Role != MultiboxRole.Main && _mboxCdPlanWriter == null)
+        if (_mboxCdPlanWriter == null)
             Service.Log("[LogPlanner] note: no multibox main transport - "
                 + "plans will only apply locally");
         var cacheDir = Path.Combine(_dalamud.ConfigDirectory.FullName, "raalm");
         _ = new LogPlanner.UILogPlannerWindow(_rotationDB.Plans, _ws, _mboxCdPlanWriter,
             () => _altReport, cacheDir);
+    }
+
+    // best-effort batchId extraction from a batch payload that failed LogPlanBatchSync.Apply
+    // (e.g. schema-drifted JSON) - lets main's ack table report "error" against the right batchId
+    // instead of leaving it permanently "pending".
+    private static bool TryProbeCdPlanBatchId(string json, out long batchId)
+    {
+        batchId = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("batchId", out var prop)
+                && prop.TryGetInt64(out batchId);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static void ResetColors()
@@ -1043,25 +1066,43 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 Service.Log($"[MultiboxSync] Coordination plan sync: applied '{planName}'");
         }
 
-        // cd-plan batch sync is likewise independent of the per-frame state stream
+        // cd-plan batch sync is likewise independent of the per-frame state stream. A newer batch
+        // always replaces any not-yet-applied stash (latest-wins, same as the channel itself).
         if (_mboxCdPlanReader != null && _mboxCdPlanReader.TryReadCdPlanBatch(out var cdBatchJson))
+            _mboxPendingCdPlanJson = cdBatchJson;
+        if (_mboxPendingCdPlanJson is { } pendingCdPlanJson)
         {
             var cdPlayer = _ws.Party.Player();
-            var applied = cdPlayer != null
-                ? LogPlanner.LogPlanBatchSync.Apply(cdBatchJson, _rotationDB.Plans, cdPlayer.Class)
-                : null;
-            if (applied != null)
+            if (cdPlayer == null)
             {
-                _mboxLastCdPlanBatchId = applied.Value.BatchId;
-                _mboxLastCdPlanStatus = applied.Value.PlanName != null
-                    ? MultiboxAltReportSlot.CdPlanApplied
-                    : MultiboxAltReportSlot.CdPlanClassMismatch;
-                var appliedPlanName = applied.Value.PlanName ?? "no plan for my class";
-                Service.Log($"[MultiboxSync] applied cd-plan batch {applied.Value.BatchId}: "
-                    + $"{appliedPlanName}");
+                // Party.Player() can be transiently null (e.g. right after zone load); don't drop
+                // the batch, retry next frame.
             }
             else
-                _mboxLastCdPlanStatus = MultiboxAltReportSlot.CdPlanError;
+            {
+                _mboxPendingCdPlanJson = null;
+                var applied = LogPlanner.LogPlanBatchSync.Apply(
+                    pendingCdPlanJson, _rotationDB.Plans, cdPlayer.Class);
+                if (applied != null)
+                {
+                    _mboxLastCdPlanBatchId = applied.Value.BatchId;
+                    _mboxLastCdPlanStatus = applied.Value.PlanName != null
+                        ? MultiboxAltReportSlot.CdPlanApplied
+                        : MultiboxAltReportSlot.CdPlanClassMismatch;
+                    var appliedPlanName = applied.Value.PlanName ?? "no plan for my class";
+                    Service.Log($"[MultiboxSync] applied cd-plan batch {applied.Value.BatchId}: "
+                        + $"{appliedPlanName}");
+                }
+                else
+                {
+                    _mboxLastCdPlanStatus = MultiboxAltReportSlot.CdPlanError;
+                    // best-effort: surface which batch failed so main's ack table doesn't show a
+                    // stale "pending" for a batchId it never matches
+                    if (TryProbeCdPlanBatchId(pendingCdPlanJson, out var failedBatchId))
+                        _mboxLastCdPlanBatchId = failedBatchId;
+                    Service.Log("[MultiboxSync] failed to apply cd-plan batch (parse/apply error)");
+                }
+            }
         }
 
         // one-shot text command channel — also independent of the per-frame state stream

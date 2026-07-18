@@ -1,6 +1,7 @@
 using BossMod.Autorotation;
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BossMod.LogPlanner;
 
@@ -10,6 +11,9 @@ namespace BossMod.LogPlanner;
 // because the plan converter keeps it as the filename.
 public static class LogPlanBatchSync
 {
+    // the guid becomes a filename in PlanDatabase - reject anything that isn't a plain token
+    private static readonly Regex ValidGuid = new("^[A-Za-z0-9-]+$", RegexOptions.Compiled);
+
     public static string Serialize(long batchId, Type encounter, IEnumerable<Plan> plans)
     {
         using var stream = new MemoryStream();
@@ -62,9 +66,15 @@ public static class LogPlanBatchSync
             return null;
 
         var guid = item.GetProperty("guid").GetString();
+        if (string.IsNullOrEmpty(guid) || !ValidGuid.IsMatch(guid))
+        {
+            Service.Log($"[LogPlanner] skipped batch item with invalid guid: '{guid}'");
+            return null;
+        }
+
         var options = Serialization.BuildSerializationOptions();
         var plan = item.GetProperty("plan").Deserialize<Plan>(options);
-        if (plan == null || string.IsNullOrEmpty(guid))
+        if (plan == null)
             return null;
 
         plan.Guid = guid;

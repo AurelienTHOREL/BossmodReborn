@@ -1,3 +1,4 @@
+using System.Linq;
 using BossMod.LogPlanner;
 using Xunit;
 
@@ -87,5 +88,27 @@ public class MapperTests
         Assert.True(mapped != null, "dual-claimed action resolved");
         Assert.True(mapped!.Binding.IsUtility, "utility binding preferred over standard");
         Assert.Equal("Use", mapped.Option.InternalName);
+    }
+
+    [Fact]
+    public void MapperFallbackPrefersHighestCooldownOverPositionalIndex()
+    {
+        // [Manual, AlignBuffs(cd 0), Immediate(cd 270)]: Options[1] (AlignBuffs) must NOT win
+        // just because it's first - the fallback should pick Immediate for its higher cooldown.
+        var mapped = Mapper().Resolve(SyntheticModules.BurstWindowAction);
+        Assert.True(mapped != null, "burst window action resolved");
+        Assert.Equal("Immediate", mapped!.Option.InternalName);
+    }
+
+    [Fact]
+    public void MapperTrackMaxCooldownIndependentOfResolvedOption()
+    {
+        // convention path resolves to the Cooldown = 0 "Zero" option, but the track's other
+        // option ("Big", cd 120) must still drive TrackMaxCooldown for hold detection.
+        var mapped = Mapper().Resolve(SyntheticModules.HoldTrackZeroAction);
+        Assert.True(mapped != null, "hold-track zero action resolved");
+        Assert.Equal("Zero", mapped!.Option.InternalName);
+        Assert.Equal(0f, mapped.Option.Cooldown);
+        Assert.Equal(120f, mapped.TrackMaxCooldown);
     }
 }

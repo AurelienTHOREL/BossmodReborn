@@ -71,7 +71,7 @@ public static class LogPlanGenerator
             var castTimestamps = casts.Select(c => c.TimestampMS).ToList();
             var indices = emitAll
                 ? [.. Enumerable.Range(0, casts.Count)]
-                : LogHoldDetector.DetectHolds(castTimestamps, mapped.Option.Cooldown);
+                : LogHoldDetector.DetectHolds(castTimestamps, mapped.TrackMaxCooldown);
             foreach (var i in indices)
             {
                 var leadMS = (long)(LeadSeconds * 1000);
