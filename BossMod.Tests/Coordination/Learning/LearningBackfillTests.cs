@@ -27,11 +27,10 @@ public class LearningBackfillTests
     private static (Type moduleType, uint oid) PickRegisteredModule()
         => BossModuleRegistry.RegisteredModules.Select(kv => (kv.Value.ModuleType, kv.Key)).First();
 
-    [Fact]
-    public void FirstCallProcessesAndPopulatesStoreSecondCallIsANoOp()
+    private static (Replay replay, Type moduleType) BuildDeathReplay(string path, int partyCount = 8)
     {
         var (moduleType, oid) = PickRegisteredModule();
-        var (replay, _, _) = new ReplayTestBuilder()
+        var (replay, _, _) = new ReplayTestBuilder(partyCount)
             .AddState(0x10, 0f, 30f)
             .AddBoss(oid, 100f, 100f)
             .MovePlayer(0, 1f, 103f, 100f)
@@ -39,7 +38,14 @@ public class LearningBackfillTests
             .AddCast(oid, 111, 5f, 8f, 100f, 100f, (0, true))
             .KillPlayer(0, 8.1f)
             .Build();
-        replay.Path = "x.log";
+        replay.Path = path;
+        return (replay, moduleType);
+    }
+
+    [Fact]
+    public void FirstCallProcessesAndPopulatesStoreSecondCallIsANoOp()
+    {
+        var (replay, moduleType) = BuildDeathReplay("x.log");
         var store = new LearningStore();
         var shapes = new StubShapes(UntargetedCircle);
 
@@ -47,13 +53,35 @@ public class LearningBackfillTests
 
         Assert.Equal(1, first);
         Assert.NotEmpty(store.Records);
-        Assert.Contains("x.log", store.ProcessedLogs);
+        Assert.Contains($"x.log|{moduleType.FullName}", store.ProcessedLogs);
         var recordedPulls = store.Records.Values.Sum(r => r.Pulls.Count);
 
         var second = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
 
         Assert.Equal(0, second);
         Assert.Equal(recordedPulls, store.Records.Values.Sum(r => r.Pulls.Count)); // store unchanged
+    }
+
+    [Fact]
+    public void SameLogDifferentEncounterTypesAreIndependentlyKeyed()
+    {
+        var (replay, moduleType) = BuildDeathReplay("z.log");
+        var store = new LearningStore();
+        var shapes = new StubShapes(UntargetedCircle);
+        var nonMatching = typeof(LearningBackfillTests);
+
+        // non-matching type first: 0 processed, but it must NOT block the matching type below
+        var first = LearningBackfill.ProcessReplay(replay, nonMatching, store, shapes, new WPos(100f, 100f), 20f);
+        Assert.Equal(0, first);
+        Assert.Empty(store.Records);
+
+        var second = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
+        Assert.Equal(1, second);
+        Assert.NotEmpty(store.Records);
+
+        Assert.Contains($"z.log|{nonMatching.FullName}", store.ProcessedLogs);
+        Assert.Contains($"z.log|{moduleType.FullName}", store.ProcessedLogs);
+        Assert.Equal(2, store.ProcessedLogs.Count); // distinct per-type keys
     }
 
     [Fact]
@@ -73,7 +101,51 @@ public class LearningBackfillTests
 
         Assert.Equal(0, processed);
         Assert.Empty(store.Records);
-        Assert.Contains("y.log", store.ProcessedLogs);
+        Assert.Contains($"y.log|{typeof(LearningBackfillTests).FullName}", store.ProcessedLogs);
+    }
+
+    [Fact]
+    public void OversizedPartyIsSkippedNotMisattributed()
+    {
+        // 9 members = alliance/cross-party layout; slot order no longer maps to MT..R2 roles
+        var (replay, moduleType) = BuildDeathReplay("big.log", partyCount: 9);
+        var store = new LearningStore();
+
+        var processed = LearningBackfill.ProcessReplay(replay, moduleType, store,
+            new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
+
+        Assert.Equal(0, processed);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public void NonPlayerPartyMemberIsSkippedNotMisattributed()
+    {
+        // an NPC ally (trust/duty-support) in the party list breaks the slot->role assumption
+        var (replay, moduleType) = BuildDeathReplay("npc.log");
+        replay.Encounters[0].PartyMembers[0].p.Type = ActorType.Buddy;
+        var store = new LearningStore();
+
+        var processed = LearningBackfill.ProcessReplay(replay, moduleType, store,
+            new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
+
+        Assert.Equal(0, processed);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public void EmptyPathSkipsIdempotenceBookkeepingButStillProcesses()
+    {
+        var (replay, moduleType) = BuildDeathReplay("");
+        var store = new LearningStore();
+        var shapes = new StubShapes(UntargetedCircle);
+
+        var first = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
+        var second = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
+
+        Assert.Equal(1, first);
+        Assert.Equal(1, second); // no stable identity -> never deduped
+        Assert.Empty(store.ProcessedLogs);
     }
 
     // golden replay smoke test: skips cleanly when no local replay fixtures are configured, so CI and
