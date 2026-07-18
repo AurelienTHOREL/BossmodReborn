@@ -157,14 +157,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
         // broadcast while module-full consumers already applied it, so clients diverged pre-pull
         Assignments.EffectiveAssignments.ActiveModuleProvider = () => _bossmod.ActiveModule;
         _pullObserver = new(_ws, _bossmod);
-        // main thread only (fired from PullObserver.Update, polled in DrawUI): push the learned
-        // patch to alts the same way the manual SYNCPLAN command does (writer null on Alt role, so
-        // this is inherently a main-client-only push - see Plugin.cs OnCommand's SYNCPLAN case) and
-        // surface a toast + log lines so the user sees what learning did without opening the editor
-        _pullObserver.PatchApplied += (plan, report) =>
+        // main thread only (fired from PullObserver.Update, polled in DrawUI): surface a toast +
+        // log lines so the user sees what learning did without opening the editor. Deliberately NO
+        // explicit sync push here: the learned patch lands via CoordinationPlanDatabase.TryModifyPlan,
+        // which fires PlanModified, and the multibox auto-push subscription (InitMultiboxSync ->
+        // SendCoordinationPlanToAlts) already forwards it to alts, gated by
+        // _mboxConfig.SyncCoordinationPlans - a second write here would duplicate the push when
+        // the toggle is on and bypass the user's setting when it's off.
+        _pullObserver.PatchApplied += (_, report) =>
         {
-            if (_mboxPlanWriter != null)
-                _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(plan));
             Service.ChatGui.Print($"[BMR] Learned: {report.NewEntries} new, {report.Refined} refined, {report.Warnings} warnings, {report.Observing} observing");
             foreach (var msg in report.Messages)
                 Service.Log($"[Learning] {msg}");
