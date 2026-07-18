@@ -64,7 +64,19 @@ public static class UICoordinationValue
 
     public static bool DrawEditor(CoordinationValue v, CoordinationLane lane, BossModuleRegistry.Info? moduleInfo)
     {
-        var modified = UICombo.Enum("Directive", ref v.Option, filter: d => d == CoordinationDirective.Disabled || d.IsValidFor(lane));
+        var modified = false;
+        if (v.IsLearned)
+        {
+            ImGui.TextColored(new Vector4(0.4f, 0.8f, 1f, 1f), $"Learned entry ({v.LearnedId[..8]})");
+            ImGui.SameLine();
+            if (ImGui.Button("Promote to hand-authored"))
+            {
+                v.LearnedId = ""; // freezes it from machine edits; goes through the editor's normal modified-flag path
+                modified = true;
+            }
+        }
+
+        modified |= UICombo.Enum("Directive", ref v.Option, filter: d => d == CoordinationDirective.Disabled || d.IsValidFor(lane));
         if (v.Option == CoordinationDirective.Disabled)
             return modified;
 
