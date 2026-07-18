@@ -93,6 +93,29 @@ public class WipeAnalyzerTests
         Assert.Equal(adj.Value.LearnedId, store.Records.Values.Single().LearnedEntryId);
     }
 
+    // a deadly self-centered cast from an add (OID != enc.OID): PositionRef.Boss resolves against
+    // module.PrimaryActor at runtime, so a boss-frame zone here would surround the wrong actor
+    [Fact]
+    public void AddSourcedCastIsNeverAnchoredToThePrimaryBoss()
+    {
+        var (replay, enc, roles) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 30f)
+            .AddBoss(0x4501, 100f, 100f)
+            .AddBoss(0x4502, 110f, 108f)
+            .MovePlayer(0, 1f, 111f, 108f)
+            .MovePlayer(1, 1f, 90f, 100f)
+            .AddCast(0x4502, 333, 5f, 8f, 110f, 108f, (0, true))
+            .KillPlayer(0, 8.1f)
+            .Build();
+        var store = new LearningStore();
+
+        var result = WipeAnalyzer.Analyze(MakeInput(replay, enc, roles, UntargetedCircle), store);
+
+        var keepOut = result.Adjustments.Where(a => a.Kind == AdjustmentKind.AddConstraint).ToList();
+        Assert.NotEmpty(keepOut);
+        Assert.All(keepOut, a => Assert.Equal(PositionRef.ArenaCenter, a.Value.Ref));
+    }
+
     // bullet 3: targeted AOE fails the gate - observed but never patched
     [Fact]
     public void TargetedAoeFailsGateAndIsOnlyObserved()
