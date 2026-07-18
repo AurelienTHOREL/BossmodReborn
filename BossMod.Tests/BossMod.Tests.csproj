@@ -31,4 +31,7 @@
     <!-- test host needs Dalamud's transitive dlls (Lumina etc.) that Private=false references don't copy -->
     <None Include="$(DalamudLibPath)*.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="LogPlanner/fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

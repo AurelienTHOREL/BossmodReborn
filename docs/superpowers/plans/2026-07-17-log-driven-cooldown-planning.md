@@ -12,9 +12,10 @@
 
 ## Global Constraints
 
-- Base branch: `feat/coordination-planner-c`. `BossMod/Framework/Plugin.cs` and `BossMod/BossModule/StateMachine.cs` carry **uncommitted local modifications** — never revert or reformat them; edit on top and keep unrelated hunks untouched.
+- Execution branch: `feat/log-cd-planner` in worktree `.claude/worktrees/log-cd-planner` (branched from `feat/coordination-planner-c`). The worktree is clean — the main tree's uncommitted WIP is NOT here and the baseline builds/tests green without it.
 - Build: `dotnet build BossMod/BossModReborn.csproj -c Debug` (works on macOS via `EnableWindowsTargeting`; Dalamud DLLs resolve from `$DALAMUD_HOME` or `~/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/`). Zero warnings.
-- **No test project exists and a csproj ProjectReference to BossModReborn fails** (FFXIVClientStructs source-gen). All automated checks run through the console harness `Tools/LogPlannerTests/` (Task 1) which references the **built** `BossModReborn.dll`. "Run tests" always means: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests`.
+- **AMENDED (supersedes any console-harness references below):** the repo now has `BossMod.Tests/` (xunit, `ProjectReference` to the main csproj, baseline 10/10 green). All automated checks are xunit facts. "Run tests" always means: `dotnet test BossMod.Tests --filter "FullyQualifiedName~LogPlanner"` (full suite before final review: `dotnet test BossMod.Tests`).
+- **Mechanical conversion for the test code in Tasks 2–12** (written pre-amendment in harness style): wherever a task says create `Tools/LogPlannerTests/Checks/<X>Checks.cs` and register in `Program.cs`, instead create `BossMod.Tests/LogPlanner/<X>Tests.cs` with `namespace BossMod.Tests.LogPlanner;` and `public class <X>Tests`. Convert each `Tests.Add("name", () => { ... })` block to `[Fact] public void Name() { ... }` (snake_case → PascalCase). Assertions: `Check.That(cond, msg)` → `Assert.True(cond, msg)`; `Check.Eq(expected, actual, label)` → `Assert.Equal(expected, actual)` (drop the label; keep it as a comment only if it adds information). `Tests.FixturePath(n)` → `TestData.FixturePath(n)` (helper from Task 1). Private helpers in check files carry over as private members of the test class. Per-task run commands become `dotnet test BossMod.Tests --filter "FullyQualifiedName~<X>Tests"`.
 - Commit style: `<type>: <description>` (feat/fix/test/docs/chore), ≤72-char subject, no attribution footers.
 - Code style: file-scoped namespaces, `Nullable=enable`, collection expressions (`[]`, `[.. x]`), 100-char lines, files ≤ ~400 lines, match surrounding idiom. Comments only for non-obvious constraints.
 - All timestamps from raalm are **ms from pull** (`long`). All plan-side times are **seconds** (`float`). Convert at the LogPlanner boundary, never store ms in plan types.
@@ -24,10 +25,9 @@
 ## File Structure
 
 ```
-Tools/LogPlannerTests/LogPlannerTests.csproj   console test harness (references built DLL)
-Tools/LogPlannerTests/Program.cs               test registry + runner
-Tools/LogPlannerTests/Checks/*.cs              one file of checks per unit
-Tools/LogPlannerTests/fixtures/raalm_trimmed.json  1-report fixture cut from real data
+BossMod.Tests/LogPlanner/TestData.cs           fixture path helper
+BossMod.Tests/LogPlanner/*Tests.cs             one xunit test class per unit
+BossMod.Tests/LogPlanner/fixtures/raalm_trimmed.json  1-report fixture cut from real data (copied to output)
 BossMod/LogPlanner/RaalmModels.cs              DTOs + Parse
 BossMod/LogPlanner/RaalmSlugs.cs               Class→spec slug, encounter→boss slug, URL builder
 BossMod/LogPlanner/RaalmClient.cs              HTTP fetch + disk cache (TTL 7d, stale fallback)
@@ -51,127 +51,82 @@ BossMod/Framework/Plugin.cs                    modify: wiring + /bmr logplan
 
 ---
 
-### Task 1: Test harness + fixture
+### Task 1: LogPlanner test scaffolding + fixture (in BossMod.Tests)
 
 **Files:**
-- Create: `Tools/LogPlannerTests/LogPlannerTests.csproj`
-- Create: `Tools/LogPlannerTests/Program.cs`
-- Create: `Tools/LogPlannerTests/fixtures/raalm_trimmed.json` (generated, checked in)
-- Create: `Tools/LogPlannerTests/.gitignore` (`bin/`, `obj/`)
+- Create: `BossMod.Tests/LogPlanner/TestData.cs`
+- Create: `BossMod.Tests/LogPlanner/fixtures/raalm_trimmed.json` (generated, checked in)
+- Modify: `BossMod.Tests/BossMod.Tests.csproj` (copy fixtures to output)
 
 **Interfaces:**
-- Consumes: built `BossMod/bin/x64/Debug/BossModReborn.dll` (verify exact path after building; adjust `HintPath` if the build lands in `BossMod/bin/Debug/`).
-- Produces: `static class Tests { static void Add(string name, Action body); static int RunAll(string? filter); }` and `static class Check { static void That(bool cond, string msg); static void Eq<T>(T expected, T actual, string label); }` — every later task registers checks through these.
+- Consumes: existing `BossMod.Tests` xunit project (ProjectReference to BossModReborn.csproj, baseline green).
+- Produces: `static class TestData { static string FixturePath(string name); }` — resolves fixture files relative to the test assembly output; every later LogPlanner test class uses it.
 
-- [ ] **Step 1: Build the plugin and locate the DLL**
+- [x] **Step 1: Verify baseline**
 
-Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && ls BossMod/bin/x64/Debug/BossModReborn.dll || ls BossMod/bin/Debug/BossModReborn.dll`
-Expected: build succeeds; note which path exists — use it in the csproj below.
+Run: `dotnet test BossMod.Tests`
+Expected: existing tests pass (10/10 at time of writing; more may exist — all green).
 
-- [ ] **Step 2: Create the harness project**
-
-`Tools/LogPlannerTests/LogPlannerTests.csproj`:
-```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <PlatformTarget>x64</PlatformTarget>
-    <Nullable>enable</Nullable>
-    <LangVersion>preview</LangVersion>
-    <BossModDll Condition="'$(BossModDll)'==''">../../BossMod/bin/x64/Debug/BossModReborn.dll</BossModDll>
-  </PropertyGroup>
-  <ItemGroup>
-    <Reference Include="BossModReborn"><HintPath>$(BossModDll)</HintPath></Reference>
-  </ItemGroup>
-</Project>
-```
-
-`Tools/LogPlannerTests/Program.cs`:
-```csharp
-using System.Reflection;
-using System.Runtime.Loader;
-
-// resolve Dalamud dependency DLLs next to the dev install, same trick as the headless replay harness
-var dalamudDir = Environment.GetEnvironmentVariable("DALAMUD_HOME")
-    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "Library/Application Support/XIV on Mac/dalamud/Hooks/dev");
-AssemblyLoadContext.Default.Resolving += (ctx, name) =>
-{
-    var candidate = Path.Combine(dalamudDir, name.Name + ".dll");
-    return File.Exists(candidate) ? ctx.LoadFromAssemblyPath(candidate) : null;
-};
-
-return Tests.RunAll(args.Length > 0 ? args[0] : null);
-
-static class Check
-{
-    public static void That(bool cond, string msg) { if (!cond) throw new($"CHECK FAILED: {msg}"); }
-    public static void Eq<T>(T expected, T actual, string label)
-        => That(Equals(expected, actual), $"{label}: expected {expected}, got {actual}");
-}
-
-static class Tests
-{
-    private static readonly List<(string Name, Action Body)> _all = [];
-    public static void Add(string name, Action body) => _all.Add((name, body));
-    public static string FixturePath(string name) => Path.Combine(AppContext.BaseDirectory,
-        "../../../fixtures", name);
-
-    public static int RunAll(string? filter)
-    {
-        RegisterAll();
-        int pass = 0, fail = 0;
-        foreach (var (name, body) in _all)
-        {
-            if (filter != null && !name.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                continue;
-            try { body(); Console.WriteLine($"PASS {name}"); ++pass; }
-            catch (Exception ex) { Console.WriteLine($"FAIL {name}: {ex.Message}"); ++fail; }
-        }
-        Console.WriteLine($"{pass} passed, {fail} failed");
-        return fail == 0 ? 0 : 1;
-    }
-
-    private static void RegisterAll()
-    {
-        Tests.Add("smoke_dll_loads", () =>
-            Check.That(typeof(BossMod.ActionID).Assembly != null, "BossModReborn.dll loads"));
-        // later tasks append Register*() calls here
-    }
-}
-```
-Checks from later tasks live in `Tools/LogPlannerTests/Checks/<Unit>Checks.cs` as `static class <Unit>Checks { public static void Register() { Tests.Add(...); } }`, invoked from `RegisterAll()`.
-
-- [ ] **Step 3: Generate the fixture** (uses the already-downloaded sample; re-download if absent)
+- [x] **Step 2: Generate the fixture**
 
 Run:
 ```bash
-curl -s "https://raalm.com/m-spec/data/spec_ranking_bard-bard_dancing-mad.json" -o /tmp/raalm_full.json 2>/dev/null || true
+curl -s "https://raalm.com/m-spec/data/spec_ranking_bard-bard_dancing-mad.json" -o /tmp/raalm_full.json
 python3 - <<'EOF'
 import json, pathlib
 src = json.load(open('/tmp/raalm_full.json'))
 src['reports'] = src['reports'][:1]
 src['reports'][0]['fights'] = src['reports'][0]['fights'][:1]
-out = pathlib.Path('Tools/LogPlannerTests/fixtures/raalm_trimmed.json')
+out = pathlib.Path('BossMod.Tests/LogPlanner/fixtures/raalm_trimmed.json')
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(src))
 print(out.stat().st_size, 'bytes')
 EOF
 ```
-Expected: fixture file ~30-60 KB containing 1 report with 1 fight (bard has `casts`, 7 other players do not).
+Expected: fixture file ~30-60 KB containing 1 report with 1 fight (bard has `casts`, 7 other players do not). If raalm.com is unreachable, a pre-downloaded copy exists at the session scratchpad `raalm_bard.json` — trim that instead.
 
-- [ ] **Step 4: Run the harness**
+- [x] **Step 3: Add fixture copying + helper**
 
-Run: `dotnet run --project Tools/LogPlannerTests`
-Expected: `PASS smoke_dll_loads` … `1 passed, 0 failed`, exit 0.
+In `BossMod.Tests/BossMod.Tests.csproj`, add inside the root `<Project>`:
+```xml
+  <ItemGroup>
+    <None Include="LogPlanner/fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+```
 
-- [ ] **Step 5: Commit**
+`BossMod.Tests/LogPlanner/TestData.cs`:
+```csharp
+namespace BossMod.Tests.LogPlanner;
+
+public static class TestData
+{
+    public static string FixturePath(string name) =>
+        Path.Combine(AppContext.BaseDirectory, "LogPlanner", "fixtures", name);
+}
+```
+(If the test project has no implicit `using System.IO;`, add it — match the existing test files' using style.)
+
+- [x] **Step 4: Smoke fact for the fixture**
+
+Append to `TestData.cs` (or a small `FixtureTests.cs` if the project convention separates helpers from facts):
+```csharp
+public class FixtureTests
+{
+    [Xunit.Fact]
+    public void FixtureIsPresent() =>
+        Xunit.Assert.True(File.Exists(TestData.FixturePath("raalm_trimmed.json")));
+}
+```
+Use the project's existing `using Xunit;` style rather than fully-qualified names if other test files do.
+
+Run: `dotnet test BossMod.Tests --filter "FullyQualifiedName~FixtureTests"`
+Expected: 1 passed.
+
+- [x] **Step 5: Commit**
 
 ```bash
-git add Tools/LogPlannerTests
-git commit -m "test: add LogPlanner console test harness and raalm fixture"
+git add BossMod.Tests
+git commit -m "test: LogPlanner test scaffolding and raalm fixture"
 ```
 
 ---
@@ -192,7 +147,7 @@ git commit -m "test: add LogPlanner console test harness and raalm fixture"
   - `RaalmPhase { long TimestampMS; string Name; }`
   - `RaalmCast { long SpellId; long TimestampMS; bool IsItem; uint ItemId; }` with `const long ItemIdBase = 0x2000000`
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/RaalmModelsChecks.cs`:
 ```csharp
@@ -237,12 +192,12 @@ static class RaalmModelsChecks
 }
 ```
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- raalm`
 Expected: compile error — `BossMod.LogPlanner.RaalmSpecRanking` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/RaalmModels.cs`:
 ```csharp
@@ -329,13 +284,13 @@ public sealed class RaalmSpecRanking
 ```
 Also register in `Program.cs` `RegisterAll()`: add `RaalmModelsChecks.Register();` after the smoke test.
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- raalm`
 Expected: `PASS raalm_parse_fixture`, `PASS raalm_item_decode`, `PASS raalm_parse_garbage`, 0 failed.
 Note: if `raalm_parse_garbage` fails because deserialize returns a non-null object with default fields, the `r.Reports.Count == 0` arm covers it — the check accepts either.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/RaalmModels.cs Tools/LogPlannerTests
@@ -357,7 +312,7 @@ git commit -m "feat: raalm spec-ranking DTOs and parser"
   - `static class RaalmSlugs { static string? SpecSlug(Class cls); static string? BossSlug(Type encounter); static string Url(string specSlug, string bossSlug); static IReadOnlyDictionary<string, Class> ClassBySpecSlug; }`
   - Boss slugs are looked up by `encounter.FullName`; unknown encounters return null (the UI lets the user type a slug manually — Task 13).
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/RaalmSlugsChecks.cs`:
 ```csharp
@@ -392,12 +347,12 @@ static class RaalmSlugsChecks
 }
 ```
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- slugs`
 Expected: compile error — `RaalmSlugs` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/RaalmSlugs.cs`:
 ```csharp
@@ -441,12 +396,12 @@ public static class RaalmSlugs
 ```
 Verify the exact `Class` enum member names against `BossMod/Data/ClassRole.cs` (e.g. base-class aliases like `GLA`) — the table must use the *job* values that `player.Class` reports at level cap.
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- slugs`
 Expected: 3 PASS, 0 failed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/RaalmSlugs.cs Tools/LogPlannerTests
@@ -469,7 +424,7 @@ git commit -m "feat: raalm slug tables and url builder"
   - `sealed class RaalmClient(string cacheDir) : IDisposable { Task<RaalmFetchResult> GetRankingAsync(string specSlug, string bossSlug, bool forceRefresh = false); Func<string, Task<byte[]>>? FetchOverride; static TimeSpan CacheTTL; }`
   - Tests inject `FetchOverride`; production leaves it null (real `HttpClient`).
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/RaalmClientChecks.cs`:
 ```csharp
@@ -537,12 +492,12 @@ static class RaalmClientChecks
 }
 ```
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- client`
 Expected: compile error — `RaalmClient` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/RaalmClient.cs`:
 ```csharp
@@ -607,12 +562,12 @@ public sealed class RaalmClient(string cacheDir) : IDisposable
 }
 ```
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- client`
 Expected: 4 PASS, 0 failed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/RaalmClient.cs Tools/LogPlannerTests
@@ -635,7 +590,7 @@ git commit -m "feat: raalm client with disk cache and stale fallback"
   - `static class LogCandidateSelector { static List<LogCandidate> Rank(IReadOnlyDictionary<Class, RaalmSpecRanking> files, IReadOnlyList<Class> party); static Dictionary<Class, (string ReportId, RaalmFight Fight)> FillIns(IReadOnlyDictionary<Class, RaalmSpecRanking> files, IReadOnlyList<Class> party, LogCandidate chosen); static int CompMatchScore(IReadOnlyList<string> composition, IReadOnlyList<Class> party); }`
   - Only fights whose ranked player is death-free participate. Rank order: `Coverage` desc, `CompMatch` desc, `DurationMS` asc.
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/SelectorChecks.cs`:
 ```csharp
@@ -718,12 +673,12 @@ static class SelectorChecks
 }
 ```
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- selector`
 Expected: compile error — `LogCandidateSelector` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogCandidateSelector.cs`:
 ```csharp
@@ -817,12 +772,12 @@ public static class LogCandidateSelector
 }
 ```
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- selector`
 Expected: 4 PASS, 0 failed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogCandidateSelector.cs Tools/LogPlannerTests
@@ -846,7 +801,7 @@ git commit -m "feat: log candidate join, scoring and per-job fill-ins"
   - `sealed class LogActionMapper { LogActionMapper(Class cls, int level, Type standardModuleType); MappedAction? Resolve(ActionID action); MappedAction? ResolvePotion(); IReadOnlyList<Type> ModuleTypes; }`
   - `ModuleTypes` = the module stack the generated plan must include (utility module(s) + `standardModuleType`), in `Definition.Order` order.
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 Checks use the real registry (loaded from the DLL) with WAR — its utility module tracks are stable reference data (`ClassWARUtility`: Vengeance track has options None/Vengeance/Damnation with associated actions Vengeance, Damnation).
 
@@ -899,12 +854,12 @@ static class MapperChecks
 ```
 If `WAR.AID` lives in a different namespace than `BossMod`, fix the `using` accordingly (check `BossMod/ActionQueue/Tanks/WAR.cs` for the enum's namespace).
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- mapper`
 Expected: compile error — `LogActionMapper` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogActionMapper.cs`:
 ```csharp
@@ -1016,12 +971,12 @@ public sealed class LogActionMapper
 ```
 If `Dictionary` lacks a `GetOrAdd` extension in this codebase, check `BossMod/Util` for the existing helper (`Utils.GetOrAdd` or similar — `PlanDatabase.cs:117` uses one); reuse it rather than adding a new one.
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- mapper`
 Expected: 4 PASS, 0 failed. If `mapper_level_gated_option` fails because the convention branch mis-selects, inspect `ClassWARUtility.Definition()` option order and fix `ResolveOption`, not the test.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogActionMapper.cs Tools/LogPlannerTests
@@ -1040,7 +995,7 @@ git commit -m "feat: map log cast actions to strategy tracks and options"
 **Interfaces:**
 - Produces: `static class LogHoldDetector { const float ThresholdSeconds = 10f; const float OpenerSlackSeconds = 20f; static List<int> DetectHolds(IReadOnlyList<long> useTimestampsMS, float cooldownSeconds); }` — returns indices into the timestamp list of uses that were meaningfully delayed (these become plan entries; on-CD uses emit nothing).
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/HoldChecks.cs`:
 ```csharp
@@ -1080,12 +1035,12 @@ static class HoldChecks
 }
 ```
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- holds`
 Expected: compile error — `LogHoldDetector` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogHoldDetector.cs`:
 ```csharp
@@ -1115,12 +1070,12 @@ public static class LogHoldDetector
 }
 ```
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- holds`
 Expected: 5 PASS, 0 failed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogHoldDetector.cs Tools/LogPlannerTests
@@ -1143,7 +1098,7 @@ git commit -m "feat: offensive cooldown hold detection"
   - `sealed class LogTimeAnchor { LogTimeAnchor(StateMachine sm, IReadOnlyList<RaalmPhase> logPhases, long fightDurationMS); AnchoredTime Anchor(long castTsMS); List<float> PlanPhaseDurations; bool PhaseAligned; }`
   - Semantics: when `logPhases.Count == tree.Phases.Count`, per-phase re-basing with `ApplyTimings` fed the log's actual phase durations (so `PlanPhaseDurations` also becomes the generated plan's `PhaseDurations`); otherwise whole-fight offset with `WholeFightFallback = true` on every result.
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 The synthetic state machine: 2 phases; P1 = two 10s states (`0x00000001`, `0x00000002`), P2 = one 30s state (`0x01000001`). `StateMachine.State`/`Phase` are plain constructible classes.
 
@@ -1213,12 +1168,12 @@ static class AnchorChecks
 ```
 If `StateMachine.State` initialization differs (e.g. required ctor args) adjust `BuildSM` to the actual shape from `BossMod/BossModule/StateMachine.cs:37-48` — fields are settable, ctor is parameterless per current source. `StateMachine`'s ctor takes `List<Phase>`.
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- anchor`
 Expected: compile error — `LogTimeAnchor` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogTimeAnchor.cs`:
 ```csharp
@@ -1292,12 +1247,12 @@ public sealed class LogTimeAnchor
 ```
 Note: `AbsoluteTimeToNodeAndDelay` returns the node whose window contains `t` on the default branch (branch offset 0 everywhere), matching how the plan editor lays entries out. If its actual return shape is `(StateMachineTree.Node, float)` deconstruct accordingly (see `StateMachineTree.cs:163-167`).
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- anchor`
 Expected: 5 PASS, 0 failed. If `anchor_plan_phase_durations` disagrees on P2's cap, print `_tree.Phases[1].MaxTime` — the check assumes 30 (single 30s state).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogTimeAnchor.cs Tools/LogPlannerTests
@@ -1320,7 +1275,7 @@ git commit -m "feat: anchor log timestamps to state machine timeline"
   - `static class LogPlanGenerator { const float LeadSeconds = 1f; const float WindowSeconds = 10f; static GeneratedPlan Generate(Type encounter, int planLevel, Class cls, Type standardModuleType, RaalmFight fight, string reportId, StateMachine sm); }`
   - Entry rules: defensive (utility-bound) and potion casts → one entry per cast at `Anchor(ts - 1000ms)` with 10s window; offensive (standard-bound) casts → entries only at indices flagged by `DetectHolds` using the mapped option's `Cooldown`; clamped/fallback anchors and ambiguous options append to `Warnings`; unresolvable action IDs append `"spellId=<id>"` (or the item id) to `UnmappedActions`.
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 Checks reuse `AnchorChecks.BuildSM()`-style synthetic SM (duplicate the helper locally — tasks may execute in isolation) and synthesize a WAR fight: Holmgang cast (defensive), a potion cast, and an offensive cast pattern with one hold if the standard WAR module exposes a track for it — offensive coverage is asserted structurally (no crash, only-holds rule) rather than against a specific module track.
 
@@ -1402,12 +1357,12 @@ static class GeneratorChecks
 ```
 `WAR.AID.Holmgang` casts to `long` via its underlying uint — raalm spell ids for normal spells are plain game action ids (verified against `spell_id 118 = Peloton`-range bard ids), so `new ActionID(ActionType.Spell, (uint)cast.SpellId)` is the non-item decode rule in the generator.
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- generator`
 Expected: compile error — `LogPlanGenerator` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogPlanGenerator.cs`:
 ```csharp
@@ -1495,12 +1450,12 @@ public static class LogPlanGenerator
 ```
 Note on targets: entries carry only `Option`; `StrategyValueTrack.Target` stays at its default (`Automatic`), which each module's `Execute` interprets per track semantics (self, or module-chosen party target) — raalm casts have no target data, and the review editor is where targets get adjusted. This matches the spec's default-target rule.
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- generator`
 Expected: 3 PASS, 0 failed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogPlanGenerator.cs Tools/LogPlannerTests
@@ -1524,7 +1479,7 @@ git commit -m "feat: generate autorotation plans from log cast timelines"
   - `Validate` checks: (a) **error** — two entries on the same track closer than the chosen option's `Cooldown`; (b) **error** — entry option `MinLevel > plan.Level`; (c) **warning** — entry anchored to a `StateID` absent from `tree.Nodes`. Absolute entry time = `tree.Phases[node.PhaseID].StartTime + node.Predecessor?.Time ?? 0 + entry.TimeSinceActivation` — reuse the same node lookup the editor uses (`tree.Nodes.GetValueOrDefault(entry.StateID)`, delay relative to predecessor time as in `CooldownPlannerColumns.cs:305`).
   - `ValidateParty` check (spec: overlapping same-raidwide party mits): collect every **utility-module** entry across all plans whose option has `Effect > 0` (a party-mit-like buff); any two from *different* classes within 5s of each other yields a **warning** naming both classes and tracks — top logs stagger mits deliberately, so tight overlap usually means the fill-in fights disagree about coverage.
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/ValidatorChecks.cs`:
 ```csharp
@@ -1604,12 +1559,12 @@ static class ValidatorChecks
 }
 ```
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- validator`
 Expected: compile error — `LogPlanValidator` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogPlanValidator.cs`:
 ```csharp
@@ -1713,12 +1668,12 @@ public static class LogPlanValidator
 }
 ```
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- validator`
 Expected: 3 PASS, 0 failed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogPlanValidator.cs Tools/LogPlannerTests
@@ -1741,7 +1696,7 @@ git commit -m "feat: static feasibility validation for generated plans"
   - Envelope: `{"batchId": <long>, "encounter": "<Type.FullName>", "plans": [{"class": "WAR", "guid": "...", "plan": {...}}]}`. `Apply` upserts + selects only entries matching `myClass`; returns `(batchId, null)` when the batch contains no plan for `myClass` (class-mismatch ack), `null` on parse failure.
 - Mirrors `CoordinationPlanSync` (`BossMod/Coordination/CoordinationPlanSync.cs`) — guid carried in the envelope because the converter stores it as the filename.
 
-- [ ] **Step 1: Write failing checks**
+- [x] **Step 1: Write failing checks**
 
 `Tools/LogPlannerTests/Checks/BatchSyncChecks.cs`:
 ```csharp
@@ -1810,12 +1765,12 @@ static class BatchSyncChecks
 ```
 Note `PlanDatabase(dir)` creates the directory; if its ctor requires the parent to exist, `Directory.CreateDirectory` first (check `PlanDatabase.cs:22`).
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- batchsync`
 Expected: compile error — `LogPlanBatchSync` does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `BossMod/LogPlanner/LogPlanBatchSync.cs`:
 ```csharp
@@ -1894,12 +1849,12 @@ public static class LogPlanBatchSync
 ```
 `Serialization.WriteJson`/`BuildSerializationOptions` are the same helpers `CoordinationPlanSync` uses — check their exact namespace/signatures there. `ModifyManifest` signature is `(Type, Class)` per `PlanDatabase.cs:120`.
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests -- batchsync`
 Expected: 4 PASS, 0 failed. Watch for `Plan` deserialization requiring the encounter type registered — the checks use a real registered module type, so `BossModuleRegistry.FindByType` succeeds.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add BossMod/LogPlanner/LogPlanBatchSync.cs Tools/LogPlannerTests
@@ -1927,7 +1882,7 @@ git commit -m "feat: batched cd-plan sync envelope with per-class apply"
   - `MultiboxAltReportSlot` gains `long CdPlanBatchId; byte CdPlanStatus;` with `const byte CdPlanNone = 0, CdPlanApplied = 1, CdPlanClassMismatch = 2, CdPlanError = 3;`
   - `TcpSyncServer : IMultiboxCdPlanSyncWriter`, `TcpSyncClient : IMultiboxCdPlanSyncReader`, `MultiboxCdPlanSyncMMF.Writer/.Reader` implement the same pair.
 
-- [ ] **Step 1: Write failing checks** (what the harness *can* verify: struct budget + type-byte uniqueness)
+- [x] **Step 1: Write failing checks** (what the harness *can* verify: struct budget + type-byte uniqueness)
 
 `Tools/LogPlannerTests/Checks/TransportChecks.cs`:
 ```csharp
@@ -1953,12 +1908,12 @@ static class TransportChecks
 ```
 (If `MultiboxAltReportSlot`/`MultiboxMessageType` are internal, they are in the same assembly — the harness references the DLL, so `public` visibility is required; make the touched types public if they aren't already, matching the existing ones which are public.)
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `dotnet run --project Tools/LogPlannerTests -- transport`
 Expected: compile error — `CdPlanBatchId` / `CdPlanBatch` do not exist.
 
-- [ ] **Step 3: Implement — interfaces + type byte**
+- [x] **Step 3: Implement — interfaces + type byte**
 
 In `BossMod/Multibox/IMultiboxSyncTransport.cs` add after the cmd interfaces (keep existing comment style):
 ```csharp
@@ -1975,7 +1930,7 @@ public interface IMultiboxCdPlanSyncReader : IDisposable
 ```
 and in `MultiboxMessageType`: `public const byte CdPlanBatch = 0x03;`
 
-- [ ] **Step 4: Implement — ack fields**
+- [x] **Step 4: Implement — ack fields**
 
 In `BossMod/Multibox/MultiboxSyncState.cs`, `MultiboxAltReportSlot`: append after `LastSyncSequence` (before the fixed buffers, keeping Pack=1 layout deliberate):
 ```csharp
@@ -1989,11 +1944,11 @@ In `BossMod/Multibox/MultiboxSyncState.cs`, `MultiboxAltReportSlot`: append afte
 ```
 Current slot is 114 B; +9 B → 123 B × 8 = 984 ≤ 1024, so `MultiboxAltReport.TotalSize` stays 1024. Do not reorder existing fields — both sides must run the same build anyway (BuildNumber field exists for that), but keeping prefix-compatibility costs nothing.
 
-- [ ] **Step 5: Implement — MMF channel**
+- [x] **Step 5: Implement — MMF channel**
 
 `BossMod/Multibox/MultiboxCdPlanSyncMMF.cs`: copy `MultiboxPlanSyncMMF.cs` wholesale and adapt — layout `TotalSize = 512 * 1024`, `HeaderSize = 12` (`long seq` + `int len`), MMF name `Global\BossModReborn_CdPlan_{groupName}`, same seq-written-last torn-read protocol, same 2s retry-open, writer seeds `_sequence` from the existing MMF, reader does NOT skip pre-existing content (plan semantics: late joiner gets current batch — copy the *plan* reader, not the cmd reader). Class names `MultiboxCdPlanSyncMMFWriter : IMultiboxCdPlanSyncWriter` / `MultiboxCdPlanSyncMMFReader : IMultiboxCdPlanSyncReader`, methods `WriteCdPlanBatch`/`TryReadCdPlanBatch`.
 
-- [ ] **Step 6: Implement — TCP**
+- [x] **Step 6: Implement — TCP**
 
 `TcpSyncServer.cs`, mirroring the existing plan message plumbing exactly (fields near `_latestPlanMessage`/`_planVersion` at :38-45, sender delivery at :191-200, ClientEntry at :15-20):
 - Add `private string? _latestCdPlanMessage;` + `private long _cdPlanVersion;`
@@ -2005,12 +1960,12 @@ Current slot is 114 B; +9 B → 123 B × 8 = 984 ≤ 1024, so `MultiboxAltReport
 
 Payload budget: a full 8-plan batch is roughly 100–300 KB — under the 512 KB MMF payload and the client's 1 MB typed-frame cap, so no chunking. Both writers must reject oversize payloads with a `Service.Log` error (the MMF pattern already does; add the same guard before TCP framing) — never a silent truncation or a throw on the send path.
 
-- [ ] **Step 7: Build + run checks**
+- [x] **Step 7: Build + run checks**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests`
 Expected: all previous checks still pass + 2 new transport checks PASS, 0 failed, zero build warnings.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add BossMod/Multibox Tools/LogPlannerTests
@@ -2034,7 +1989,7 @@ git commit -m "feat: multibox cd-plan batch channel (0x03) with batch acks"
   - `MultiboxConfig.PreferPlanOverPreset` (bool, default true)
   - Plugin fields `_mboxCdPlanWriter` (main) / `_mboxCdPlanReader` (alt) and alt-side state `_mboxLastCdPlanBatchId` (long) / `_mboxLastCdPlanStatus` (byte), consumed by Task 14's UI via `Plugin` accessors: `public IMultiboxCdPlanSyncWriter? MboxCdPlanWriter => _mboxCdPlanWriter;` and `public ref MultiboxAltReport MboxAltReport` (or reuse however `MultiboxPositionEditor` already reaches `_altReport` — follow that exact pattern).
 
-- [ ] **Step 1: Config option**
+- [x] **Step 1: Config option**
 
 `MultiboxConfig.cs`, after the existing sync toggles:
 ```csharp
@@ -2042,14 +1997,14 @@ git commit -m "feat: multibox cd-plan batch channel (0x03) with batch acks"
 public bool PreferPlanOverPreset = true;
 ```
 
-- [ ] **Step 2: Plan-active accessor**
+- [x] **Step 2: Plan-active accessor**
 
 `RotationModuleManager.cs`, near the `Planner` property:
 ```csharp
 public bool PlannerPlanActive => Planner?.Plan != null;
 ```
 
-- [ ] **Step 3: Preset gate**
+- [x] **Step 3: Preset gate**
 
 `AIBehaviour.cs` line ~114 currently: `autorot.Preset = target.Target != null ? AIPreset : null;`
 Replace with:
@@ -2059,11 +2014,11 @@ autorot.Preset = target.Target != null && !planWins ? AIPreset : null;
 ```
 `Planner` is rebuilt in `RotationModuleManager.Update` regardless of preset (RotationModuleManager.cs:138-144), so this gate flips as soon as a module with a selected plan activates and reverts when the module deactivates — no explicit save/restore needed.
 
-- [ ] **Step 4: Transport init**
+- [x] **Step 4: Transport init**
 
 `Plugin.cs` `InitMultiboxSync()`: add fields `IMultiboxCdPlanSyncWriter? _mboxCdPlanWriter; IMultiboxCdPlanSyncReader? _mboxCdPlanReader; long _mboxLastCdPlanBatchId; byte _mboxLastCdPlanStatus;` next to the existing plan sync fields (:46-72). In each of the four init branches mirror the plan channel: Main+TCP → `_mboxCdPlanWriter = server;` (TcpSyncServer now implements the interface); Main+MMF → `new MultiboxCdPlanSyncMMFWriter(group)`; Alt+TCP → `_mboxCdPlanReader = client;`; Alt+MMF → `new MultiboxCdPlanSyncMMFReader(group)`. Dispose alongside the others.
 
-- [ ] **Step 5: Alt receive + ack**
+- [x] **Step 5: Alt receive + ack**
 
 In `UpdateMultiboxSyncAlt()` (:1007), after the coordination-plan receive block (:1013-1019):
 ```csharp
@@ -2093,16 +2048,16 @@ slot.CdPlanBatchId = _mboxLastCdPlanBatchId;
 slot.CdPlanStatus = _mboxLastCdPlanStatus;
 ```
 
-- [ ] **Step 6: Main-side apply for its own character**
+- [x] **Step 6: Main-side apply for its own character**
 
 No sync needed — Task 14's UI applies the main's own plan directly through `LogPlanBatchSync.Apply(json, db, mainClass)` before pushing. Nothing to add here; just confirm main does NOT also consume the cd-plan channel (main has no reader — correct by construction).
 
-- [ ] **Step 7: Build + full check run**
+- [x] **Step 7: Build + full check run**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests`
 Expected: builds with zero warnings; all checks pass.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add BossMod/Framework/Plugin.cs BossMod/Multibox/MultiboxConfig.cs BossMod/AI/AIBehaviour.cs BossMod/Autorotation/RotationModuleManager.cs
@@ -2123,7 +2078,7 @@ git commit -m "feat: wire cd-plan batch sync into plugin and gate AI preset behi
 
 UI is manual-verification territory (no harness checks); keep ALL non-ImGui logic in the classes already tested. The window is a thin orchestrator with explicit state machine:
 
-- [ ] **Step 1: Implement the window**
+- [x] **Step 1: Implement the window**
 
 `BossMod/LogPlanner/UILogPlannerWindow.cs` (structure; adapt ImGui calls to the codebase's `ImGuiEx`/raw-ImGui idiom as seen in `MultiboxPositionEditor.cs`):
 ```csharp
@@ -2248,7 +2203,7 @@ public sealed class UILogPlannerWindow : UIWindow
 ```
 Implement the `Draw*` bodies fully (tables via `ImGui.BeginTable` following `MultiboxPositionEditor`); they render the state above and nothing else — no logic beyond what's shown. `CreateModuleForConfigPlanning` allocates a throwaway module each Generate; cache the `(sm, tree)` pair per encounter selection.
 
-- [ ] **Step 2: Command wiring**
+- [x] **Step 2: Command wiring**
 
 `Plugin.cs` `OnCommand` switch: add
 ```csharp
@@ -2269,12 +2224,12 @@ private void HandleLogPlanCommand()
 ```
 Match the actual enum/field names in `MultiboxConfig` (`Role`, values per `MultiboxConfig.cs`) and Plugin's alt-report field; detached `UIWindow` construction shows the window (existing pattern at Plugin.cs:352). Also register the subcommand in the `/bmr` help text where the other subcommands are listed.
 
-- [ ] **Step 3: Build + full check run**
+- [x] **Step 3: Build + full check run**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests`
 Expected: zero warnings, all checks pass.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add BossMod/LogPlanner/UILogPlannerWindow.cs BossMod/Framework/Plugin.cs
@@ -2289,12 +2244,12 @@ git commit -m "feat: log cooldown planner window and /bmr logplan command"
 - Modify: `docs/superpowers/plans/2026-07-17-log-driven-cooldown-planning.md` (tick boxes)
 - Create: `BossMod/LogPlanner/README.md`
 
-- [ ] **Step 1: Full build + full harness run**
+- [x] **Step 1: Full build + full harness run**
 
 Run: `dotnet build BossMod/BossModReborn.csproj -c Debug && dotnet run --project Tools/LogPlannerTests`
 Expected: zero warnings, every registered check passes.
 
-- [ ] **Step 2: Write module README**
+- [x] **Step 2: Write module README**
 
 `BossMod/LogPlanner/README.md` — one page: what the feature does, data source + slug conventions, the four-step generation pipeline, the 0x03 batch channel and ack semantics, the preset gate, and the v1.1 upgrade path (FFLogs full-report fetch for whole-party coherence, boss-event landmark anchoring, mit targets). Link the spec.
 
@@ -2305,8 +2260,15 @@ Expected: zero warnings, every registered check passes.
 3. Push → alts log `applied cd-plan batch`; ack table shows all applied; alts' `PlanDatabase` dirs contain the guid files; plan selected in each alt's rotation UI.
 4. Pull the boss on alts with AI + preset active: preset suspends (rotation still runs from the plan's standard module), mits/pots fire at planned times; wipe → preset resumes.
 5. Re-push after editing → same guids overwrite, no duplicates.
+6. potion-option-fires check
+7. hold-detection-on-real-registry check
+8. utility-module breadth check
+9. edit-then-push round trip
+10. mixed-build guard
+11. MMF stale-batch pickup
+12. oversize sanity
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add BossMod/LogPlanner/README.md docs/superpowers/plans/2026-07-17-log-driven-cooldown-planning.md

@@ -6,7 +6,9 @@ using System.Threading;
 namespace BossMod;
 
 // Alt client TCP reader: connects to main's TCP server and receives MultiboxSyncState
-sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter, IMultiboxPlanSyncReader, IMultiboxCmdSyncReader
+sealed class TcpSyncClient :
+    IMultiboxSyncReader, IMultiboxAltReportWriter, IMultiboxPlanSyncReader, IMultiboxCmdSyncReader,
+    IMultiboxCdPlanSyncReader
 {
     private readonly string _address;
     private readonly int _port;
@@ -23,6 +25,7 @@ sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter, IMul
     private bool _hasReport;
     private string? _pendingPlanJson; // latest-wins, drained by TryRead(out string)
     private string? _pendingCmd; // latest-wins, drained by TryReadCommand
+    private string? _pendingCdPlanJson; // latest-wins, drained by TryReadCdPlanBatch
 
     public TcpSyncClient(string address, int port)
     {
@@ -72,6 +75,16 @@ sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter, IMul
             _pendingCmd = null;
         }
         return command.Length != 0;
+    }
+
+    public bool TryReadCdPlanBatch(out string batchJson)
+    {
+        lock (_stateLock)
+        {
+            batchJson = _pendingCdPlanJson ?? "";
+            _pendingCdPlanJson = null;
+        }
+        return batchJson.Length != 0;
     }
 
     public void Write(ref MultiboxAltReportSlot slot, int slotIndex)
@@ -164,6 +177,14 @@ sealed class TcpSyncClient : IMultiboxSyncReader, IMultiboxAltReportWriter, IMul
                                 var command = Encoding.UTF8.GetString(payloadBuf, 1, (int)payloadLen - 1);
                                 lock (_stateLock)
                                     _pendingCmd = command;
+                                break;
+                            }
+                            case MultiboxMessageType.CdPlanBatch:
+                            {
+                                var json = Encoding.UTF8.GetString(
+                                    payloadBuf, 1, (int)payloadLen - 1);
+                                lock (_stateLock)
+                                    _pendingCdPlanJson = json;
                                 break;
                             }
                         }

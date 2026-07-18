@@ -10,13 +10,16 @@ namespace BossMod;
 // wakes a background sender thread, which handles all blocking socket I/O off the UI thread.
 // Latest-wins semantics — if the sender is slower than the producer, intermediate frames are
 // dropped (safe for state sync since only the newest frame matters).
-sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMultiboxPlanSyncWriter, IMultiboxCmdSyncWriter
+sealed class TcpSyncServer :
+    IMultiboxSyncWriter, IMultiboxAltReportReader, IMultiboxPlanSyncWriter, IMultiboxCmdSyncWriter,
+    IMultiboxCdPlanSyncWriter
 {
     private sealed class ClientEntry(TcpClient client, long cmdVersion)
     {
         public readonly TcpClient Client = client;
         public long SentPlanVersion; // last plan version delivered to this client (0 = none)
         public long SentCmdVersion = cmdVersion; // starts at current version: late joiners never replay old commands
+        public long SentCdPlanVersion; // last cd-plan version delivered (0 = none == late joiner)
     }
 
     private readonly TcpListener _listener;
@@ -43,6 +46,11 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMul
     // client, but unlike the plan it is never delivered to clients that connect after it was sent.
     private byte[]? _latestCmdMessage;
     private long _cmdVersion;
+    // Latest cd-plan batch message (same framing as the plan message). Versioned so the sender
+    // delivers it once per client, including clients that connect later (late joiners get the
+    // current batch, same semantics as the coordination plan).
+    private byte[]? _latestCdPlanMessage;
+    private long _cdPlanVersion;
 
     public event Action<TcpClient>? OnClientConnected;
 
@@ -128,6 +136,37 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMul
         _latestReady.Set();
     }
 
+    // Called from the main (UI) thread when a cd-plan batch should be pushed to alts.
+    public bool WriteCdPlanBatch(string batchJson)
+    {
+        // Same padding guard as plans: a payload of exactly MultiboxSyncState.TotalSize bytes
+        // would be parsed by the client as a legacy raw state frame.
+        if (1 + Encoding.UTF8.GetByteCount(batchJson) == MultiboxSyncState.TotalSize)
+            batchJson += " ";
+
+        var payload = Encoding.UTF8.GetBytes(batchJson);
+        const int maxClientFrame = 1024 * 1024; // client rejects/misparses typed frames above this
+        if (5 + payload.Length > maxClientFrame)
+        {
+            Service.Log($"[MultiboxSync] CD-plan batch too large to broadcast " +
+                $"({payload.Length} bytes, max {maxClientFrame - 5})");
+            return false;
+        }
+
+        var message = new byte[4 + 1 + payload.Length];
+        BitConverter.TryWriteBytes(message.AsSpan(0, 4), (uint)(1 + payload.Length));
+        message[4] = MultiboxMessageType.CdPlanBatch;
+        payload.CopyTo(message.AsSpan(5));
+
+        lock (_latestLock)
+        {
+            _latestCdPlanMessage = message;
+            ++_cdPlanVersion;
+        }
+        _latestReady.Set();
+        return true;
+    }
+
     private void SenderLoop()
     {
         while (!_cts.IsCancellationRequested)
@@ -161,6 +200,8 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMul
             long planVersion;
             byte[]? cmdMessage;
             long cmdVersion;
+            byte[]? cdPlanMessage;
+            long cdPlanVersion;
             lock (_latestLock)
             {
                 sendState = _latestDirty;
@@ -173,9 +214,11 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMul
                 planVersion = _planVersion;
                 cmdMessage = _latestCmdMessage;
                 cmdVersion = _cmdVersion;
+                cdPlanMessage = _latestCdPlanMessage;
+                cdPlanVersion = _cdPlanVersion;
                 _latestReady.Reset();
             }
-            if (!sendState && planMessage == null && cmdMessage == null)
+            if (!sendState && planMessage == null && cmdMessage == null && cdPlanMessage == null)
                 continue;
 
             lock (_clients)
@@ -197,6 +240,11 @@ sealed class TcpSyncServer : IMultiboxSyncWriter, IMultiboxAltReportReader, IMul
                         {
                             stream.Write(cmdMessage);
                             entry.SentCmdVersion = cmdVersion;
+                        }
+                        if (cdPlanMessage != null && entry.SentCdPlanVersion != cdPlanVersion)
+                        {
+                            stream.Write(cdPlanMessage);
+                            entry.SentCdPlanVersion = cdPlanVersion;
                         }
                         // Non-blocking read of alt reports from this client
                         ReadAltReport(entry.Client);
