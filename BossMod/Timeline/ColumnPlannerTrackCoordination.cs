@@ -10,6 +10,10 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
 {
     public readonly CoordinationLane Lane = lane;
 
+    // fixed cyan tint (not user-configurable, unlike the palette in ColorConfig) so learned entries
+    // are visually distinct from any hand-authored directive color at a glance
+    private static readonly Color LearnedColor = new(0x80ffcc66);
+
     protected override StrategyValue GetDefaultValue() => Lane switch
     {
         CoordinationLane.Movement => new CoordinationValue() { Option = CoordinationDirective.GoTo },
@@ -23,17 +27,19 @@ public sealed class ColumnPlannerTrackCoordination(Timeline timeline, StateMachi
     {
         if (e.Value is CoordinationValue v)
         {
-            e.Window.Color = v.Option switch
-            {
-                CoordinationDirective.GoTo => Timeline.Colors.PlannerWindow[0],
-                CoordinationDirective.Drop => Timeline.Colors.PlannerWindow[1 % Timeline.Colors.PlannerWindow.Length],
-                CoordinationDirective.KnockbackSpot => Timeline.Colors.PlannerWindow[2 % Timeline.Colors.PlannerWindow.Length],
-                CoordinationDirective.KeepIn => Timeline.Colors.PlannerWindow[3 % Timeline.Colors.PlannerWindow.Length],
-                CoordinationDirective.KeepOut => Timeline.Colors.PlannerWindow[4 % Timeline.Colors.PlannerWindow.Length],
-                CoordinationDirective.HoldAt => Timeline.Colors.PlannerWindow[5 % Timeline.Colors.PlannerWindow.Length],
-                CoordinationDirective.DiveEnd => Timeline.Colors.PlannerWindow[6 % Timeline.Colors.PlannerWindow.Length],
-                _ => Timeline.Colors.PlannerFallback
-            };
+            e.Window.Color = v.IsLearned
+                ? LearnedColor // distinct cyan tint marks machine-authored entries at a glance
+                : v.Option switch
+                {
+                    CoordinationDirective.GoTo => Timeline.Colors.PlannerWindow[0],
+                    CoordinationDirective.Drop => Timeline.Colors.PlannerWindow[1 % Timeline.Colors.PlannerWindow.Length],
+                    CoordinationDirective.KnockbackSpot => Timeline.Colors.PlannerWindow[2 % Timeline.Colors.PlannerWindow.Length],
+                    CoordinationDirective.KeepIn => Timeline.Colors.PlannerWindow[3 % Timeline.Colors.PlannerWindow.Length],
+                    CoordinationDirective.KeepOut => Timeline.Colors.PlannerWindow[4 % Timeline.Colors.PlannerWindow.Length],
+                    CoordinationDirective.HoldAt => Timeline.Colors.PlannerWindow[5 % Timeline.Colors.PlannerWindow.Length],
+                    CoordinationDirective.DiveEnd => Timeline.Colors.PlannerWindow[6 % Timeline.Colors.PlannerWindow.Length],
+                    _ => Timeline.Colors.PlannerFallback
+                };
             e.EffectLength = 0;
             e.CooldownLength = 0;
         }

@@ -11,7 +11,12 @@ public static class CoordinationManager
     // the module the live game is running right now; replay windows draw other module instances,
     // and world-space (3D) overlay markers are only meaningful for the live one
     public static BossModule? LiveModule { get; private set; }
-    private static CoordinationPlanExecution? _exec;
+    // per-module cache (not a single slot): the arena overlay can ask for a replay window's
+    // module while the live module is also being queried the same frame, and a single shared
+    // slot would thrash between them. Pruned back to the live module's entry once it grows past
+    // a handful of entries, so replay-window churn cannot grow this unbounded.
+    private static readonly Dictionary<BossModule, CoordinationPlanExecution> _execCache = [];
+    private const int MaxCachedExecutions = 4;
 
     public static void Initialize(string rootPath)
     {
@@ -23,6 +28,11 @@ public static class CoordinationManager
         {
             Service.Log($"[Coordination] failed to initialize plan database at '{rootPath}': {e}");
         }
+
+        // effective-assignment integration: the resolver asks us for the live remap; registering a
+        // delegate (instead of the resolver referencing Coordination) keeps the dependency one-way
+        EffectiveAssignments.RemapProvider = static m =>
+            Service.Config.Get<CoordinationConfig>().Enabled && GetExecution(m) is { } exec ? exec.ActiveRemap() : RolePermutation.Identity;
     }
 
     public static CoordinationPlan? SelectedPlan(Type encounter)
@@ -31,18 +41,36 @@ public static class CoordinationManager
         return list != null && list.SelectedIndex >= 0 && list.SelectedIndex < list.Plans.Count ? list.Plans[list.SelectedIndex] : null;
     }
 
-    // cached execution for (module, selected plan); rebuilt when either changes. Also used by the arena overlay.
+    // cached execution for (module, selected plan); rebuilt when the module's plan changes. Also
+    // used by the arena overlay, which can query a different (replay-window) module than the live
+    // one in the same frame - a module with no selected plan just loses its own cache entry and
+    // never disturbs any other module's.
     public static CoordinationPlanExecution? GetExecution(BossModule module)
     {
         var plan = SelectedPlan(module.GetType());
         if (plan == null)
         {
-            _exec = null;
+            _execCache.Remove(module);
             return null;
         }
-        if (_exec == null || _exec.Module != module || _exec.Plan != plan)
-            _exec = new(module, plan);
-        return _exec;
+        if (!_execCache.TryGetValue(module, out var existing) || existing.Plan != plan)
+        {
+            existing = new(module, plan);
+            _execCache[module] = existing;
+            PruneExecCache();
+        }
+        return existing;
+    }
+
+    // keeps the cache from growing unbounded across replay/UIDev module churn: once it exceeds
+    // MaxCachedExecutions, drop everything but the current LiveModule's entry (if any)
+    private static void PruneExecCache()
+    {
+        if (_execCache.Count <= MaxCachedExecutions)
+            return;
+        foreach (var m in _execCache.Keys.ToList())
+            if (m != LiveModule)
+                _execCache.Remove(m);
     }
 
     // called once per frame after boss module components have populated hints
@@ -59,7 +87,10 @@ public static class CoordinationManager
         var config = Service.Config.Get<CoordinationConfig>();
         if (module == null || !config.Enabled)
         {
-            _exec = null;
+            // no active module - safe point to reclaim the whole cache rather than wait for it to
+            // grow past MaxCachedExecutions on replay/UIDev churn
+            if (module == null)
+                _execCache.Clear();
             return null;
         }
 
@@ -67,7 +98,7 @@ public static class CoordinationManager
         if (exec == null)
             return null;
 
-        var roles = Service.Config.Get<PartyRolesConfig>().AssignmentsPerSlotPartial(module.Raid);
+        var roles = EffectiveAssignments.PerSlotPartial(module.Raid, module);
         if (roles.Length == 0)
             return null; // roles unassigned/duplicated; the arena overlay surfaces this
 
@@ -185,7 +216,7 @@ public static class CoordinationManager
         if (actingSlot < 0)
         {
             // boss target is not a party member (pre-pull, downtime, NPC/pet target): the assigned MT pre-positions
-            var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignmentPartial(module.Raid);
+            var spa = EffectiveAssignments.SlotsPerAssignmentPartial(module.Raid, module);
             actingSlot = spa.Length > 0 ? spa[(int)PartyRolesConfig.Assignment.MT] : -1;
         }
         if (actingSlot < 0)

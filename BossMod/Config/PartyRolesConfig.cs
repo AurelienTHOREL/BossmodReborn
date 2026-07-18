@@ -426,6 +426,56 @@ public class PartyRolesConfig : ConfigNode
         }
     }
 
+    // shared 10-column role radio grid (8 roles + unassigned + name). get returns the value to
+    // display; set applies a selection, where Unassigned means "clear" (global page: remove
+    // assignment; per-fight page: remove override = inherit). isOverridden != null draws a '*'
+    // marker after overridden players' names. Returns true if anything changed (caller fires Modified).
+    internal static bool DrawAssignmentsGrid(string id, WorldState ws,
+        Func<ulong, Assignment> get, Action<ulong, Assignment> set, Func<ulong, bool>? isOverridden = null)
+    {
+        var changed = false;
+        using var table = ImRaii.Table(id, 10, ImGuiTableFlags.SizingFixedFit);
+        if (!table)
+            return false;
+
+        foreach (var r in typeof(Assignment).GetEnumValues())
+        {
+            ImGui.TableSetupColumn(r.ToString(), ImGuiTableColumnFlags.None, 25);
+        }
+
+        ImGui.TableSetupColumn("Name");
+        ImGui.TableHeadersRow();
+
+        List<(ulong cid, string name, char role, Assignment assignment)> party = [];
+        for (var i = 0; i < PartyState.MaxPartySize; ++i)
+        {
+            ref var m = ref ws.Party.Members[i];
+            if (m.IsValid())
+            {
+                party.Add((m.ContentId, m.Name, ws.Party[i]?.Role.ToString()[0] ?? '?', get(m.ContentId)));
+            }
+        }
+
+        party.Sort(static (a, b) => a.role.CompareTo(b.role));
+        foreach (var (contentID, name, classRole, assignment) in party)
+        {
+            ImGui.TableNextRow();
+            foreach (var r in (Assignment[])typeof(Assignment).GetEnumValues())
+            {
+                ImGui.TableNextColumn();
+                if (ImGui.RadioButton($"###{id}{contentID:X}:{r}", assignment == r))
+                {
+                    set(contentID, r);
+                    changed = true;
+                }
+            }
+            ImGui.TableNextColumn();
+            var marker = isOverridden != null && isOverridden(contentID) ? " *" : "";
+            ImGui.TextUnformatted($"({classRole}) {name}{marker}");
+        }
+        return changed;
+    }
+
     public override void DrawCustom(UITree tree, WorldState ws)
     {
         if (ImGui.Button("Auto-Assign Roles"))
@@ -443,53 +493,11 @@ public class PartyRolesConfig : ConfigNode
             DrawTankPriority("ot", OffTankPriority);
         }
 
-        using (var table = ImRaii.Table("tab2", 10, ImGuiTableFlags.SizingFixedFit))
+        if (DrawAssignmentsGrid("tab2", ws,
+            get: cid => this[cid],
+            set: (cid, r) => { if (r != Assignment.Unassigned) Assignments[cid] = r; else Assignments.Remove(cid); }))
         {
-            if (table)
-            {
-                foreach (var r in typeof(Assignment).GetEnumValues())
-                {
-                    ImGui.TableSetupColumn(r.ToString(), ImGuiTableColumnFlags.None, 25);
-                }
-
-                ImGui.TableSetupColumn("Name");
-                ImGui.TableHeadersRow();
-
-                List<(ulong cid, string name, char role, Assignment assignment)> party = [];
-                for (var i = 0; i < PartyState.MaxPartySize; ++i)
-                {
-                    ref var m = ref ws.Party.Members[i];
-                    if (m.IsValid())
-                    {
-                        party.Add((m.ContentId, m.Name, ws.Party[i]?.Role.ToString()[0] ?? '?', this[m.ContentId]));
-                    }
-                }
-
-                party.Sort(static (a, b) => a.role.CompareTo(b.role));
-                foreach (var (contentID, name, classRole, assignment) in party)
-                {
-                    ImGui.TableNextRow();
-                    foreach (var r in (Assignment[])typeof(Assignment).GetEnumValues())
-                    {
-                        ImGui.TableNextColumn();
-                        if (ImGui.RadioButton($"###{contentID:X}:{r}", assignment == r))
-                        {
-                            if (r != Assignment.Unassigned)
-                            {
-                                Assignments[contentID] = r;
-                            }
-                            else
-                            {
-                                Assignments.Remove(contentID);
-                            }
-
-                            Modified.Fire();
-                        }
-                    }
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted($"({classRole}) {name}");
-                }
-            }
+            Modified.Fire();
         }
 
         if (AssignmentsPerSlot(ws.Party).Length == 0)

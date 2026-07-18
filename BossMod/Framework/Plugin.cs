@@ -30,6 +30,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private WorldState _ws = null!;
     private AIHints _hints = null!;
     private BossModuleManager _bossmod = null!;
+    private Coordination.Learning.PullObserver _pullObserver = null!;
     private FightTimeline.FightTimelineRecorder _fightTimeline = null!;
     private ZoneModuleManager _zonemod = null!;
     private AIHintsBuilder _hintsBuilder = null!;
@@ -73,11 +74,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private bool _mboxTpClickPrevLmb;
     private bool _mboxTpClickPrevRmb;
     private bool _mboxTpClickLoggedArm;
+    // last time a fresh mbox state frame was successfully read; backs the alt-snapshot staleness
+    // grace below (a stalled poll isn't proof the main died - see UpdateMultiboxSyncAlt)
+    private DateTime _mboxLastFreshState;
     // After a click-TP fires, schedule a follow-up "TP-to-main" pulse N frames later, using
     // main's settled (post-terrain-snap) position. Corrects for height/snap drift between the
     // click target and where main actually ends up.
     private int _mboxTpFollowupFramesLeft;
     private const int MboxTpFollowupDelayFrames = 2;
+    private DateTime _mboxModuleMismatchSince;
     private PartyRolesManager _partyRoles = null!;
     private TimeSpan _prevUpdateTime;
     private DateTime _throttleJump;
@@ -156,6 +161,24 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _rsr = new(_dalamud);
         _hints = new();
         _bossmod = new(_ws);
+        // deliberately NOT phase-gated (unlike AIHintsBuilder's activeModule local): gating this
+        // pre-pull hid the per-fight override from module-less consumers and the multibox
+        // broadcast while module-full consumers already applied it, so clients diverged pre-pull
+        Assignments.EffectiveAssignments.ActiveModuleProvider = () => _bossmod.ActiveModule;
+        _pullObserver = new(_ws, _bossmod);
+        // main thread only (fired from PullObserver.Update, polled in DrawUI): surface a toast +
+        // log lines so the user sees what learning did without opening the editor. Deliberately NO
+        // explicit sync push here: the learned patch lands via CoordinationPlanDatabase.TryModifyPlan,
+        // which fires PlanModified, and the multibox auto-push subscription (InitMultiboxSync ->
+        // SendCoordinationPlanToAlts) already forwards it to alts, gated by
+        // _mboxConfig.SyncCoordinationPlans - a second write here would duplicate the push when
+        // the toggle is on and bypass the user's setting when it's off.
+        _pullObserver.PatchApplied += (_, report) =>
+        {
+            Service.ChatGui.Print($"[BMR] Learned: {report.NewEntries} new, {report.Refined} refined, {report.Warnings} warnings, {report.Observing} observing");
+            foreach (var msg in report.Messages)
+                Service.Log($"[Learning] {msg}");
+        };
         _fightTimeline = new(_ws, _bossmod);
         _zonemod = new(_ws);
         _hintsBuilder = new(_ws, _bossmod, _zonemod, _rsr);
@@ -226,6 +249,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _mboxPlanListSub?.Dispose();
         _mboxWriter?.Dispose();
         _mboxReader?.Dispose();
+        // plugin unload tears down the alt session (if any) — never leave a role snapshot behind
+        Assignments.EffectiveAssignments.ClearAltSnapshot();
         if (_mboxAltReportReader is IDisposable altReader && altReader != _mboxWriter as IDisposable)
             altReader.Dispose();
         if (_mboxAltReportWriter is IDisposable altWriter && altWriter != _mboxReader as IDisposable)
@@ -254,6 +279,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _hintsBuilder.Dispose();
         _zonemod.Dispose();
         _fightTimeline.Dispose();
+        _pullObserver.Dispose();
         _bossmod.Dispose();
         CommandManager.RemoveHandler("/bmr");
         GarbageCollection();
@@ -463,6 +489,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _bossmod.Update();
         _zonemod.ActiveModule?.Update();
         _hintsBuilder.Update(_hints, PartyState.PlayerSlot, moveImminent);
+        _pullObserver.Update();
         Coordination.CoordinationManager.Apply(_bossmod.ActiveModule, _hints, _amex);
         _amex.QueueManualActions();
         _rotation.Update(_amex.AnimationLockDelayEstimate, _movementOverride.IsMoving(), Service.Condition[ConditionFlag.DutyRecorderPlayback]);
@@ -1056,7 +1083,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private void UpdateMultiboxSyncAlt()
     {
         if (_mboxConfig.Role != MultiboxRole.Alt || _mboxReader == null)
+        {
+            // not (or no longer) an active alt session — never let a role snapshot from a
+            // previous session/role outlive it
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
 
         // plan sync is independent of the per-frame state stream — consume it before the stale-frame early-out
         if (_mboxConfig.SyncCoordinationPlans && _mboxPlanReader?.TryRead(out var planJson) == true)
@@ -1110,7 +1142,35 @@ public sealed class Plugin : IAsyncDalamudPlugin
             ExecuteTextCommand(altCommand);
 
         if (!_mboxReader.TryRead(out var state))
+        {
+            // no new frame this tick - happens on every poll where the writer's FrameSequence
+            // hasn't advanced yet, not just on a stalled/crashed main, so treat it as a stale poll
+            // rather than proof the main is gone. Only clear the snapshot once nothing fresh has
+            // arrived for a while (2s grace, matching the existing StateId resync grace) - an
+            // immediate clear here caused per-frame role oscillation when the alt polls faster
+            // than the main writes.
+            if (DateTime.Now - _mboxLastFreshState > TimeSpan.FromSeconds(2))
+                Assignments.EffectiveAssignments.ClearAltSnapshot();
             return;
+        }
+        _mboxLastFreshState = DateTime.Now;
+
+        if (state.EffectiveRolesValid == 1)
+        {
+            Span<(ulong ContentId, PartyRolesConfig.Assignment Role)> entries = stackalloc (ulong, PartyRolesConfig.Assignment)[MultiboxSyncState.MaxSlots];
+            var n = 0;
+            for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            {
+                ref var sd = ref state.Slot(i);
+                if (sd.ContentId != 0)
+                    entries[n++] = ((ulong)sd.ContentId, state.GetEffectiveRole(i));
+            }
+            Assignments.EffectiveAssignments.SetAltSnapshot(entries[..n]);
+        }
+        else
+        {
+            Assignments.EffectiveAssignments.ClearAltSnapshot();
+        }
 
         var player = _rotation.Player;
         if (player == null)
@@ -1238,7 +1298,40 @@ public sealed class Plugin : IAsyncDalamudPlugin
             _mboxAltReportWriter.Write(ref report, mySlot);
         }
 
+        SyncModuleStateFromMain(in state);
+
         _mboxPositionalTp.Update(in state, clickTpHandledThisFrame);
+    }
+
+    // DiveEnd invuln / packet loss can make this client miss the events that drive boss module state
+    // transitions, leaving the local module stuck while the fight moves on. Main broadcasts its state
+    // machine position every frame - on persistent disagreement, force-jump to main's state.
+    private void SyncModuleStateFromMain(in MultiboxSyncState state)
+    {
+        const float mismatchGraceSeconds = 2f; // normal transition skew between clients is well below this
+
+        var module = _bossmod.ActiveModule;
+        if (module == null || state.StateId == 0 || state.TerritoryId != _ws.CurrentZone || module.StateMachine.ActiveState?.ID == state.StateId)
+        {
+            _mboxModuleMismatchSince = default;
+            return;
+        }
+
+        var now = _ws.CurrentTime;
+        if (_mboxModuleMismatchSince == default)
+        {
+            _mboxModuleMismatchSince = now;
+            return;
+        }
+        if ((now - _mboxModuleMismatchSince).TotalSeconds < mismatchGraceSeconds)
+            return;
+
+        _mboxModuleMismatchSince = default;
+        var localState = module.StateMachine.ActiveState?.ID ?? 0;
+        if (module.StateMachine.JumpToState(state.PhaseIndex, state.StateId, state.StateTime, now))
+            Service.Log($"[MultiboxSync] Module state resync: {localState:X} -> phase {state.PhaseIndex} state {state.StateId:X} t={state.StateTime:f2}");
+        else
+            Service.Log($"[MultiboxSync] Module state resync failed: state {state.StateId:X} not found in phase {state.PhaseIndex}");
     }
 
     private unsafe void UpdateMultiboxSync()
@@ -1300,6 +1393,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
             slot.Assignment = (byte)_mboxPrc[member.ContentId];
             slot.Flags = 0;
         }
+
+        var effectiveRoles = Assignments.EffectiveAssignments.PerSlotPartial(_ws.Party);
+        _mboxState.EffectiveRolesValid = (byte)(effectiveRoles.Length != 0 ? 1 : 0);
+        for (var i = 0; i < MultiboxSyncState.MaxSlots; ++i)
+            _mboxState.SetEffectiveRole(i, effectiveRoles.Length != 0 ? effectiveRoles[i] : PartyRolesConfig.Assignment.Unassigned);
 
         if (_mboxConfig.SyncPositionOverrides)
             _mboxPosEditor.WritePositionsToState(ref _mboxState, _ws.Party, _mboxPrc);

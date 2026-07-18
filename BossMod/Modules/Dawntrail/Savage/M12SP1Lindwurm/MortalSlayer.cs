@@ -7,7 +7,6 @@ namespace BossMod.Dawntrail.Savage.M12SLindwurm;
 sealed class MortalSlayer(BossModule module) : Components.GenericAOEs(module)
 {
     private static readonly AOEShapeCircle _shape = new(6f);
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly List<AOEInstance> _aoes = [];
     private record struct OrbInfo(Actor Orb, bool IsPurple, bool IsLeft, int WaveIndex, DateTime SpawnTime, bool Baited);
     private readonly List<OrbInfo> _allOrbs = [];
@@ -159,7 +158,7 @@ sealed class MortalSlayer(BossModule module) : Components.GenericAOEs(module)
 
     private (bool isDPS, bool isHealer, bool isTank) GetRoleInfo(int slot, Actor actor)
     {
-        var assignment = _partyConfig[Raid.Members[slot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[slot].ContentId);
         var isDPS = assignment is PartyRolesConfig.Assignment.M1 or PartyRolesConfig.Assignment.M2
                                 or PartyRolesConfig.Assignment.R1 or PartyRolesConfig.Assignment.R2;
         var isHealer = assignment is PartyRolesConfig.Assignment.H1 or PartyRolesConfig.Assignment.H2;

@@ -20,6 +20,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
     private readonly ColumnPlannerTrackCoordination[] _colsConstraint = new ColumnPlannerTrackCoordination[CoordinationPlan.NumRoles];
     private readonly ColumnPlannerTrackCoordination _colUtility;
     private readonly ColumnPlannerTrackCoordination _colBoss;
+    private readonly ColumnPlannerTrackRoleRemap _colRemap;
     private readonly float _trackWidth = 50f * ImGuiHelpers.GlobalScale;
 
     public CoordinationPlannerColumns(CoordinationPlan plan, Timeline timeline, StateMachineTree tree, List<int> phaseBranches) : base(timeline)
@@ -54,7 +55,10 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         _colBoss = Add(new ColumnPlannerTrackCoordination(timeline, tree, phaseBranches, "Boss", CoordinationLane.Boss, moduleInfo));
         _colBoss.Width = _trackWidth;
         _colBoss.NotifyModified = OnBossModified;
-        // no StampRoles on the utility/boss lanes: they are shared, copying to role lanes makes no sense
+        // no StampRoles on the utility/boss/remap lanes: they are shared, copying to role lanes makes no sense
+        _colRemap = Add(new ColumnPlannerTrackRoleRemap(timeline, tree, phaseBranches, "Remap"));
+        _colRemap.Width = _trackWidth;
+        _colRemap.NotifyModified = OnRemapModified;
         SyncCreateImport();
     }
 
@@ -98,6 +102,10 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
                 var bv = _colBoss.Width > 0;
                 if (ImGui.Checkbox("Boss", ref bv))
                     _colBoss.Width = bv ? _trackWidth : 0;
+                ImGui.SameLine();
+                var rv2 = _colRemap.Width > 0;
+                if (ImGui.Checkbox("Role remap", ref rv2))
+                    _colRemap.Width = rv2 ? _trackWidth : 0;
             }
         }
     }
@@ -124,6 +132,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
                 col.UpdateAllElements();
             _colUtility.UpdateAllElements();
             _colBoss.UpdateAllElements();
+            _colRemap.UpdateAllElements();
             Modified = true;
             ++ModCount;
         }
@@ -179,9 +188,10 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         }
         SyncLane(Plan.Utility, _colUtility);
         SyncLane(Plan.BossLane, _colBoss);
+        SyncLane(Plan.RoleRemap, _colRemap);
     }
 
-    private void SyncLane(List<Plan.Entry> laneEntries, ColumnPlannerTrackCoordination col)
+    private void SyncLane(List<Plan.Entry> laneEntries, ColumnPlannerTrack col)
     {
         // snapshot first: RemoveElement fires NotifyModified, which rewrites the lane from
         // the shrinking element list and would otherwise clear the freshly imported entries
@@ -245,5 +255,14 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         Plan.Utility.Clear();
         foreach (var e in _colUtility.Elements)
             Plan.Utility.Add(new(e.Value) { StateID = e.Window.AttachNode.State.ID, TimeSinceActivation = e.Window.Delay, WindowLength = e.WindowLength, Disabled = e.Disabled });
+    }
+
+    private void OnRemapModified()
+    {
+        Modified = true;
+        ++ModCount;
+        Plan.RoleRemap.Clear();
+        foreach (var e in _colRemap.Elements)
+            Plan.RoleRemap.Add(new(e.Value) { StateID = e.Window.AttachNode.State.ID, TimeSinceActivation = e.Window.Delay, WindowLength = e.WindowLength, Disabled = e.Disabled });
     }
 }

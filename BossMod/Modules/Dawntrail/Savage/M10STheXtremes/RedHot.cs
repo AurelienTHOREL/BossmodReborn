@@ -122,7 +122,6 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
 {
     private readonly DebuffTracker _debuff = module.FindComponent<DebuffTracker>()!;
     private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
-    private readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public enum State { None, Snaking, DeepVarial, SplitArena }
     public State CurrentState = State.None;
@@ -168,7 +167,7 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
                 return;
         }
 
-        var assignment = _partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         if (assignment == PartyRolesConfig.Assignment.Unassigned)
             return;
 

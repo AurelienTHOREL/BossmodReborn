@@ -9,7 +9,6 @@ sealed class WolvesReignConeCircle(BossModule module) : Components.GenericAOEs(m
     private bool isCone;
 
     private static readonly M08SHowlingBladeConfig _config = Service.Config.Get<M08SHowlingBladeConfig>();
-    private static readonly PartyRolesConfig _party = Service.Config.Get<PartyRolesConfig>();
 
     public override ReadOnlySpan<AOEInstance> ActiveAOEs(int slot, Actor actor) => _aoe;
 
@@ -72,7 +71,7 @@ sealed class WolvesReignConeCircle(BossModule module) : Components.GenericAOEs(m
         if (jumpLoc == default && _config.ReignHints == M08SHowlingBladeConfig.ReignStrategy.Disabled)
             return [];
 
-        var assignment = _party[WorldState.Party.Members[slot].ContentId];
+        var assignment = EffectiveAssignment(WorldState.Party.Members[slot].ContentId);
         var lp = GetLightparty(assignment, _config.ReignHints);
 
         var isTank = actor.Role == Role.Tank || assignment is PartyRolesConfig.Assignment.MT or PartyRolesConfig.Assignment.OT;

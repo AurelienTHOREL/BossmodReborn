@@ -34,7 +34,6 @@ sealed class AetherlettingCone : Components.SimpleAOEs
 sealed class AetherlettingPuddle(BossModule module) : Components.SpreadFromCastTargets(module, (uint)AID.AetherlettingPuddle, 6f)
 {
     private static readonly M09SVampFataleConfig _config = Service.Config.Get<M09SVampFataleConfig>();
-    private static readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
     // CW -> R2 H2 M2 OT M1 H1 R1 MT starting N
     private readonly WPos[] _hectorPos =
     [
@@ -159,10 +158,10 @@ sealed class AetherlettingPuddle(BossModule module) : Components.SpreadFromCastT
 
     private WPos GetBaitPosition(int pcSlot)
     {
-        if (_partyConfig.SlotsPerAssignment(Raid).Length == 0)
+        if (EffectiveSlotsPerAssignment().Length == 0)
             return default;
 
-        var assignment = _partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         var index = assignment switch
         {
             PartyRolesConfig.Assignment.MT => 4,

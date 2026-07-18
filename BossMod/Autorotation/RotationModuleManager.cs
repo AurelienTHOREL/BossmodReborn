@@ -172,7 +172,7 @@ public sealed class RotationModuleManager : IDisposable
     public Actor? ResolveTargetOverride(StrategyTarget strategy, int param) => strategy switch
     {
         StrategyTarget.Self => Player,
-        StrategyTarget.PartyByAssignment => _prc.SlotsPerAssignment(WorldState.Party) is var spa && param < spa.Length ? WorldState.Party[spa[param]] : null,
+        StrategyTarget.PartyByAssignment => Assignments.EffectiveAssignments.SlotsPerAssignment(WorldState.Party) is var spa && param < spa.Length ? WorldState.Party[spa[param]] : null,
         StrategyTarget.PartyWithLowestHP => LowestHPPartyMember((StrategyPartyFiltering)param),
         StrategyTarget.EnemyWithHighestPriority => HighestRatedPriorityTarget((StrategyEnemySelection)param),
         StrategyTarget.EnemyByOID => Player != null && (uint)param is var oid && oid != 0 ? Hints.PotentialTargets.Where(e => e.Actor.OID == oid).MinBy(e => (e.Actor.Position - Player.Position).LengthSq())?.Actor : null,

@@ -16,6 +16,7 @@ public static class CoordinationValidator
         }
         ValidateBossLane(res, plan.BossLane, ws);
         ValidateUtilityLane(res, plan.Utility);
+        ValidateRemapLane(res, plan.RoleRemap);
         ValidateCrossLaneConflicts(res, plan);
         return res;
     }
@@ -182,6 +183,31 @@ public static class CoordinationValidator
 
         if (anyEnabled && !Service.Config.Get<CoordinationConfig>().EnableDiveEnd)
             res.Add("Plan has DiveEnd entries, but the DiveEnd invuln lane is disabled in the coordination config");
+    }
+
+    // remap windows are half-open and at most one may be active: overlap is an ERROR (resolution
+    // falls back to earliest-start deterministically, but the author must fix the plan)
+    private static void ValidateRemapLane(List<string> res, List<Plan.Entry> lane)
+    {
+        var count = lane.Count;
+        for (var i = 0; i < count; ++i)
+        {
+            var a = lane[i];
+            if (a.Disabled || a.Value is not RoleRemapValue va)
+                continue;
+            if (va.Map.IsIdentity)
+                res.Add("Role remap entry is an identity map - it does nothing");
+            if (a.WindowLength <= 0)
+                res.Add("Role remap entry has a non-positive window - it can never fire");
+            for (var j = i + 1; j < count; ++j)
+            {
+                var b = lane[j];
+                if (b.Disabled || b.Value is not RoleRemapValue)
+                    continue;
+                if (Overlaps(a, b))
+                    res.Add("ERROR: overlapping role remap windows - at most one remap may be active at a time");
+            }
+        }
     }
 
     // conservative same-state overlap check; entries on different states are not compared

@@ -225,7 +225,7 @@ sealed class P2SanctityOfTheWard1Hints(BossModule module) : BossComponent(module
                 }
                 ref var s0 = ref _sever.Stacks.Ref(0);
                 ref var s1 = ref _sever.Stacks.Ref(1);
-                var effRoles = Service.Config.Get<PartyRolesConfig>().EffectiveRolePerSlot(Raid);
+                var effRoles = EffectiveRolePerSlot();
                 if (config.P2SanctitySwapRole == Role.None)
                 {
                     AssignmentSwapWithRolePartner(effRoles, s0.Target, startDir < 0f);

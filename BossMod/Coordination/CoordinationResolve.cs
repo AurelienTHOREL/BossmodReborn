@@ -1,3 +1,5 @@
+using BossMod.Assignments;
+
 namespace BossMod.Coordination;
 
 // resolves a directive's reference frame to live world geometry, every frame;
@@ -147,7 +149,7 @@ public static class CoordinationResolve
     {
         if (role >= PartyRolesConfig.Assignment.Unassigned)
             return null;
-        var spa = Service.Config.Get<PartyRolesConfig>().SlotsPerAssignmentPartial(module.Raid);
+        var spa = EffectiveAssignments.SlotsPerAssignmentPartial(module.Raid, module);
         if (spa.Length == 0)
             return null;
         var slot = spa[(int)role];

@@ -1,3 +1,4 @@
+using BossMod.Assignments;
 using BossMod.Autorotation;
 
 namespace BossMod.Coordination;
@@ -14,6 +15,7 @@ public sealed class CoordinationPlanExecution
     private readonly List<PlanExecution.EntryData>[] _constraint = new List<PlanExecution.EntryData>[CoordinationPlan.NumRoles];
     private readonly List<PlanExecution.EntryData> _utility;
     private readonly List<PlanExecution.EntryData> _boss;
+    private readonly List<PlanExecution.EntryData> _remap;
 
     public CoordinationPlanExecution(BossModule module, CoordinationPlan? plan)
     {
@@ -27,6 +29,7 @@ public sealed class CoordinationPlanExecution
         }
         _utility = plan != null ? _timeline.BuildEntries(plan.Utility) : [];
         _boss = plan != null ? _timeline.BuildEntries(plan.BossLane) : [];
+        _remap = plan != null ? _timeline.BuildEntries(plan.RoleRemap) : [];
     }
 
     // active movement directive for a role, plus seconds until its window ends (= arrival deadline);
@@ -47,6 +50,26 @@ public sealed class CoordinationPlanExecution
     // active boss directive (HoldAt), plus seconds until its window ends; "self" for conditions = the assigned MT
     public (CoordinationValue Value, float ExpireIn)? ActiveBoss() => ActiveIn(_boss, static d => d.IsBoss(), PartyRolesConfig.Assignment.MT);
 
+    // active role remap this instant. Windows are HALF-OPEN [start, end) - unlike
+    // EntryData.IsActive's end-inclusive check - so adjacent windows never both apply at the
+    // boundary instant. At most one remap should be active (validator enforces); if invalid
+    // data slips through, the earliest window start wins deterministically on every client.
+    public RolePermutation ActiveRemap()
+    {
+        var s = _timeline.FindCurrentStateData();
+        var t = _timeline.GetVirtualTime(s);
+        PlanExecution.EntryData? best = null;
+        foreach (var e in _remap)
+        {
+            if (t >= e.WindowStart && t < e.WindowEnd && e.IntersectBranchRange(s.BranchID, s.NumBranches) && e.Value is RoleRemapValue)
+            {
+                if (best == null || e.WindowStart < best.WindowStart)
+                    best = e;
+            }
+        }
+        return best?.Value is RoleRemapValue rv ? rv.Map : RolePermutation.Identity;
+    }
+
     private (CoordinationValue Value, float ExpireIn)? ActiveIn(List<PlanExecution.EntryData> lane, Func<CoordinationDirective, bool> laneFilter, PartyRolesConfig.Assignment role)
     {
         var s = _timeline.FindCurrentStateData();
@@ -57,7 +80,9 @@ public sealed class CoordinationPlanExecution
 
     // preview accessors: evaluate the plan at an arbitrary virtual time, ignoring branch filtering
     // (the editor preview has no live branch context). Conditions are evaluated best-effort against
-    // the module's CURRENT world state - exact in replays, approximate while authoring out of combat
+    // the module's CURRENT world state - exact in replays, approximate while authoring out of combat.
+    // These ignore the remap lane - role labels shown while scrubbing reflect the live-time
+    // effective role (ActiveRemap()), not what the remap lane would produce at the scrubbed time.
     public CoordinationValue? PreviewMovementAt(PartyRolesConfig.Assignment role, float t)
         => role < PartyRolesConfig.Assignment.Unassigned ? PreviewIn(_movement[(int)role], t, static d => d.IsMovement(), role) : null;
     public CoordinationValue? PreviewConstraintAt(PartyRolesConfig.Assignment role, float t)

@@ -57,7 +57,6 @@ sealed class IdyllicDreamTowerAssignment(BossModule module)
             allowed.Reverse();
 
         // players sharing this player's group, in canonical role order; pair by index
-        var party = Service.Config.Get<PartyRolesConfig>();
         var members = module.WorldState.Party.Members;
         var groupMask = allowed[0].ForbiddenSoakers; // forbidden set is identical within a group
         var eligible = new List<(int slot, PartyRolesConfig.Assignment role)>(8);
@@ -65,7 +64,7 @@ sealed class IdyllicDreamTowerAssignment(BossModule module)
         {
             if (groupMask[s]) // forbidden in the allowed towers => belongs to the other group
                 continue;
-            eligible.Add((s, party[members[s].ContentId]));
+            eligible.Add((s, EffectiveAssignments.For(members[s].ContentId, module)));
         }
         eligible.Sort((a, b) => RoleRank(a.role).CompareTo(RoleRank(b.role)));
 

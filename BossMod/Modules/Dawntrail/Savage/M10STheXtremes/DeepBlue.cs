@@ -123,7 +123,6 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
 {
     private readonly DebuffTracker _debuff = module.FindComponent<DebuffTracker>()!;
     private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
-    private readonly PartyRolesConfig _partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public enum State { None, BlueOnly, Snaking, SplitArena, PostInsane }
     public State CurrentState = State.None;
@@ -204,7 +203,7 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
         if (!_config.WaterAlleyOopAssignment.Validate())
             return;
 
-        var assignment = _partyConfig[Raid.Members[pcSlot].ContentId];
+        var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         if (assignment == PartyRolesConfig.Assignment.Unassigned)
             return;
 
