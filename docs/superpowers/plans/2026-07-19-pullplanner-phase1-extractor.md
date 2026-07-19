@@ -343,14 +343,14 @@ namespace BossMod.Tests;
 public class PullDataTests
 {
     internal static PullData Sample() => new(
-        new("1", "bmr", "/replays/a.log", 0, 0x4640u, "BossMod.Modules.Dawntrail.Savage.M09SVampFatale.M09SVampFatale", 1234, "2026.07.01.0000.0000", "abc1234", 512.3f, "wipe", 15.9f,
-            [new(0x1000_0001ul, "Tank One", "WAR", 100, 0)],
-            new([100f, 100f], "ArenaBoundsCircle", 20f),
+        new("1", "bmr", "/replays/a.log", 0, 0x4640u, "BossMod.Modules.Dawntrail.Savage.M09SVampFatale.M09SVampFatale", 1234, "2026.07.01.0000.0000", "abc1234", 512.3f, "wipe", 1u, 15.9f,
+            [new(0x1000_0001ul, "Tank One", "WAR", "Tank", 100, 0)],
+            new([100f, 100f], "ArenaBoundsCircle", 20f, null, null),
             new Dictionary<string, float[]> { ["A"] = [100f, 0f, 90f] }),
         [new(1u, "VampStomp", "raidwide", 0f, 12.5f, 0)],
         [new(0x1000_0001ul, 0u, true, [new(0f, 1u, [100f, 0f, 95f], 1.57f)])],
         [new(40001u, 0x4000_0001ul, false, 5f, 10f, 1u, [100f, 0f, 90f], 0f, [100f, 0f, 91f], 0.1f, null, [100f, 0f, 100f])],
-        [new(12.5f, 1u, 40001u, 0x4000_0001ul, [100f, 0f, 91f], 0.1f, [new(0x1000_0001ul, [100f, 0f, 95f], 1.57f, 85000, 143000u, 168000u, 12000u, [new(1193u, 0x1000_0002ul, (ushort)0)])])],
+        [new(12.5f, 1u, 40001u, 0x4000_0001ul, [100f, 0f, 91f], 0.1f, [new(0x1000_0001ul, [100f, 0f, 95f], 1.57f, 85000, 12000, 143000u, 168000u, 12000u, [new(1193u, 0x1000_0002ul, (ushort)0)])])],
         [new(0x1000_0001ul, 13f, 1u, [100f, 0f, 95f], 40001u)]);
 
     [Fact]
@@ -363,9 +363,12 @@ public class PullDataTests
         var back = PullData.FromJson(json);
         Assert.NotNull(back);
         Assert.Equal("wipe", back.Meta.Outcome);
+        Assert.Equal(1u, back.Meta.WipeStateId);
+        Assert.Equal("Tank", back.Meta.Comp[0].Role);
         Assert.Single(back.Timeline);
         Assert.Single(back.DamageEvents);
         Assert.Equal(85000, back.DamageEvents[0].Targets[0].Taken);
+        Assert.Equal(12000, back.DamageEvents[0].Targets[0].Absorbed);
         Assert.Single(back.Deaths);
     }
 }
@@ -398,14 +401,17 @@ public sealed record PullMeta(
     string ExtractorSha,
     float Duration,
     string Outcome, // "kill" | "wipe" | "unknown"
+    uint? WipeStateId, // last reached state for wipes, null otherwise
     float CountdownOnPull,
     IReadOnlyList<CompMember> Comp,
     ArenaInfo? Arena,
     IReadOnlyDictionary<string, float[]> Waymarks);
 
-public sealed record CompMember(ulong Id, string Name, string Class, int Level, int Slot);
+public sealed record CompMember(ulong Id, string Name, string Class, string Role, int Level, int Slot);
 
-public sealed record ArenaInfo(float[] Center, string BoundsType, float Radius);
+// HalfWidth/HalfHeight set for rect/square bounds; custom polygon bounds fall back to the
+// circumscribed radius — exact geometry stays C#-side, where phase-3 validation runs the module itself
+public sealed record ArenaInfo(float[] Center, string BoundsType, float Radius, float? HalfWidth, float? HalfHeight);
 
 public sealed record StateEntry(uint Id, string Name, string Comment, float Enter, float Exit, int Phase);
 
@@ -420,7 +426,9 @@ public sealed record CastEntry(
     float[] SourcePosStart, float HeadingStart, float[] SourcePosResolve, float HeadingResolve,
     ulong? TargetId, float[]? TargetLoc);
 
-public sealed record DamageTarget(ulong Id, float[] Pos, float Heading, int Taken, uint CurHp, uint MaxHp, uint Shield, IReadOnlyList<StatusRef> Statuses);
+// Absorbed is the min(taken, shield-before-hit) estimate; CurHp/MaxHp/Shield are the raw
+// pre-hit snapshot so Python can refine absorb math with cross-hit context
+public sealed record DamageTarget(ulong Id, float[] Pos, float Heading, int Taken, int Absorbed, uint CurHp, uint MaxHp, uint Shield, IReadOnlyList<StatusRef> Statuses);
 
 public sealed record DamageEvent(float T, uint StateId, uint Aid, ulong SourceId, float[] SourcePos, float SourceHeading, IReadOnlyList<DamageTarget> Targets);
 
@@ -533,9 +541,11 @@ public class PullExtractorTests
         var pull = new PullExtractor(replay).Extract(0);
 
         Assert.Equal("wipe", pull.Meta.Outcome);
+        Assert.Equal(0x20u, pull.Meta.WipeStateId); // last reached state
         Assert.Equal(0x4640u, pull.Meta.Oid);
         Assert.Single(pull.Meta.Comp);
         Assert.Equal("WAR", pull.Meta.Comp[0].Class);
+        Assert.Equal("Tank", pull.Meta.Comp[0].Role);
         Assert.Equal(100f, pull.Meta.Duration, 0.01f);
     }
 
@@ -547,6 +557,7 @@ public class PullExtractorTests
         var pull = new PullExtractor(replay).Extract(0);
 
         Assert.Equal("kill", pull.Meta.Outcome);
+        Assert.Null(pull.Meta.WipeStateId);
     }
 
     [Fact]
@@ -555,7 +566,10 @@ public class PullExtractorTests
         var timeline = new List<StateEntry> { new(0x10u, "a", "", 0f, 10f, 0), new(0x20u, "b", "", 10f, 40f, 0) };
         Assert.Equal(0x10u, PullExtractor.StateAt(timeline, 5f));
         Assert.Equal(0x20u, PullExtractor.StateAt(timeline, 10f));
-        Assert.Equal(0x20u, PullExtractor.StateAt(timeline, 99f));
+        Assert.Equal(0x20u, PullExtractor.StateAt(timeline, 40f));
+        // past the last state's exit (desync/shutdown tail): unanchored, NOT the last mechanic
+        Assert.Equal(0u, PullExtractor.StateAt(timeline, 40.1f));
+        Assert.Equal(0u, PullExtractor.StateAt(timeline, 99f));
     }
 }
 ```
@@ -584,7 +598,7 @@ public sealed partial class PullExtractor(Replay replay)
         var enc = replay.Encounters[encounterIndex];
         var timeline = BuildTimeline(enc);
         return new(
-            BuildMeta(enc, encounterIndex),
+            BuildMeta(enc, encounterIndex, timeline),
             timeline,
             BuildTracks(enc, timeline),
             BuildCasts(enc, timeline),
@@ -594,9 +608,16 @@ public sealed partial class PullExtractor(Replay replay)
 
     private static float Rel(DateTime t, Replay.Encounter enc) => (float)(t - enc.Time.Start).TotalSeconds;
 
-    // last state whose enter <= t; 0 if timeline is empty or t precedes it
+    // last state whose enter <= t; 0 if timeline is empty, t precedes it, or t is past the last
+    // state's exit — post-timeline tails (desync, module shutdown) must stay unanchored rather
+    // than contaminate the final mechanic ("truncate at the last clean state" per spec)
     internal static uint StateAt(IReadOnlyList<StateEntry> timeline, float t)
     {
+        if (timeline.Count == 0 || t > timeline[^1].Exit)
+        {
+            return 0u;
+        }
+
         var result = 0u;
         foreach (var s in timeline)
         {
@@ -630,19 +651,21 @@ public sealed partial class PullExtractor(Replay replay)
         return result;
     }
 
-    private PullMeta BuildMeta(Replay.Encounter enc, int index)
+    private PullMeta BuildMeta(Replay.Encounter enc, int index, IReadOnlyList<StateEntry> timeline)
     {
         var info = BossModuleRegistry.FindByOID(enc.OID);
         var comp = new List<CompMember>();
         for (var i = 0; i < enc.PartyMembers.Count; ++i)
         {
             var (p, cls, level) = enc.PartyMembers[i];
-            comp.Add(new(p.InstanceID, p.NameAt(enc.Time.Start).name ?? "", cls.ToString(), level, i));
+            comp.Add(new(p.InstanceID, p.NameAt(enc.Time.Start).name ?? "", cls.ToString(), cls.GetRole().ToString(), level, i));
         }
 
+        var outcome = DetermineOutcome(enc);
+        var wipeStateId = outcome == "wipe" && timeline.Count > 0 ? timeline[^1].Id : (uint?)null;
         return new(
             SchemaVersion, "bmr", replay.Path, index, enc.OID, info?.ModuleType.FullName, enc.Zone,
-            replay.GameVersion, ExtractorSha(), enc.Time.Duration, DetermineOutcome(enc), enc.CountdownOnPull,
+            replay.GameVersion, ExtractorSha(), enc.Time.Duration, outcome, wipeStateId, enc.CountdownOnPull,
             comp, BuildArena(enc), BuildWaymarks(enc));
     }
 
@@ -663,7 +686,18 @@ public sealed partial class PullExtractor(Replay replay)
         try
         {
             module = BossModuleRegistry.CreateModuleForTimeline(enc.OID);
-            return module != null ? new([module.Center.X, module.Center.Z], module.Bounds.GetType().Name, module.Bounds.Radius) : null;
+            if (module == null)
+            {
+                return null;
+            }
+
+            float? halfW = null, halfH = null;
+            if (module.Bounds is ABRect rect)
+            {
+                halfW = rect.HalfWidth;
+                halfH = rect.HalfHeight;
+            }
+            return new([module.Center.X, module.Center.Z], module.Bounds.GetType().Name, module.Bounds.Radius, halfW, halfH);
         }
         catch (Exception e)
         {
@@ -743,6 +777,13 @@ Add to `BossMod.Tests/PullExtractorTests.cs` (inside the class). Extend `Synthet
         var playerAction = new Replay.Action(new(ActionType.Spell, 7535u), T0.AddSeconds(18), tank, boss, new(100f, 0f, 100f), 0.6f, 1u, 1u, default);
         playerAction.Targets.Add(new(boss, fx));
         replay.Actions.Add(playerAction);
+
+        // player cast-bar cast + its resolution action: must emit ONE entry with real start/resolve
+        var tankCast = new Replay.Cast(new(ActionType.Spell, 16552u), 2.5f, boss, new(100f, 0f, 100f), default, false) { Time = new(T0.AddSeconds(30), T0.AddSeconds(32.5)) };
+        tank.Casts.Add(tankCast);
+        var tankCastResolve = new Replay.Action(new(ActionType.Spell, 16552u), T0.AddSeconds(32.6), tank, boss, new(100f, 0f, 100f), 0.6f, 3u, 3u, default);
+        tankCastResolve.Targets.Add(new(boss, fx));
+        replay.Actions.Add(tankCastResolve);
 ```
 
 Then add the tests:
@@ -763,7 +804,7 @@ Then add the tests:
     }
 
     [Fact]
-    public void Casts_EnemyCastBarAndPlayerInstantAction()
+    public void Casts_EnemyCastBarPlayerCastBarAndInstantAction()
     {
         var (replay, _) = SyntheticEncounter();
         var pull = new PullExtractor(replay).Extract(0);
@@ -775,10 +816,14 @@ Then add the tests:
         Assert.Equal(0x20u, enemy.StateId);
         Assert.NotNull(enemy.TargetLoc);
 
-        var player = pull.Casts.Single(c => c.Player);
-        Assert.Equal(7535u, player.Aid);
-        Assert.Equal(player.Start, player.Resolve);
-        Assert.Equal(0x4000_0001ul, player.TargetId);
+        var instant = pull.Casts.Single(c => c.Player && c.Aid == 7535u);
+        Assert.Equal(instant.Start, instant.Resolve);
+        Assert.Equal(0x4000_0001ul, instant.TargetId);
+
+        // cast-bar cast keeps real timings; its resolution action must NOT emit a duplicate
+        var hardcast = Assert.Single(pull.Casts.Where(c => c.Player && c.Aid == 16552u));
+        Assert.Equal(30f, hardcast.Start, 0.01f);
+        Assert.Equal(32.5f, hardcast.Resolve, 0.01f);
     }
 ```
 
@@ -837,38 +882,38 @@ In `Tools/ReplayDump/PullExtractor.cs`, add `private const float TrackSampleInte
         var result = new List<CastEntry>();
         var partySet = enc.PartyMembers.Select(m => m.p).ToHashSet();
 
-        // enemy cast-bar casts: where mechanics get aimed
-        foreach (var participants in enc.ParticipantsByOID.Values)
+        // cast-bar casts (enemy AND player): where mechanics get aimed / real hardcast timings;
+        // party members are unioned in explicitly — they are not reliably in ParticipantsByOID
+        var castSources = enc.ParticipantsByOID.Values.SelectMany(v => v).Concat(partySet).Distinct();
+        foreach (var p in castSources)
         {
-            foreach (var p in participants)
+            foreach (var c in p.Casts)
             {
-                if (partySet.Contains(p))
+                if (!enc.Time.Contains(c.Time.Start))
                 {
                     continue;
                 }
 
-                foreach (var c in p.Casts)
-                {
-                    if (!enc.Time.Contains(c.Time.Start))
-                    {
-                        continue;
-                    }
-
-                    var start = Rel(c.Time.Start, enc);
-                    var resolve = Rel(c.Time.End, enc);
-                    var pr0 = p.PosRotAt(c.Time.Start);
-                    var pr1 = p.PosRotAt(c.Time.End);
-                    result.Add(new(c.ID.ID, p.InstanceID, false, start, resolve, StateAt(timeline, start),
-                        [pr0.X, pr0.Y, pr0.Z], pr0.W, [pr1.X, pr1.Y, pr1.Z], pr1.W,
-                        c.Target?.InstanceID, c.Target == null ? [c.Location.X, c.Location.Y, c.Location.Z] : null));
-                }
+                var start = Rel(c.Time.Start, enc);
+                var resolve = Rel(c.Time.End, enc);
+                var pr0 = p.PosRotAt(c.Time.Start);
+                var pr1 = p.PosRotAt(c.Time.End);
+                result.Add(new(c.ID.ID, p.InstanceID, partySet.Contains(p), start, resolve, StateAt(timeline, start),
+                    [pr0.X, pr0.Y, pr0.Z], pr0.W, [pr1.X, pr1.Y, pr1.Z], pr1.W,
+                    c.Target?.InstanceID, c.Target == null ? [c.Location.X, c.Location.Y, c.Location.Z] : null));
             }
         }
 
-        // player actions: every resolved action (cast-bar or instant) — CD usage tracking
+        // instant player actions — CD usage tracking; actions that resolved a cast-bar cast are
+        // already covered above (same aid, resolution within 1s of cast end)
         foreach (var a in replay.EncounterActions(enc))
         {
             if (!partySet.Contains(a.Source))
+            {
+                continue;
+            }
+
+            if (a.Source.Casts.Any(c => c.ID == a.ID && Math.Abs((a.Timestamp - c.Time.End).TotalSeconds) < 1))
             {
                 continue;
             }
@@ -906,10 +951,10 @@ git commit -m "feat: extract position tracks and cast entries from replays"
 - Test: `BossMod.Tests/PullExtractorTests.cs` (extend)
 
 **Interfaces:**
-- Consumes: `ActionEffects` (ulong indexer; `AsSpan()`); `ActionEffect.Type`/`.DamageHealValue`; `ActionEffectType.{Damage,BlockedDamage,ParriedDamage}`; `Replay.EncounterStatuses(enc)`; `Participant.HPMPAt` (`ActorHPMP.CurHP/MaxHP/Shield`), `.DeadHistory`.
-- Produces: real `BuildDamageEvents` and `BuildDeaths`; test helper `PackDamageEffect(ushort)`.
+- Consumes: `ReplayUtils.ActionDamage(Replay.ActionTarget)` (`BossMod/Replay/ReplayUtils.cs` — the canonical damage sum: damage/blocked/parried types, excludes `AtSource` effects, uses `ValidEffects()`); `ActionEffects` ulong indexer (test packing only); `Replay.EncounterStatuses(enc)`; `Participant.HPMPAt` (`ActorHPMP.CurHP/MaxHP/Shield`), `.DeadHistory`.
+- Produces: real `BuildDamageEvents` (enemy→party only) and `BuildDeaths`; test helper `PackDamageEffect(int)`.
 
-ActionEffect bit layout (LayoutKind.Sequential, Pack=1, little-endian ulong): byte 0 = `Type`, bytes 1–5 = `Param0..Param4`, bytes 6–7 = `Value` (ushort). So a plain damage effect packs as `type | value << 48`.
+ActionEffect bit layout (LayoutKind.Sequential, Pack=1, little-endian ulong): byte 0 = `Type`, bytes 1–5 = `Param0..Param4`, bytes 6–7 = `Value` (ushort). `DamageHealValue` = `Value + (Param4 & 0x40 ? Param3 * 0x10000 : 0)`, so amounts above 65535 need the high byte in `Param3` (bit shift 32) plus the `0x40` flag in `Param4` (bit shift 40).
 
 - [ ] **Step 1: Extend the synthetic test**
 
@@ -930,10 +975,15 @@ In `SyntheticEncounter`, add just before `replay.Encounters.Add(enc);` (after th
 Add the helper and tests to the class:
 
 ```csharp
-    private static ulong PackDamageEffect(ushort amount) => (ulong)ActionEffectType.Damage | ((ulong)amount << 48);
+    // amounts > 0xFFFF need the high byte (Param3, shift 32) and the 0x40 flag (Param4, shift 40)
+    private static ulong PackDamageEffect(int amount) =>
+        (ulong)ActionEffectType.Damage
+        | ((ulong)((amount >> 16) & 0xFF) << 32)
+        | (amount > 0xFFFF ? (ulong)0x40 << 40 : 0)
+        | ((ulong)(amount & 0xFFFF) << 48);
 
     [Fact]
-    public void DamageEvents_CaptureTakenHpStatusesAndPositions()
+    public void DamageEvents_CaptureTakenAbsorbedHpStatusesAndPositions()
     {
         var (replay, _) = SyntheticEncounter();
         var pull = new PullExtractor(replay).Extract(0);
@@ -944,11 +994,27 @@ Add the helper and tests to the class:
         Assert.Equal(40001u, ev.Aid);
 
         var tgt = Assert.Single(ev.Targets);
-        Assert.Equal(85000, tgt.Taken);
+        Assert.Equal(85000, tgt.Taken); // > 0xFFFF: exercises the high-damage encoding
+        Assert.Equal(12000, tgt.Absorbed); // min(taken, shield before the hit)
         Assert.Equal(143000u, tgt.CurHp);
         Assert.Equal(12000u, tgt.Shield);
         Assert.Equal([100f, 0f, 95f], tgt.Pos);
         Assert.Equal(1193u, Assert.Single(tgt.Statuses).Id); // only the status active at snapshot
+    }
+
+    [Fact]
+    public void DamageEvents_ExcludePlayerSourcedDamage()
+    {
+        var (replay, enc) = SyntheticEncounter();
+        var boss = enc.ParticipantsByOID[0x4640u][0];
+        var fx = new ActionEffects();
+        fx[0] = PackDamageEffect(50000);
+        var playerHit = new Replay.Action(new(ActionType.Spell, 7536u), T0.AddSeconds(22), enc.PartyMembers[0].p, boss, new(100f, 0f, 100f), 0.6f, 4u, 4u, default);
+        playerHit.Targets.Add(new(boss, fx));
+        replay.Actions.Add(playerHit);
+
+        var pull = new PullExtractor(replay).Extract(0);
+        Assert.Single(pull.DamageEvents); // still only the boss raidwide — party GCDs are not mitigation data
     }
 
     [Fact]
@@ -960,7 +1026,7 @@ Add the helper and tests to the class:
         var death = Assert.Single(pull.Deaths);
         Assert.Equal(0x1000_0001ul, death.Id);
         Assert.Equal(50f, death.T, 0.01f);
-        Assert.Equal(0x20u, death.StateId);
+        Assert.Equal(0u, death.StateId); // t=50 is past the last state's exit (40s) — unanchored tail
         Assert.Null(death.KillingAid); // only damage was at t=20, outside the 10s killing-blow window
     }
 
@@ -980,15 +1046,19 @@ Add the helper and tests to the class:
 - [ ] **Step 2: Run tests to verify the new ones fail**
 
 Run: `dotnet test BossMod.Tests/BossMod.Tests.csproj --filter PullExtractorTests -v minimal`
-Expected: 3 new tests FAIL (stubs return empty); 6 older tests pass.
+Expected: 4 new tests FAIL (stubs return empty); 6 older tests pass.
 
 - [ ] **Step 3: Implement BuildDamageEvents and BuildDeaths**
 
 Replace the remaining stubs in `Tools/ReplayDump/PullExtractor.cs`:
 
 ```csharp
+    // enemy→party damage only: this feeds the mitigation profile. Player damage dealt lives in
+    // casts (CD tracking) and meta.duration (kill-time estimation) — including it here would
+    // drown raidwides in GCD noise.
     private List<DamageEvent> BuildDamageEvents(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
     {
+        var partySet = enc.PartyMembers.Select(m => m.p).ToHashSet();
         var statusesByTarget = new Dictionary<Replay.Participant, List<Replay.Status>>();
         foreach (var s in replay.EncounterStatuses(enc))
         {
@@ -1002,18 +1072,20 @@ Replace the remaining stubs in `Tools/ReplayDump/PullExtractor.cs`:
         var result = new List<DamageEvent>();
         foreach (var a in replay.EncounterActions(enc))
         {
+            if (partySet.Contains(a.Source))
+            {
+                continue;
+            }
+
             var targets = new List<DamageTarget>();
             foreach (var tgt in a.Targets)
             {
-                var taken = 0;
-                foreach (var eff in tgt.Effects.AsSpan())
+                if (!partySet.Contains(tgt.Target))
                 {
-                    if (IsDamage(eff.Type))
-                    {
-                        taken += eff.DamageHealValue;
-                    }
+                    continue;
                 }
 
+                var taken = ReplayUtils.ActionDamage(tgt);
                 if (taken == 0)
                 {
                     continue;
@@ -1030,7 +1102,7 @@ Replace the remaining stubs in `Tools/ReplayDump/PullExtractor.cs`:
                     }
                 }
 
-                targets.Add(new(tgt.Target.InstanceID, [pr.X, pr.Y, pr.Z], pr.W, taken, hp.CurHP, hp.MaxHP, hp.Shield, statuses));
+                targets.Add(new(tgt.Target.InstanceID, [pr.X, pr.Y, pr.Z], pr.W, taken, Math.Min(taken, (int)hp.Shield), hp.CurHP, hp.MaxHP, hp.Shield, statuses));
             }
 
             if (targets.Count == 0)
@@ -1044,8 +1116,6 @@ Replace the remaining stubs in `Tools/ReplayDump/PullExtractor.cs`:
         }
         return result;
     }
-
-    private static bool IsDamage(ActionEffectType type) => type is ActionEffectType.Damage or ActionEffectType.BlockedDamage or ActionEffectType.ParriedDamage;
 
     private List<DeathEntry> BuildDeaths(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
     {
@@ -1078,31 +1148,19 @@ Replace the remaining stubs in `Tools/ReplayDump/PullExtractor.cs`:
                 break;
             }
 
-            if ((death - a.Timestamp).TotalSeconds <= 10 && a.Targets.Any(t => t.Target == victim && HasDamage(t.Effects)))
+            if ((death - a.Timestamp).TotalSeconds <= 10 && a.Targets.Any(t => t.Target == victim && ReplayUtils.ActionDamage(t) > 0))
             {
                 result = a.ID.ID;
             }
         }
         return result;
     }
-
-    private static bool HasDamage(ActionEffects effects)
-    {
-        foreach (var eff in effects.AsSpan())
-        {
-            if (IsDamage(eff.Type))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
 ```
 
 - [ ] **Step 4: Run tests to verify all pass**
 
 Run: `dotnet test BossMod.Tests/BossMod.Tests.csproj --filter "PullExtractorTests|PullDataTests|HeadlessLuminaTests" -v minimal`
-Expected: 11 passed.
+Expected: 13 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -1122,7 +1180,7 @@ git commit -m "feat: extract damage events and deaths with status snapshots"
 
 **Interfaces:**
 - Consumes: everything from Tasks 2–6.
-- Produces: CLI `ReplayDump extract <replay.log|dir> -o <outdir>` writing `{logStem}.e{encounterIndex}.{ModuleTypeName}.json` per module-matched encounter; per-encounter failure isolation (stderr `FAIL ...` lines, processing continues); exit 0 if anything succeeded or nothing failed, 1 otherwise. Task 10's Python ingester shells out to exactly this.
+- Produces: CLI `ReplayDump extract <replay.log|dir> -o <outdir>` writing `{logStem}-{pathHash8}.e{encounterIndex}.{ModuleTypeName}.json` per module-matched encounter (`pathHash8` = first 8 hex chars of SHA-256 of the full log path, so identically-named logs in different directories never collide); per-encounter failure isolation (stderr `FAIL ...` lines, processing continues); stdout `OK <filename> ...` per written pull (Task 10's ingester parses these lines — never globs) and a final `extracted N pulls, M failures` summary; exit 0 only when `failures == 0`, else 1. Task 10's Python ingester shells out to exactly this.
 
 - [ ] **Step 1: Write the env-guarded golden invariant test**
 
@@ -1171,6 +1229,8 @@ public class ReplayDumpGoldenTests
                 return; // one replay with encounters is enough
             }
         }
+
+        Assert.True(extracted > 0, "BMR_REPLAY_DIR is set but no module-matched encounter was extracted — the test proved nothing");
     }
 
     private static void AssertInvariants(PullData pull)
@@ -1262,7 +1322,7 @@ Add:
                     try
                     {
                         var pull = extractor.Extract(i);
-                        var name = $"{Path.GetFileNameWithoutExtension(log)}.e{i}.{info.ModuleType.Name}.json";
+                        var name = $"{Path.GetFileNameWithoutExtension(log)}-{PathHash(log)}.e{i}.{info.ModuleType.Name}.json";
                         File.WriteAllText(Path.Combine(outDir, name), pull.ToJson());
                         Console.WriteLine($"OK {name} ({pull.Meta.Outcome}, {pull.Meta.Duration:f0}s, {pull.DamageEvents.Count} dmg events, {pull.Deaths.Count} deaths)");
                         ++written;
@@ -1282,8 +1342,12 @@ Add:
         }
 
         Console.WriteLine($"extracted {written} pulls, {failed} failures");
-        return written > 0 || failed == 0 ? 0 : 1;
+        return failed == 0 ? 0 : 1; // partial success is still exit 1 — the ingester must know about failed encounters
     }
+
+    // stable disambiguator: identically named logs in different directories must not collide in outDir
+    private static string PathHash(string logPath) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(logPath))))[..8];
 ```
 
 - [ ] **Step 4: Smoke-test extract end-to-end**
@@ -1312,8 +1376,9 @@ mechanic-anchored `pull.json` files consumed by `Tools/pullplanner`.
   `~/Library/Application Support/XIV on Mac/dalamud/Hooks/dev/` (override: `DALAMUD_HOME`).
 - WIP-maturity modules are loaded (`MinMaturity = WIP`), so in-progress fights produce
   encounters too.
-- Output naming: `{logStem}.e{encounterIndex}.{ModuleTypeName}.json`; encounters without
-  a registered module are skipped.
+- Output naming: `{logStem}-{pathHash8}.e{encounterIndex}.{ModuleTypeName}.json`; encounters
+  without a registered module are skipped. Exit 0 only when every module-matched encounter
+  extracted cleanly; stdout `OK <filename> ...` lines are the machine-readable output list.
 - Contract schema: `Tools/pullplanner/pullplanner/schema/pull.schema.json`. All times are
   seconds relative to pull start; every entity carries the state-machine `stateId` it
   falls into.
@@ -1437,13 +1502,14 @@ Create `Tools/pullplanner/pullplanner/schema/pull.schema.json` — this is the s
         "extractorSha": {"type": "string", "minLength": 1},
         "duration": {"type": "number", "exclusiveMinimum": 0},
         "outcome": {"enum": ["kill", "wipe", "unknown"]},
+        "wipeStateId": {"type": ["integer", "null"]},
         "countdownOnPull": {"type": "number"},
         "comp": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "name", "class", "level", "slot"],
-            "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "class": {"type": "string"}, "level": {"type": "integer"}, "slot": {"type": "integer"}}
+            "required": ["id", "name", "class", "role", "level", "slot"],
+            "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "class": {"type": "string"}, "role": {"type": "string"}, "level": {"type": "integer"}, "slot": {"type": "integer"}}
           }
         },
         "arena": {
@@ -1452,7 +1518,9 @@ Create `Tools/pullplanner/pullplanner/schema/pull.schema.json` — this is the s
           "properties": {
             "center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
             "boundsType": {"type": "string"},
-            "radius": {"type": "number"}
+            "radius": {"type": "number"},
+            "halfWidth": {"type": ["number", "null"]},
+            "halfHeight": {"type": ["number", "null"]}
           }
         },
         "waymarks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/vec3"}}
@@ -1511,10 +1579,11 @@ Create `Tools/pullplanner/pullplanner/schema/pull.schema.json` — this is the s
             "minItems": 1,
             "items": {
               "type": "object",
-              "required": ["id", "pos", "heading", "taken", "curHp", "maxHp", "shield", "statuses"],
+              "required": ["id", "pos", "heading", "taken", "absorbed", "curHp", "maxHp", "shield", "statuses"],
               "properties": {
                 "id": {"type": "integer"}, "pos": {"$ref": "#/$defs/vec3"}, "heading": {"type": "number"},
-                "taken": {"type": "integer", "minimum": 0}, "curHp": {"type": "integer"}, "maxHp": {"type": "integer"}, "shield": {"type": "integer"},
+                "taken": {"type": "integer", "minimum": 0}, "absorbed": {"type": "integer", "minimum": 0},
+                "curHp": {"type": "integer"}, "maxHp": {"type": "integer"}, "shield": {"type": "integer"},
                 "statuses": {"type": "array", "items": {"$ref": "#/$defs/statusRef"}}
               }
             }
@@ -1544,8 +1613,8 @@ Create `Tools/pullplanner/tests/fixtures/pull_small.json` — a valid minimal pu
     "schemaVersion": "1", "source": "bmr", "replayPath": "/replays/synth.log", "encounterIndex": 0,
     "oid": 17984, "moduleType": "BossMod.Modules.Dawntrail.Savage.M09SVampFatale.M09SVampFatale",
     "zoneId": 1234, "gameVersion": "2026.07.01.0000.0000", "extractorSha": "abc1234",
-    "duration": 100.0, "outcome": "wipe", "countdownOnPull": 15.9,
-    "comp": [{"id": 268435457, "name": "Tank One", "class": "WAR", "level": 100, "slot": 0}],
+    "duration": 100.0, "outcome": "wipe", "wipeStateId": 32, "countdownOnPull": 15.9,
+    "comp": [{"id": 268435457, "name": "Tank One", "class": "WAR", "role": "Tank", "level": 100, "slot": 0}],
     "arena": {"center": [100.0, 100.0], "boundsType": "ArenaBoundsCircle", "radius": 20.0},
     "waymarks": {"A": [100.0, 0.0, 90.0]}
   },
@@ -1566,10 +1635,10 @@ Create `Tools/pullplanner/tests/fixtures/pull_small.json` — a valid minimal pu
   ],
   "damageEvents": [
     {"t": 20.0, "stateId": 32, "aid": 40001, "sourceId": 1073741825, "sourcePos": [100.0, 0.0, 100.0], "sourceHeading": 0.0,
-     "targets": [{"id": 268435457, "pos": [100.0, 0.0, 96.0], "heading": 1.57, "taken": 85000, "curHp": 143000, "maxHp": 168000, "shield": 12000,
+     "targets": [{"id": 268435457, "pos": [100.0, 0.0, 96.0], "heading": 1.57, "taken": 85000, "absorbed": 12000, "curHp": 143000, "maxHp": 168000, "shield": 12000,
                   "statuses": [{"id": 1193, "sourceId": 268435457, "extra": 0}]}]},
     {"t": 35.0, "stateId": 32, "aid": 40002, "sourceId": 1073741825, "sourcePos": [100.0, 0.0, 100.0], "sourceHeading": 0.0,
-     "targets": [{"id": 268435457, "pos": [100.0, 0.0, 96.0], "heading": 1.57, "taken": 60000, "curHp": 58000, "maxHp": 168000, "shield": 0,
+     "targets": [{"id": 268435457, "pos": [100.0, 0.0, 96.0], "heading": 1.57, "taken": 60000, "absorbed": 0, "curHp": 58000, "maxHp": 168000, "shield": 0,
                   "statuses": []}]}
   ],
   "deaths": [
@@ -1705,12 +1774,13 @@ git commit -m "feat: scaffold pullplanner package with pull.json contract schema
 - Consumes: `duckdb`; pull dicts from `schema.load_pull`.
 - Produces: `pullplanner.store.pulls.PullStore` —
   - `PullStore(db_path: Path)` (creates tables; context manager, `close()`)
-  - `pull_key(replay_path: str, module_type: str | None) -> str` (module function: `f"{replay_path}|{module_type or '<none>'}"`)
+  - `pull_key(replay_path: str, module_type: str | None, encounter_index: int) -> str` (module function: `f"{replay_path}|{module_type or '<none>'}|e{encounter_index}"` — one BMR log holds many pulls of the same fight, so the encounter index MUST be part of pull identity or later pulls overwrite earlier ones)
   - `log_needs_processing(path: Path) -> bool` (unseen or mtime changed)
   - `mark_log_processed(path: Path) -> None`
   - `record_ok(key: str, json_path: Path, meta: dict) -> None` (upsert; stores module/outcome/duration/sha)
   - `record_failed(key: str, replay_path: str, error: str) -> None` (upsert)
-  - `pulls_for_module(module_substring: str) -> list[Path]` (json paths of `ok` pulls whose module contains the substring, ordered by ingestion)
+  - `modules_matching(substring: str) -> list[str]` (distinct exact module names of `ok` pulls containing the substring)
+  - `pulls_for_module(module: str) -> list[Path]` (json paths of `ok` pulls with EXACTLY this module type, ordered by ingestion — exact match so distinct fights/phase modules are never silently combined)
   - `counts() -> dict[str, int]` (`{"ok": n, "failed": m}`)
 
 - [ ] **Step 1: Write the failing tests**
@@ -1734,22 +1804,34 @@ def meta() -> dict:
     return json.loads(FIXTURE.read_text())["meta"]
 
 
-def test_pull_key_matches_backfill_convention():
-    assert pull_key("/r/a.log", "Foo.Bar") == "/r/a.log|Foo.Bar"
-    assert pull_key("/r/a.log", None) == "/r/a.log|<none>"
+def test_pull_key_is_encounter_unique():
+    assert pull_key("/r/a.log", "Foo.Bar", 0) == "/r/a.log|Foo.Bar|e0"
+    assert pull_key("/r/a.log", None, 3) == "/r/a.log|<none>|e3"
+    # two pulls of the SAME fight in the same log must not collide
+    assert pull_key("/r/a.log", "Foo.Bar", 0) != pull_key("/r/a.log", "Foo.Bar", 1)
 
 
-def test_record_ok_and_query_by_module(tmp_path):
+def test_record_ok_and_query_by_exact_module(tmp_path):
     with make_store(tmp_path) as store:
-        store.record_ok(pull_key("/r/a.log", meta()["moduleType"]), FIXTURE, meta())
-        assert store.pulls_for_module("M09SVampFatale") == [FIXTURE]
-        assert store.pulls_for_module("M12S") == []
+        module = meta()["moduleType"]
+        store.record_ok(pull_key("/r/a.log", module, 0), FIXTURE, meta())
+        assert store.modules_matching("M09S") == [module]
+        assert store.pulls_for_module(module) == [FIXTURE]
+        assert store.pulls_for_module("M09SVampFatale") == []  # exact match only, not substring
         assert store.counts() == {"ok": 1, "failed": 0}
+
+
+def test_same_fight_multiple_encounters_both_kept(tmp_path):
+    with make_store(tmp_path) as store:
+        module = meta()["moduleType"]
+        store.record_ok(pull_key("/r/a.log", module, 0), FIXTURE, meta())
+        store.record_ok(pull_key("/r/a.log", module, 1), FIXTURE, meta())
+        assert store.counts() == {"ok": 2, "failed": 0}
 
 
 def test_record_ok_is_idempotent(tmp_path):
     with make_store(tmp_path) as store:
-        key = pull_key("/r/a.log", meta()["moduleType"])
+        key = pull_key("/r/a.log", meta()["moduleType"], 0)
         store.record_ok(key, FIXTURE, meta())
         store.record_ok(key, FIXTURE, meta())
         assert store.counts() == {"ok": 1, "failed": 0}
@@ -1757,7 +1839,7 @@ def test_record_ok_is_idempotent(tmp_path):
 
 def test_record_failed_then_ok_upgrades(tmp_path):
     with make_store(tmp_path) as store:
-        key = pull_key("/r/a.log", None)
+        key = pull_key("/r/a.log", None, 0)
         store.record_failed(key, "/r/a.log", "parse exploded")
         assert store.counts() == {"ok": 0, "failed": 1}
         store.record_ok(key, FIXTURE, meta())
@@ -1818,9 +1900,13 @@ CREATE TABLE IF NOT EXISTS logs (
 """
 
 
-def pull_key(replay_path: str, module_type: str | None) -> str:
-    """Idempotence key; matches the plugin's LearningBackfill path|EncounterTypeFullName convention."""
-    return f"{replay_path}|{module_type or '<none>'}"
+def pull_key(replay_path: str, module_type: str | None, encounter_index: int) -> str:
+    """Unique pull identity: path|module|encounterIndex.
+
+    Extends the plugin's LearningBackfill path|EncounterTypeFullName convention with the
+    encounter index — one log holds many pulls of the same fight.
+    """
+    return f"{replay_path}|{module_type or '<none>'}|e{encounter_index}"
 
 
 class PullStore:
@@ -1860,10 +1946,17 @@ class PullStore:
             [key, replay_path, error, datetime.now(UTC)],
         )
 
-    def pulls_for_module(self, module_substring: str) -> list[Path]:
+    def modules_matching(self, substring: str) -> list[str]:
         rows = self._con.execute(
-            "SELECT json_path FROM pulls WHERE status = 'ok' AND module LIKE ? ORDER BY ingested_at, key",
-            [f"%{module_substring}%"],
+            "SELECT DISTINCT module FROM pulls WHERE status = 'ok' AND module LIKE ? ORDER BY module",
+            [f"%{substring}%"],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def pulls_for_module(self, module: str) -> list[Path]:
+        rows = self._con.execute(
+            "SELECT json_path FROM pulls WHERE status = 'ok' AND module = ? ORDER BY ingested_at, key",
+            [module],
         ).fetchall()
         return [Path(r[0]) for r in rows]
 
@@ -1878,7 +1971,7 @@ class PullStore:
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd Tools/pullplanner && uv run pytest tests/test_store.py`
-Expected: 5 passed. (If duckdb rejects `INSERT OR REPLACE`, it is supported in current duckdb; on an error use `INSERT ... ON CONFLICT (key) DO UPDATE SET` equivalents instead.)
+Expected: 6 passed. (If duckdb rejects `INSERT OR REPLACE`, it is supported in current duckdb; on an error use `INSERT ... ON CONFLICT (key) DO UPDATE SET` equivalents instead.)
 
 - [ ] **Step 5: Lint, typecheck, commit**
 
@@ -1899,9 +1992,10 @@ git commit -m "feat: add duckdb-backed pull store with idempotent ingestion keys
 **Interfaces:**
 - Consumes: `PullStore`/`pull_key` (Task 9), `schema.load_pull` (Task 8), `subprocess` (default extractor runner only — injected in tests).
 - Produces: `pullplanner.ingest.bmr` —
+  - `ExtractRun` (frozen dataclass: `outputs: list[Path], failures: int`) — one extractor invocation's result.
   - `IngestResult` (frozen dataclass: `logs_processed: int, pulls_ok: int, pulls_failed: int, skipped_logs: int`)
-  - `ingest_replay_dir(replay_dir: Path, out_dir: Path, store: PullStore, run_extractor: Callable[[Path, Path], list[Path]] | None = None) -> IngestResult` — walks `*.log` recursively (sorted), skips logs whose mtime is unchanged, runs the extractor per log, validates + records every emitted json, records a `failed` row if the extractor dies for a log, never raises for a single bad log.
-  - `run_replaydump(log: Path, out_dir: Path) -> list[Path]` — default runner: `dotnet run --project <repo>/Tools/ReplayDump -c Release -- extract <log> -o <out_dir>`, returning the `"{log.stem}.e*.json"` files present after the run; command overridable via `REPLAYDUMP_CMD` env (whitespace-split prefix).
+  - `ingest_replay_dir(replay_dir: Path, out_dir: Path, store: PullStore, run_extractor: Callable[[Path, Path], ExtractRun] | None = None) -> IngestResult` — walks `*.log` recursively (sorted), skips logs whose mtime is unchanged, runs the extractor per log, validates + records every emitted json, records `failed` rows for crashes/invalid outputs/failed encounters, never raises for a single bad log. **Retry semantics (spec: "re-runs skip clean and retry failures"): a log is marked processed ONLY when its run was fully clean — any crash, encounter failure, or validation failure leaves it unmarked so the next run retries it.**
+  - `run_replaydump(log: Path, out_dir: Path) -> ExtractRun` — default runner: `dotnet run --project <repo>/Tools/ReplayDump -c Release -- extract <log> -o <out_dir>`. Output files are parsed from stdout `OK <filename>` lines and the failure count from the `extracted N pulls, M failures` summary — never globbed (globbing would pick up stale files from previous runs). Exit codes 0/1 are normal (1 = some encounters failed); anything else raises `RuntimeError`. Command overridable via `REPLAYDUMP_CMD` env (whitespace-split prefix).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1909,31 +2003,27 @@ Create `Tools/pullplanner/tests/test_ingest_bmr.py`:
 
 ```python
 import json
-import shutil
 from pathlib import Path
 
-from pullplanner.ingest.bmr import IngestResult, ingest_replay_dir
+from pullplanner.ingest.bmr import ExtractRun, IngestResult, ingest_replay_dir
 from pullplanner.store.pulls import PullStore
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
+MODULE = json.loads(FIXTURE.read_text())["meta"]["moduleType"]
 
 
-def fake_extractor_ok(log: Path, out_dir: Path) -> list[Path]:
-    dst = out_dir / f"{log.stem}.e0.M09SVampFatale.json"
+def fake_extractor_ok(log: Path, out_dir: Path) -> ExtractRun:
+    dst = out_dir / f"{log.stem}-00000000.e0.M09SVampFatale.json"
     pull = json.loads(FIXTURE.read_text())
     pull["meta"]["replayPath"] = str(log)
     dst.write_text(json.dumps(pull))
-    return [dst]
+    return ExtractRun(outputs=[dst], failures=0)
 
 
-def fake_extractor_invalid(log: Path, out_dir: Path) -> list[Path]:
-    dst = out_dir / f"{log.stem}.e0.M09SVampFatale.json"
+def fake_extractor_invalid(log: Path, out_dir: Path) -> ExtractRun:
+    dst = out_dir / f"{log.stem}-00000000.e0.M09SVampFatale.json"
     dst.write_text("{}")
-    return [dst]
-
-
-def fake_extractor_boom(log: Path, out_dir: Path) -> list[Path]:
-    raise RuntimeError("dotnet exploded")
+    return ExtractRun(outputs=[dst], failures=0)
 
 
 def setup_dirs(tmp_path: Path, n_logs: int) -> tuple[Path, Path, PullStore]:
@@ -1951,10 +2041,10 @@ def test_ingest_records_ok_pulls(tmp_path):
     with store:
         result = ingest_replay_dir(replays, out, store, run_extractor=fake_extractor_ok)
         assert result == IngestResult(logs_processed=2, pulls_ok=2, pulls_failed=0, skipped_logs=0)
-        assert len(store.pulls_for_module("M09S")) == 2
+        assert len(store.pulls_for_module(MODULE)) == 2
 
 
-def test_ingest_skips_unchanged_logs_on_rerun(tmp_path):
+def test_ingest_skips_unchanged_clean_logs_on_rerun(tmp_path):
     replays, out, store = setup_dirs(tmp_path, 2)
     with store:
         ingest_replay_dir(replays, out, store, run_extractor=fake_extractor_ok)
@@ -1962,12 +2052,48 @@ def test_ingest_skips_unchanged_logs_on_rerun(tmp_path):
         assert again == IngestResult(logs_processed=0, pulls_ok=0, pulls_failed=0, skipped_logs=2)
 
 
-def test_ingest_records_invalid_pull_as_failed(tmp_path):
+def test_failed_log_is_retried_on_rerun(tmp_path):
+    replays, out, store = setup_dirs(tmp_path, 1)
+    with store:
+        attempts = []
+
+        def flaky(log: Path, out_dir: Path) -> ExtractRun:
+            attempts.append(log.name)
+            if len(attempts) == 1:
+                raise RuntimeError("dotnet exploded")
+            return fake_extractor_ok(log, out_dir)
+
+        first = ingest_replay_dir(replays, out, store, run_extractor=flaky)
+        assert first.pulls_failed == 1
+        # crash did NOT mark the log processed — the rerun retries and succeeds
+        second = ingest_replay_dir(replays, out, store, run_extractor=flaky)
+        assert attempts == ["pull0.log", "pull0.log"]
+        assert second == IngestResult(logs_processed=1, pulls_ok=1, pulls_failed=0, skipped_logs=0)
+
+
+def test_ingest_records_invalid_pull_as_failed_and_retries(tmp_path):
     replays, out, store = setup_dirs(tmp_path, 1)
     with store:
         result = ingest_replay_dir(replays, out, store, run_extractor=fake_extractor_invalid)
         assert result.pulls_failed == 1
         assert store.counts() == {"ok": 0, "failed": 1}
+        # invalid output leaves the log unmarked → retried, not skipped
+        again = ingest_replay_dir(replays, out, store, run_extractor=fake_extractor_invalid)
+        assert again.skipped_logs == 0
+        assert again.logs_processed == 1
+
+
+def test_partial_encounter_failure_keeps_ok_pulls_and_retries(tmp_path):
+    replays, out, store = setup_dirs(tmp_path, 1)
+    with store:
+        def partial(log: Path, out_dir: Path) -> ExtractRun:
+            run = fake_extractor_ok(log, out_dir)
+            return ExtractRun(outputs=run.outputs, failures=1)  # one encounter extracted, one failed
+
+        result = ingest_replay_dir(replays, out, store, run_extractor=partial)
+        assert result == IngestResult(logs_processed=1, pulls_ok=1, pulls_failed=1, skipped_logs=0)
+        again = ingest_replay_dir(replays, out, store, run_extractor=partial)
+        assert again.skipped_logs == 0  # partial failure → retried
 
 
 def test_ingest_extractor_crash_is_isolated(tmp_path):
@@ -1975,7 +2101,7 @@ def test_ingest_extractor_crash_is_isolated(tmp_path):
     with store:
         calls = []
 
-        def flaky(log: Path, out_dir: Path) -> list[Path]:
+        def flaky(log: Path, out_dir: Path) -> ExtractRun:
             calls.append(log.name)
             if log.name == "pull0.log":
                 raise RuntimeError("dotnet exploded")
@@ -2014,6 +2140,12 @@ _REPO_ROOT = Path(__file__).parents[4]
 
 
 @dataclass(frozen=True)
+class ExtractRun:
+    outputs: list[Path]
+    failures: int
+
+
+@dataclass(frozen=True)
 class IngestResult:
     logs_processed: int = 0
     pulls_ok: int = 0
@@ -2021,8 +2153,12 @@ class IngestResult:
     skipped_logs: int = 0
 
 
-def run_replaydump(log: Path, out_dir: Path) -> list[Path]:
-    """Default extractor runner; override the command with REPLAYDUMP_CMD."""
+def run_replaydump(log: Path, out_dir: Path) -> ExtractRun:
+    """Default extractor runner; override the command with REPLAYDUMP_CMD.
+
+    Outputs are parsed from stdout 'OK <filename>' lines — never globbed, which would
+    pick up stale files from previous runs or same-stem logs.
+    """
     cmd_prefix = os.environ.get("REPLAYDUMP_CMD", "").split() or [
         "dotnet", "run", "--project", str(_REPO_ROOT / "Tools" / "ReplayDump"), "-c", "Release", "--",
     ]
@@ -2030,18 +2166,30 @@ def run_replaydump(log: Path, out_dir: Path) -> list[Path]:
         [*cmd_prefix, "extract", str(log), "-o", str(out_dir)],
         capture_output=True, text=True, timeout=600, check=False,
     )
-    if proc.returncode != 0:
-        raise RuntimeError(f"ReplayDump failed for {log.name} (exit {proc.returncode}): {proc.stderr.strip()[-500:]}")
-    return sorted(out_dir.glob(f"{log.stem}.e*.json"))
+    if proc.returncode not in (0, 1):
+        raise RuntimeError(f"ReplayDump crashed for {log.name} (exit {proc.returncode}): {proc.stderr.strip()[-500:]}")
+
+    outputs = [out_dir / line.split()[1] for line in proc.stdout.splitlines() if line.startswith("OK ")]
+    failures = 0
+    for line in proc.stdout.splitlines():
+        if line.startswith("extracted "):
+            failures = int(line.split()[-2])
+    if proc.returncode == 1 and not outputs and failures == 0:
+        raise RuntimeError(f"ReplayDump failed for {log.name} with unparseable output: {proc.stderr.strip()[-500:]}")
+    return ExtractRun(outputs=outputs, failures=failures)
 
 
 def ingest_replay_dir(
     replay_dir: Path,
     out_dir: Path,
     store: PullStore,
-    run_extractor: Callable[[Path, Path], list[Path]] | None = None,
+    run_extractor: Callable[[Path, Path], ExtractRun] | None = None,
 ) -> IngestResult:
-    """Extract and index every new/changed .log under replay_dir; one bad log never stops the batch."""
+    """Extract and index every new/changed .log under replay_dir; one bad log never stops the batch.
+
+    A log is marked processed only when its run was fully clean — crashes, failed encounters,
+    and invalid outputs leave it unmarked so the next run retries it (spec: retry failures).
+    """
     extract = run_extractor or run_replaydump
     logs_processed = pulls_ok = pulls_failed = skipped = 0
 
@@ -2050,28 +2198,31 @@ def ingest_replay_dir(
             skipped += 1
             continue
 
+        logs_processed += 1
         try:
-            outputs = extract(log, out_dir)
+            run = extract(log, out_dir)
         except (RuntimeError, subprocess.TimeoutExpired) as e:
-            store.record_failed(pull_key(str(log), None), str(log), str(e))
+            store.record_failed(pull_key(str(log), None, -1), str(log), str(e))
             pulls_failed += 1
-            logs_processed += 1
-            store.mark_log_processed(log)
-            continue
+            continue  # not marked processed → retried next run
 
-        for json_path in outputs:
+        clean = run.failures == 0
+        for json_path in run.outputs:
             try:
                 pull = load_pull(json_path)
             except PullValidationError as e:
-                store.record_failed(pull_key(str(log), f"<invalid:{json_path.name}>"), str(log), str(e))
+                store.record_failed(pull_key(str(log), f"<invalid:{json_path.name}>", -1), str(log), str(e))
                 pulls_failed += 1
+                clean = False
                 continue
 
-            store.record_ok(pull_key(pull["meta"]["replayPath"], pull["meta"].get("moduleType")), json_path, pull["meta"])
+            m = pull["meta"]
+            store.record_ok(pull_key(m["replayPath"], m.get("moduleType"), m["encounterIndex"]), json_path, m)
             pulls_ok += 1
 
-        logs_processed += 1
-        store.mark_log_processed(log)
+        pulls_failed += run.failures
+        if clean:
+            store.mark_log_processed(log)
 
     return IngestResult(logs_processed, pulls_ok, pulls_failed, skipped)
 ```
@@ -2079,7 +2230,7 @@ def ingest_replay_dir(
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd Tools/pullplanner && uv run pytest tests/test_ingest_bmr.py`
-Expected: 4 passed.
+Expected: 6 passed.
 
 - [ ] **Step 5: Lint, typecheck, commit**
 
@@ -2101,10 +2252,10 @@ git commit -m "feat: add BMR replay-dir ingester with per-log failure isolation"
 **Interfaces:**
 - Consumes: pull dicts (Task 8), `PullStore` (Task 9), `ingest_replay_dir` (Task 10).
 - Produces:
-  - `pullplanner.emit.report.damage_report(pulls: list[dict]) -> str` — markdown; pure function, does not mutate inputs.
+  - `pullplanner.emit.report.damage_report(pulls: list[dict]) -> str` — markdown; pure function, does not mutate inputs; warns when pulls span multiple extractor SHAs (spec's version-drift requirement).
   - `pullplanner.cli.main(argv: list[str] | None = None) -> int` — subcommands:
     - `pullplanner ingest --replay-dir DIR --data-dir DIR`
-    - `pullplanner report --data-dir DIR --module SUBSTRING`
+    - `pullplanner report --data-dir DIR --module SUBSTRING` — the substring is resolved to exactly one module type via `modules_matching`; zero or multiple matches exit 1 with a clear message (never silently merges distinct fights).
     - data-dir layout: `{data_dir}/pulls.duckdb` + `{data_dir}/pulls/*.json`.
 
 - [ ] **Step 1: Write the failing report test**
@@ -2155,6 +2306,18 @@ def test_report_does_not_mutate_input():
     assert json.dumps(pull, sort_keys=True) == snapshot
 
 
+def test_report_warns_on_mixed_extractor_versions():
+    a = load_fixture()
+    b = load_fixture()
+    b["meta"] = {**b["meta"], "extractorSha": "def5678"}
+    report = damage_report([a, b])
+    assert "extractor versions" in report  # spec: warn when pulls span module versions
+
+
+def test_report_single_version_has_no_warning():
+    assert "extractor versions" not in damage_report([load_fixture()])
+
+
 def test_report_empty_pull_list():
     assert "no pulls" in damage_report([])
 ```
@@ -2188,6 +2351,13 @@ def damage_report(pulls: list[dict]) -> str:
         f"**Pulls:** {len(pulls)} pulls "
         f"({sum(1 for p in pulls if p['meta']['outcome'] == 'kill')} kills, "
         f"{sum(1 for p in pulls if p['meta']['outcome'] == 'wipe')} wipes)",
+    ]
+
+    shas = sorted({p["meta"]["extractorSha"] for p in pulls})
+    if len(shas) > 1:
+        lines += ["", f"> WARNING: pulls span {len(shas)} extractor versions ({', '.join(shas)}) — timings and state IDs may not be comparable"]
+
+    lines += [
         "",
         "| state | reached | median enter | damaging aid | hits/pull | median/target | max/target | deaths |",
         "|---|---|---|---|---|---|---|---|",
@@ -2229,7 +2399,7 @@ def damage_report(pulls: list[dict]) -> str:
 - [ ] **Step 4: Run report tests to verify they pass**
 
 Run: `cd Tools/pullplanner && uv run pytest tests/test_report.py`
-Expected: 4 passed. (Adjust assertions only if the produced markdown is genuinely better structured than the assertion assumed — e.g. exact separator counts — never to hide wrong numbers.)
+Expected: 6 passed. (Adjust assertions only if the produced markdown is genuinely better structured than the assertion assumed — e.g. exact separator counts — never to hide wrong numbers.)
 
 - [ ] **Step 5: Write the failing CLI test**
 
@@ -2240,6 +2410,7 @@ import json
 from pathlib import Path
 
 from pullplanner.cli import main
+from pullplanner.ingest.bmr import ExtractRun
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
 
@@ -2251,9 +2422,9 @@ def test_ingest_then_report_roundtrip(tmp_path, capsys, monkeypatch):
     data = tmp_path / "data"
 
     def fake_extract(log, out_dir):
-        dst = out_dir / f"{log.stem}.e0.M09SVampFatale.json"
+        dst = out_dir / f"{log.stem}-00000000.e0.M09SVampFatale.json"
         dst.write_text(FIXTURE.read_text())
-        return [dst]
+        return ExtractRun(outputs=[dst], failures=0)
 
     monkeypatch.setattr("pullplanner.ingest.bmr.run_replaydump", fake_extract)
 
@@ -2265,6 +2436,34 @@ def test_ingest_then_report_roundtrip(tmp_path, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "# Damage report" in out
     assert "VampStomp" in out
+
+
+def test_report_ambiguous_module_fails_cleanly(tmp_path, capsys, monkeypatch):
+    replays = tmp_path / "replays"
+    replays.mkdir()
+    (replays / "a.log").write_text("x")
+    data = tmp_path / "data"
+
+    def fake_extract(log, out_dir):
+        outputs = []
+        for i, suffix in enumerate(["M09SVampFatale", "M09SVampFataleP2"]):
+            pull = json.loads(FIXTURE.read_text())
+            pull["meta"]["moduleType"] = f"BossMod.Modules.{suffix}"
+            pull["meta"]["encounterIndex"] = i
+            dst = out_dir / f"{log.stem}-00000000.e{i}.{suffix}.json"
+            dst.write_text(json.dumps(pull))
+            outputs.append(dst)
+        return ExtractRun(outputs=outputs, failures=0)
+
+    monkeypatch.setattr("pullplanner.ingest.bmr.run_replaydump", fake_extract)
+    assert main(["ingest", "--replay-dir", str(replays), "--data-dir", str(data)]) == 0
+    capsys.readouterr()
+
+    # substring matching two distinct modules must refuse, not silently merge fights
+    assert main(["report", "--data-dir", str(data), "--module", "M09S"]) == 1
+    assert "ambiguous" in capsys.readouterr().err
+
+    assert main(["report", "--data-dir", str(data), "--module", "M09SVampFataleP2"]) == 0
 
 
 def test_report_unknown_module_fails_cleanly(tmp_path, capsys):
@@ -2320,12 +2519,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        paths = store.pulls_for_module(args.module)
-        if not paths:
+        modules = store.modules_matching(args.module)
+        if not modules:
             print(f"no pulls for module '{args.module}' in {args.data_dir}", file=sys.stderr)
             return 1
+        if len(modules) > 1:
+            print(f"module '{args.module}' is ambiguous, matches: {', '.join(modules)}", file=sys.stderr)
+            return 1
 
-        print(damage_report([load_pull(p) for p in paths]))
+        print(damage_report([load_pull(p) for p in store.pulls_for_module(modules[0])]))
         return 0
 
 
@@ -2412,9 +2614,10 @@ git commit -m "docs: add pullplanner phase-1 README"
 
 ---
 
-## Self-Review Notes (already applied)
+## Self-Review Notes (already applied; revised after external review 2026-07-19)
 
-- Spec coverage for phase 1: extractor (Tasks 2–7), pull DB (Task 9), report (Task 11), malformed-replay isolation (Tasks 7 & 10), idempotence key convention (Task 9), version-drift SHA (Task 4), waymarks/arena in meta (Task 4), state-anchored everything (Tasks 4–6). FFLogs, solver, movement, `validate` are later phases by design.
-- Known deliberate simplifications (documented, not placeholders): killing-blow is "last damaging aid within 10 s"; outcome heuristic is boss-death / all-party-dead; arena info is the module's default bounds (per-state bounds changes come with `validate` in phase 3); `casts` drops the `ActionType` discriminator (IDs suffice for module-enum matching).
-- Type consistency: `PullData` record shapes in Tasks 3–7 match the JSON Schema in Task 8 field-for-field (camelCase applied by the serializer); `IngestResult` field order matches positional construction in Task 10 tests.
+- Spec coverage for phase 1: extractor (Tasks 2–7), pull DB (Task 9), report (Task 11), malformed-replay isolation + retry-failures semantics (Tasks 7 & 10), encounter-unique pull identity (Task 9), version-drift SHA in meta (Task 4) and report warning (Task 11), waymarks/arena in meta (Task 4), state-anchored everything (Tasks 4–6). FFLogs, solver, movement, `validate` are later phases by design.
+- Applied from external review: encounter index in pull keys and path-hash in output names; retry-on-failure ingest semantics with partial-failure signaling via stdout/exit-code contract; `PackDamageEffect` high-damage encoding; damage events restricted to enemy→party via canonical `ReplayUtils.ActionDamage` (excludes `AtSource`); `StateAt` returns 0 past the last state's exit; schema gains role/wipeStateId/absorbed/rect half-dims; report groups by exact module type and warns on mixed extractor SHAs; player cast-bar casts keep real start/resolve with dedup of their resolution actions; golden test fails when the env var is set but nothing was extracted.
+- Known deliberate simplifications (documented, not placeholders): killing-blow is "last damaging aid within 10 s"; outcome heuristic is boss-death / all-party-dead; `absorbed` is the min(taken, shield-before) estimate — raw CurHp/MaxHp/Shield are emitted so Python can refine; arena info is the module's default bounds with rect half-dims, full custom-bounds geometry stays C#-side where phase-3 validation runs the module itself; `casts` drops the `ActionType` discriminator (IDs suffice for module-enum matching); no checked-in golden JSON — that requires committing a replay fixture (replays are private local data), deferred until a small shareable replay exists.
+- Type consistency: `PullData` record shapes in Tasks 3–7 match the JSON Schema in Task 8 field-for-field (camelCase applied by the serializer); `IngestResult`/`ExtractRun` field order matches positional construction in Task 10 tests.
 ```
