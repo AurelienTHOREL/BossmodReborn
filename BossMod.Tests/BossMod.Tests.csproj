@@ -26,6 +26,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../BossMod/BossModReborn.csproj" />
+    <ProjectReference Include="../Tools/ReplayDump/ReplayDump.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- test host needs Dalamud's transitive dlls (Lumina etc.) that Private=false references don't copy -->
