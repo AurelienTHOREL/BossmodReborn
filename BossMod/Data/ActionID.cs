@@ -100,11 +100,13 @@ public readonly struct ActionID(uint raw)
             return actionRow;
         }
 
-        var row = Service.LuminaRow<Lumina.Excel.Sheets.Action>(actionID);
-        (float, string)? data;
+        var row = Service.LuminaGameData != null ? Service.LuminaRow<Lumina.Excel.Sheets.Action>(actionID) : null;
+        if (row == null)
+        {
+            return _spellCache[actionID] = (0f, "");
+        }
 
-        data = (row!.Value.ExtraCastTime100ms * 0.1f, row.Value.Name.ToString());
-        return _spellCache[actionID] = data!.Value;
+        return _spellCache[actionID] = (row.Value.ExtraCastTime100ms * 0.1f, row.Value.Name.ToString());
     }
 
     public readonly bool Equals(ActionID other) => this == other;
