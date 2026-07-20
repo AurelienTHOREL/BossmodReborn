@@ -18,30 +18,14 @@ public class HintCoverageAnalyzerTests
 
     // pure unit: no ops ever ran, so no module was ever active - the victim can never be resolved,
     // and every query must classify as uncovered.
-    // Environmental gap (documented in the report, same shape as the golden-replay caveat below):
-    // Reconstruct's `new WorldState(...)` unconditionally constructs a ClientState, whose ctor reaches
-    // ActionDefinitions.Instance, whose field initializers dereference Service.LuminaGameData - only
-    // ever populated when running inside the Dalamud plugin host with real game sqpack data present.
-    // This test host has neither, so the resulting TypeInitializationException is treated as an
-    // environmental skip instead of a failure (mirrors the golden test's BMR_REPLAY_DIR skip below).
     [Fact]
     public void EmptyOpsResolveEveryQueryToFalse()
     {
         var fingerprint = new MechanicFingerprint(0x10, 0x4501, 111, 0);
         var queries = new List<CoverageQuery> { new(fingerprint, new DateTime(2026, 1, 1), 1UL) };
 
-        Dictionary<MechanicFingerprint, bool> result;
-        try
-        {
-            result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries,
-                new Dictionary<ulong, PartyRolesConfig.Assignment>());
-        }
-        catch (TypeInitializationException ex) when (ex.InnerException is NullReferenceException)
-        {
-            Console.WriteLine("Skipping EmptyOpsResolveEveryQueryToFalse: WorldState's ctor requires " +
-                $"Service.LuminaGameData (only set in-plugin with real game data); got: {ex}");
-            return;
-        }
+        var result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries,
+            new Dictionary<ulong, PartyRolesConfig.Assignment>());
 
         Assert.True(result.TryGetValue(fingerprint, out var covered));
         Assert.False(covered);
@@ -67,18 +51,8 @@ public class HintCoverageAnalyzerTests
         };
         try
         {
-            Dictionary<MechanicFingerprint, bool> result;
-            try
-            {
-                result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries,
-                    new Dictionary<ulong, PartyRolesConfig.Assignment>());
-            }
-            catch (TypeInitializationException ex) when (ex.InnerException is NullReferenceException)
-            {
-                Console.WriteLine("Skipping NeverInvokesEffectiveAssignmentsRemapProvider: WorldState's ctor " +
-                    $"requires Service.LuminaGameData (only set in-plugin with real game data); got: {ex}");
-                return;
-            }
+            var result = HintCoverageAnalyzer.Reconstruct([], TimeSpan.TicksPerSecond, "test", queries,
+                new Dictionary<ulong, PartyRolesConfig.Assignment>());
 
             Assert.False(invoked);
             Assert.True(result.TryGetValue(fingerprint, out var covered));
