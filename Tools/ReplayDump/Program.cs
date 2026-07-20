@@ -15,6 +15,7 @@ public static class Program
         return args[0] switch
         {
             "info" => Info(args[1]),
+            "extract" when args.Length == 4 && args[2] == "-o" => Extract(args[1], args[3]),
             _ => Usage(),
         };
     }
@@ -22,6 +23,7 @@ public static class Program
     private static int Usage()
     {
         Console.Error.WriteLine("usage: ReplayDump info <replay.log>");
+        Console.Error.WriteLine("       ReplayDump extract <replay.log|dir> -o <outdir>");
         return 2;
     }
 
@@ -43,4 +45,56 @@ public static class Program
         var progress = 0f;
         return ReplayParserLog.Parse(path, ref progress, CancellationToken.None);
     }
+
+    private static int Extract(string path, string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var logs = Directory.Exists(path)
+            ? Directory.EnumerateFiles(path, "*.log", SearchOption.AllDirectories).Order().ToList()
+            : [path];
+
+        int written = 0, failed = 0;
+        foreach (var log in logs)
+        {
+            try
+            {
+                var replay = LoadReplay(log);
+                var extractor = new PullExtractor(replay);
+                for (var i = 0; i < replay.Encounters.Count; ++i)
+                {
+                    var info = BossModuleRegistry.FindByOID(replay.Encounters[i].OID);
+                    if (info == null)
+                    {
+                        continue; // no module — nothing downstream can anchor to
+                    }
+
+                    try
+                    {
+                        var pull = extractor.Extract(i);
+                        var name = $"{Path.GetFileNameWithoutExtension(log)}-{PathHash(log)}.e{i}.{info.ModuleType.Name}.json";
+                        File.WriteAllText(Path.Combine(outDir, name), pull.ToJson());
+                        Console.WriteLine($"OK {name} ({pull.Meta.Outcome}, {pull.Meta.Duration:f0}s, {pull.DamageEvents.Count} dmg events, {pull.Deaths.Count} deaths)");
+                        ++written;
+                    }
+                    catch (Exception e)
+                    {
+                        Console.Error.WriteLine($"FAIL {log} encounter {i} ({info.ModuleType.Name}): {e.Message}");
+                        ++failed;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine($"FAIL {log}: {e.Message}");
+                ++failed;
+            }
+        }
+
+        Console.WriteLine($"extracted {written} pulls, {failed} failures");
+        return failed == 0 ? 0 : 1; // partial success is still exit 1 — the ingester must know about failed encounters
+    }
+
+    // stable disambiguator: identically named logs in different directories must not collide in outDir
+    private static string PathHash(string logPath) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(logPath))))[..8];
 }
