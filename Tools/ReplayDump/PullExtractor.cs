@@ -10,6 +10,7 @@ namespace ReplayDump;
 public sealed partial class PullExtractor(Replay replay)
 {
     private const string SchemaVersion = "1";
+    private const float TrackSampleInterval = 0.25f;
 
     public PullData Extract(int encounterIndex)
     {
@@ -148,9 +149,97 @@ public sealed partial class PullExtractor(Replay replay)
         return result;
     }
 
-    // implemented in Task 5
-    private List<ActorTrack> BuildTracks(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline) => [];
-    private List<CastEntry> BuildCasts(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline) => [];
+    private List<ActorTrack> BuildTracks(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
+    {
+        var result = new List<ActorTrack>();
+        var end = Rel(enc.Time.End, enc);
+        foreach (var (p, oid, isPlayer) in TrackedParticipants(enc))
+        {
+            var samples = new List<TrackSample>();
+            for (var t = 0f; t <= end; t += TrackSampleInterval)
+            {
+                var ts = enc.Time.Start.AddSeconds(t);
+                if (!p.ExistsInWorldAt(ts))
+                {
+                    continue;
+                }
+
+                var pr = p.PosRotAt(ts);
+                samples.Add(new(t, StateAt(timeline, t), [pr.X, pr.Y, pr.Z], pr.W));
+            }
+
+            if (samples.Count > 0)
+            {
+                result.Add(new(p.InstanceID, oid, isPlayer, samples));
+            }
+        }
+        return result;
+    }
+
+    private static IEnumerable<(Replay.Participant p, uint oid, bool player)> TrackedParticipants(Replay.Encounter enc)
+    {
+        foreach (var (p, _, _) in enc.PartyMembers)
+        {
+            yield return (p, p.OID, true);
+        }
+
+        foreach (var b in enc.ParticipantsByOID.GetValueOrDefault(enc.OID) ?? [])
+        {
+            yield return (b, enc.OID, false);
+        }
+    }
+
+    private List<CastEntry> BuildCasts(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
+    {
+        var result = new List<CastEntry>();
+        var partySet = enc.PartyMembers.Select(m => m.p).ToHashSet();
+
+        // cast-bar casts (enemy AND player): where mechanics get aimed / real hardcast timings;
+        // party members are unioned in explicitly — they are not reliably in ParticipantsByOID
+        var castSources = enc.ParticipantsByOID.Values.SelectMany(v => v).Concat(partySet).Distinct();
+        foreach (var p in castSources)
+        {
+            foreach (var c in p.Casts)
+            {
+                if (!enc.Time.Contains(c.Time.Start))
+                {
+                    continue;
+                }
+
+                var start = Rel(c.Time.Start, enc);
+                var resolve = Rel(c.Time.End, enc);
+                var pr0 = p.PosRotAt(c.Time.Start);
+                var pr1 = p.PosRotAt(c.Time.End);
+                result.Add(new(c.ID.ID, p.InstanceID, partySet.Contains(p), start, resolve, StateAt(timeline, start),
+                    [pr0.X, pr0.Y, pr0.Z], pr0.W, [pr1.X, pr1.Y, pr1.Z], pr1.W,
+                    c.Target?.InstanceID, c.Target == null ? [c.Location.X, c.Location.Y, c.Location.Z] : null));
+            }
+        }
+
+        // instant player actions — CD usage tracking; actions that resolved a cast-bar cast are
+        // already covered above (same aid, resolution within 1s of cast end)
+        foreach (var a in replay.EncounterActions(enc))
+        {
+            if (!partySet.Contains(a.Source))
+            {
+                continue;
+            }
+
+            if (a.Source.Casts.Any(c => c.ID == a.ID && Math.Abs((a.Timestamp - c.Time.End).TotalSeconds) < 1))
+            {
+                continue;
+            }
+
+            var t = Rel(a.Timestamp, enc);
+            var pr = a.Source.PosRotAt(a.Timestamp);
+            result.Add(new(a.ID.ID, a.Source.InstanceID, true, t, t, StateAt(timeline, t),
+                [pr.X, pr.Y, pr.Z], pr.W, [pr.X, pr.Y, pr.Z], pr.W,
+                a.MainTarget?.InstanceID, a.MainTarget == null ? [a.TargetPos.X, a.TargetPos.Y, a.TargetPos.Z] : null));
+        }
+
+        result.Sort((x, y) => x.Start.CompareTo(y.Start));
+        return result;
+    }
     // implemented in Task 6
     private List<DamageEvent> BuildDamageEvents(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline) => [];
     private List<DeathEntry> BuildDeaths(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline) => [];

@@ -32,6 +32,21 @@ public class PullExtractorTests
         replay.Participants.Add(boss);
         enc.ParticipantsByOID[0x4640u] = [boss];
 
+        var bossCast = new Replay.Cast(new(ActionType.Spell, 40001u), 5f, null, new(100f, 0f, 100f), default, false) { Time = new(T0.AddSeconds(15), T0.AddSeconds(20)) };
+        boss.Casts.Add(bossCast);
+
+        var fx = new ActionEffects();
+        var playerAction = new Replay.Action(new(ActionType.Spell, 7535u), T0.AddSeconds(18), tank, boss, new(100f, 0f, 100f), 0.6f, 1u, 1u, default);
+        playerAction.Targets.Add(new(boss, fx));
+        replay.Actions.Add(playerAction);
+
+        // player cast-bar cast + its resolution action: must emit ONE entry with real start/resolve
+        var tankCast = new Replay.Cast(new(ActionType.Spell, 16552u), 2.5f, boss, new(100f, 0f, 100f), default, false) { Time = new(T0.AddSeconds(30), T0.AddSeconds(32.5)) };
+        tank.Casts.Add(tankCast);
+        var tankCastResolve = new Replay.Action(new(ActionType.Spell, 16552u), T0.AddSeconds(32.6), tank, boss, new(100f, 0f, 100f), 0.6f, 3u, 3u, default);
+        tankCastResolve.Targets.Add(new(boss, fx));
+        replay.Actions.Add(tankCastResolve);
+
         replay.Encounters.Add(enc);
         return (replay, enc);
     }
@@ -86,5 +101,42 @@ public class PullExtractorTests
         // past the last state's exit (desync/shutdown tail): unanchored, NOT the last mechanic
         Assert.Equal(0u, PullExtractor.StateAt(timeline, 40.1f));
         Assert.Equal(0u, PullExtractor.StateAt(timeline, 99f));
+    }
+
+    [Fact]
+    public void Tracks_SamplePartyAndBossWithStateTags()
+    {
+        var (replay, _) = SyntheticEncounter();
+        var pull = new PullExtractor(replay).Extract(0);
+
+        Assert.Equal(2, pull.Tracks.Count);
+        var tank = pull.Tracks.Single(t => t.Player);
+        Assert.True(tank.Samples.Count > 300); // 100s at 4 Hz
+        Assert.Equal(0x10u, tank.Samples[0].StateId);
+        Assert.Equal([100f, 0f, 95f], tank.Samples[0].Pos);
+        Assert.Equal(0x20u, tank.Samples.First(s => s.T >= 10f).StateId);
+    }
+
+    [Fact]
+    public void Casts_EnemyCastBarPlayerCastBarAndInstantAction()
+    {
+        var (replay, _) = SyntheticEncounter();
+        var pull = new PullExtractor(replay).Extract(0);
+
+        var enemy = pull.Casts.Single(c => !c.Player);
+        Assert.Equal(40001u, enemy.Aid);
+        Assert.Equal(15f, enemy.Start, 0.01f);
+        Assert.Equal(20f, enemy.Resolve, 0.01f);
+        Assert.Equal(0x20u, enemy.StateId);
+        Assert.NotNull(enemy.TargetLoc);
+
+        var instant = pull.Casts.Single(c => c.Player && c.Aid == 7535u);
+        Assert.Equal(instant.Start, instant.Resolve);
+        Assert.Equal(0x4000_0001ul, instant.TargetId);
+
+        // cast-bar cast keeps real timings; its resolution action must NOT emit a duplicate
+        var hardcast = Assert.Single(pull.Casts.Where(c => c.Player && c.Aid == 16552u));
+        Assert.Equal(30f, hardcast.Start, 0.01f);
+        Assert.Equal(32.5f, hardcast.Resolve, 0.01f);
     }
 }
