@@ -3,7 +3,7 @@ obj/
 bin/
 *.user
 logs/
-Replay/
+/Replay/
 **/.idea/**
 
 .serena/
