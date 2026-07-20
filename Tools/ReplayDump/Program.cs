@@ -71,7 +71,7 @@ public static class Program
                     try
                     {
                         var pull = extractor.Extract(i);
-                        var name = $"{Path.GetFileNameWithoutExtension(log)}-{PathHash(log)}.e{i}.{info.ModuleType.Name}.json";
+                        var name = OutputName(log, i, info.ModuleType.Name);
                         File.WriteAllText(Path.Combine(outDir, name), pull.ToJson());
                         Console.WriteLine($"OK {name} ({pull.Meta.Outcome}, {pull.Meta.Duration:f0}s, {pull.DamageEvents.Count} dmg events, {pull.Deaths.Count} deaths)");
                         ++written;
@@ -97,4 +97,22 @@ public static class Program
     // stable disambiguator: identically named logs in different directories must not collide in outDir
     private static string PathHash(string logPath) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(logPath))))[..8];
+
+    // whitespace-free by construction: the "OK <name> ..." stdout line is parsed with line.split()[1]
+    internal static string OutputName(string logPath, int encounterIndex, string moduleTypeName) =>
+        $"{SanitizedStem(logPath)}-{PathHash(logPath)}.e{encounterIndex}.{moduleTypeName}.json";
+
+    private static string SanitizedStem(string logPath)
+    {
+        var stem = Path.GetFileNameWithoutExtension(logPath);
+        var chars = stem.ToCharArray();
+        for (var i = 0; i < chars.Length; ++i)
+        {
+            if (char.IsWhiteSpace(chars[i]))
+            {
+                chars[i] = '_';
+            }
+        }
+        return new string(chars);
+    }
 }

@@ -44,6 +44,15 @@ public class ReplayDumpGoldenTests
         Assert.True(extracted > 0, "BMR_REPLAY_DIR is set but no module-matched encounter was extracted — the test proved nothing");
     }
 
+    [Fact]
+    public void OutputName_SanitizesWhitespaceForStdoutContract()
+    {
+        var name = Program.OutputName("/replays/my raid log.log", 2, "M09SVampFatale");
+        Assert.Equal(name, name.Split(' ')[0]); // OK-line parse takes token 1 — the name must be whitespace-free
+        Assert.StartsWith("my_raid_log-", name);
+        Assert.EndsWith(".e2.M09SVampFatale.json", name);
+    }
+
     private static void AssertInvariants(PullData pull)
     {
         Assert.NotEmpty(pull.Meta.ExtractorSha);
