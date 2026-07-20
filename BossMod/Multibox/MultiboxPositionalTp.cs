@@ -255,7 +255,7 @@ sealed class MultiboxPositionalTp(WorldState ws, AIHints hints, ActionManagerEx 
         }
 
         // Safety check — same primitive as Hints.IsPositionSafe / IsDashSafe IPCs.
-        if (ActionDefinitions.IsDashDangerous(player.Position, candidate, hints))
+        if (!ActionPredicate.IsDashSafe(player.Position, candidate, hints))
             return false;
 
         // Preserve player's current Y (height). Boss Y may differ on multi-level arenas;
