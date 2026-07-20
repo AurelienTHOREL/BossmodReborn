@@ -65,6 +65,8 @@ def test_failed_log_is_retried_on_rerun(tmp_path):
         second = ingest_replay_dir(replays, out, store, run_extractor=flaky)
         assert attempts == ["pull0.log", "pull0.log"]
         assert second == IngestResult(logs_processed=1, pulls_ok=1, pulls_failed=0, skipped_logs=0)
+        # the crash's stale failed row is reconciled away by the clean rerun
+        assert store.counts() == {"ok": 1, "failed": 0}
 
 
 def test_ingest_records_invalid_pull_as_failed_and_retries(tmp_path):
@@ -91,6 +93,8 @@ def test_partial_encounter_failure_keeps_ok_pulls_and_retries(tmp_path):
         result = ingest_replay_dir(replays, out, store, run_extractor=partial)
         expected = IngestResult(logs_processed=1, pulls_ok=1, pulls_failed=1, skipped_logs=0)
         assert result == expected
+        # the encounter failure must be durably persisted, not just counted in-memory
+        assert store.counts()["failed"] >= 1
         again = ingest_replay_dir(replays, out, store, run_extractor=partial)
         assert again.skipped_logs == 0  # partial failure → retried
 

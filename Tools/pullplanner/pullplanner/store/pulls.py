@@ -93,6 +93,12 @@ class PullStore:
             [key, replay_path, error, datetime.now(UTC)],
         )
 
+    def clear_failures_for_log(self, replay_path: str) -> None:
+        """Remove failed rows for a replay log whose latest run superseded them."""
+        self._con.execute(
+            "DELETE FROM pulls WHERE status = 'failed' AND replay_path = ?", [replay_path]
+        )
+
     def modules_matching(self, substring: str) -> list[str]:
         sql = (
             "SELECT DISTINCT module FROM pulls WHERE status = 'ok' "

@@ -56,6 +56,16 @@ def test_record_failed_then_ok_upgrades(tmp_path):
         assert store.counts() == {"ok": 1, "failed": 0}
 
 
+def test_clear_failures_for_log_removes_only_that_logs_failed_rows(tmp_path):
+    with make_store(tmp_path) as store:
+        module = meta()["moduleType"]
+        store.record_ok(pull_key("/r/a.log", module, 0), FIXTURE, meta())
+        store.record_failed(pull_key("/r/a.log", "<encounter-failures>", -1), "/r/a.log", "boom")
+        store.record_failed(pull_key("/r/b.log", "<encounter-failures>", -1), "/r/b.log", "boom")
+        store.clear_failures_for_log("/r/a.log")
+        assert store.counts() == {"ok": 1, "failed": 1}
+
+
 def test_log_processing_tracks_mtime(tmp_path):
     log = tmp_path / "a.log"
     log.write_text("x")

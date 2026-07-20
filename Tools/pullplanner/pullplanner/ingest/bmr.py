@@ -115,8 +115,15 @@ def ingest_replay_dir(
             store.record_ok(pk, json_path, m)
             pulls_ok += 1
 
+        if run.failures > 0:
+            store.record_failed(
+                pull_key(str(log), "<encounter-failures>", -1),
+                str(log),
+                f"{run.failures} encounter(s) failed extraction; see ReplayDump stderr",
+            )
         pulls_failed += run.failures
         if clean:
+            store.clear_failures_for_log(str(log))
             store.mark_log_processed(log)
 
     return IngestResult(logs_processed, pulls_ok, pulls_failed, skipped)
