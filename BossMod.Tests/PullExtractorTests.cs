@@ -47,9 +47,26 @@ public class PullExtractorTests
         tankCastResolve.Targets.Add(new(boss, fx));
         replay.Actions.Add(tankCastResolve);
 
+        var dmgFx = new ActionEffects();
+        dmgFx[0] = PackDamageEffect(85000);
+        var bossHit = new Replay.Action(new(ActionType.Spell, 40001u), T0.AddSeconds(20), boss, tank, new(100f, 0f, 95f), 0f, 2u, 2u, default);
+        bossHit.Targets.Add(new(tank, dmgFx));
+        replay.Actions.Add(bossHit);
+
+        replay.Statuses.Add(new(1193u, 0, tank, tank, 15f, 0) { Time = new(T0.AddSeconds(14), T0.AddSeconds(29)) }); // reprisal-style mit active at the hit
+        replay.Statuses.Add(new(2707u, 1, tank, tank, 5f, 0) { Time = new(T0.AddSeconds(30), T0.AddSeconds(35)) }); // not active at the hit
+        tank.HPMPHistory[T0] = new(143000u, 168000u, 12000u, 10000u, 10000u);
+
         replay.Encounters.Add(enc);
         return (replay, enc);
     }
+
+    // amounts > 0xFFFF need the high byte (Param3, shift 32) and the 0x40 flag (Param4, shift 40)
+    private static ulong PackDamageEffect(int amount) =>
+        (ulong)ActionEffectType.Damage
+        | ((ulong)((amount >> 16) & 0xFF) << 32)
+        | (amount > 0xFFFF ? (ulong)0x40 << 40 : 0)
+        | ((ulong)(amount & 0xFFFF) << 48);
 
     [Fact]
     public void Timeline_EnterExitAreRelativeAndContiguous()
@@ -138,5 +155,65 @@ public class PullExtractorTests
         var hardcast = Assert.Single(pull.Casts, c => c.Player && c.Aid == 16552u);
         Assert.Equal(30f, hardcast.Start, 0.01f);
         Assert.Equal(32.5f, hardcast.Resolve, 0.01f);
+    }
+
+    [Fact]
+    public void DamageEvents_CaptureTakenAbsorbedHpStatusesAndPositions()
+    {
+        var (replay, _) = SyntheticEncounter();
+        var pull = new PullExtractor(replay).Extract(0);
+
+        var ev = Assert.Single(pull.DamageEvents);
+        Assert.Equal(20f, ev.T, 0.01f);
+        Assert.Equal(0x20u, ev.StateId);
+        Assert.Equal(40001u, ev.Aid);
+
+        var tgt = Assert.Single(ev.Targets);
+        Assert.Equal(85000, tgt.Taken); // > 0xFFFF: exercises the high-damage encoding
+        Assert.Equal(12000, tgt.Absorbed); // min(taken, shield before the hit)
+        Assert.Equal(143000u, tgt.CurHp);
+        Assert.Equal(12000u, tgt.Shield);
+        Assert.Equal([100f, 0f, 95f], tgt.Pos);
+        Assert.Equal(1193u, Assert.Single(tgt.Statuses).Id); // only the status active at snapshot
+    }
+
+    [Fact]
+    public void DamageEvents_ExcludePlayerSourcedDamage()
+    {
+        var (replay, enc) = SyntheticEncounter();
+        var boss = enc.ParticipantsByOID[0x4640u][0];
+        var fx = new ActionEffects();
+        fx[0] = PackDamageEffect(50000);
+        var playerHit = new Replay.Action(new(ActionType.Spell, 7536u), T0.AddSeconds(22), enc.PartyMembers[0].p, boss, new(100f, 0f, 100f), 0.6f, 4u, 4u, default);
+        playerHit.Targets.Add(new(boss, fx));
+        replay.Actions.Add(playerHit);
+
+        var pull = new PullExtractor(replay).Extract(0);
+        Assert.Single(pull.DamageEvents); // still only the boss raidwide — party GCDs are not mitigation data
+    }
+
+    [Fact]
+    public void Deaths_CarryPositionStateAndKillingBlow()
+    {
+        var (replay, _) = SyntheticEncounter();
+        var pull = new PullExtractor(replay).Extract(0);
+
+        var death = Assert.Single(pull.Deaths);
+        Assert.Equal(0x1000_0001ul, death.Id);
+        Assert.Equal(50f, death.T, 0.01f);
+        Assert.Equal(0u, death.StateId); // t=50 is past the last state's exit (40s) — unanchored tail
+        Assert.Null(death.KillingAid); // only damage was at t=20, outside the 10s killing-blow window
+    }
+
+    [Fact]
+    public void Deaths_KillingBlowFoundWithinWindow()
+    {
+        var (replay, enc) = SyntheticEncounter();
+        var tank = enc.PartyMembers[0].p;
+        tank.DeadHistory.Clear();
+        tank.DeadHistory[T0.AddSeconds(25)] = true;
+        var pull = new PullExtractor(replay).Extract(0);
+
+        Assert.Equal(40001u, Assert.Single(pull.Deaths).KillingAid);
     }
 }

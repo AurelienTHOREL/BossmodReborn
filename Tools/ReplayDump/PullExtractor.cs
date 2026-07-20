@@ -240,7 +240,106 @@ public sealed partial class PullExtractor(Replay replay)
         result.Sort((x, y) => x.Start.CompareTo(y.Start));
         return result;
     }
-    // implemented in Task 6
-    private List<DamageEvent> BuildDamageEvents(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline) => [];
-    private List<DeathEntry> BuildDeaths(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline) => [];
+    // enemy→party damage only: this feeds the mitigation profile. Player damage dealt lives in
+    // casts (CD tracking) and meta.duration (kill-time estimation) — including it here would
+    // drown raidwides in GCD noise.
+    private List<DamageEvent> BuildDamageEvents(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
+    {
+        var partySet = enc.PartyMembers.Select(m => m.p).ToHashSet();
+        var statusesByTarget = new Dictionary<Replay.Participant, List<Replay.Status>>();
+        foreach (var s in replay.EncounterStatuses(enc))
+        {
+            if (!statusesByTarget.TryGetValue(s.Target, out var list))
+            {
+                statusesByTarget[s.Target] = list = [];
+            }
+            list.Add(s);
+        }
+
+        var result = new List<DamageEvent>();
+        foreach (var a in replay.EncounterActions(enc))
+        {
+            if (partySet.Contains(a.Source))
+            {
+                continue;
+            }
+
+            var targets = new List<DamageTarget>();
+            foreach (var tgt in a.Targets)
+            {
+                if (!partySet.Contains(tgt.Target))
+                {
+                    continue;
+                }
+
+                var taken = ReplayUtils.ActionDamage(tgt);
+                if (taken == 0)
+                {
+                    continue;
+                }
+
+                var pr = tgt.Target.PosRotAt(a.Timestamp);
+                var hp = tgt.Target.HPMPAt(a.Timestamp);
+                var statuses = new List<StatusRef>();
+                foreach (var s in statusesByTarget.GetValueOrDefault(tgt.Target) ?? [])
+                {
+                    if (s.Time.Contains(a.Timestamp))
+                    {
+                        statuses.Add(new(s.ID, s.Source?.InstanceID ?? 0, s.StartingExtra));
+                    }
+                }
+
+                targets.Add(new(tgt.Target.InstanceID, [pr.X, pr.Y, pr.Z], pr.W, taken, Math.Min(taken, (int)hp.Shield), hp.CurHP, hp.MaxHP, hp.Shield, statuses));
+            }
+
+            if (targets.Count == 0)
+            {
+                continue;
+            }
+
+            var t = Rel(a.Timestamp, enc);
+            var spr = a.Source.PosRotAt(a.Timestamp);
+            result.Add(new(t, StateAt(timeline, t), a.ID.ID, a.Source.InstanceID, [spr.X, spr.Y, spr.Z], spr.W, targets));
+        }
+        return result;
+    }
+
+    private List<DeathEntry> BuildDeaths(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
+    {
+        var result = new List<DeathEntry>();
+        foreach (var (p, _, _) in enc.PartyMembers)
+        {
+            foreach (var kv in p.DeadHistory)
+            {
+                if (!kv.Value || !enc.Time.Contains(kv.Key))
+                {
+                    continue;
+                }
+
+                var t = Rel(kv.Key, enc);
+                var pr = p.PosRotAt(kv.Key);
+                result.Add(new(p.InstanceID, t, StateAt(timeline, t), [pr.X, pr.Y, pr.Z], FindKillingBlow(enc, p, kv.Key)));
+            }
+        }
+        result.Sort((x, y) => x.T.CompareTo(y.T));
+        return result;
+    }
+
+    private uint? FindKillingBlow(Replay.Encounter enc, Replay.Participant victim, DateTime death)
+    {
+        uint? result = null;
+        foreach (var a in replay.EncounterActions(enc))
+        {
+            if (a.Timestamp > death)
+            {
+                continue;
+            }
+
+            if ((death - a.Timestamp).TotalSeconds <= 10 && a.Targets.Any(t => t.Target == victim && ReplayUtils.ActionDamage(t) > 0))
+            {
+                result = a.ID.ID;
+            }
+        }
+        return result;
+    }
 }
