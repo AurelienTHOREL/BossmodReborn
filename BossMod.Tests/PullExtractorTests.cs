@@ -135,7 +135,7 @@ public class PullExtractorTests
         Assert.Equal(0x4000_0001ul, instant.TargetId);
 
         // cast-bar cast keeps real timings; its resolution action must NOT emit a duplicate
-        var hardcast = Assert.Single(pull.Casts.Where(c => c.Player && c.Aid == 16552u));
+        var hardcast = Assert.Single(pull.Casts, c => c.Player && c.Aid == 16552u);
         Assert.Equal(30f, hardcast.Start, 0.01f);
         Assert.Equal(32.5f, hardcast.Resolve, 0.01f);
     }
