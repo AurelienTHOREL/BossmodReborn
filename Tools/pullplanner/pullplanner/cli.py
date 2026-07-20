@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"{result.logs_processed} logs processed ({result.skipped_logs} unchanged), "
                 f"{result.pulls_ok} ok, {result.pulls_failed} failed"
             )
-            return 0
+            return 0 if result.pulls_failed == 0 else 1
 
         modules = store.modules_matching(args.module)
         if not modules:

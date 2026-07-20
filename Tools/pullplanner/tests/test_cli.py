@@ -30,6 +30,25 @@ def test_ingest_then_report_roundtrip(tmp_path, capsys, monkeypatch):
     assert "VampStomp" in out
 
 
+def test_ingest_returns_nonzero_when_pulls_failed(tmp_path, capsys, monkeypatch):
+    replays = tmp_path / "replays"
+    replays.mkdir()
+    (replays / "a.log").write_text("x")
+    data = tmp_path / "data"
+
+    def fake_extract(log, out_dir):
+        dst = out_dir / f"{log.stem}-00000000.e0.M09SVampFatale.json"
+        dst.write_text(FIXTURE.read_text())
+        return ExtractRun(outputs=[dst], failures=1)
+
+    monkeypatch.setattr("pullplanner.ingest.bmr.run_replaydump", fake_extract)
+
+    assert main(["ingest", "--replay-dir", str(replays), "--data-dir", str(data)]) == 1
+    out = capsys.readouterr().out
+    assert "1 ok" in out
+    assert "1 failed" in out
+
+
 def test_report_ambiguous_module_fails_cleanly(tmp_path, capsys, monkeypatch):
     replays = tmp_path / "replays"
     replays.mkdir()
