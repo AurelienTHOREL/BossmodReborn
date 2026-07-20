@@ -1,0 +1,34 @@
+[project]
+name = "pullplanner"
+version = "0.1.0"
+description = "Offline coordination and cooldown plan generation from BMR replays and FFLogs"
+requires-python = ">=3.13"
+dependencies = [
+    "duckdb==1.5.4",
+    "jsonschema==4.26.0",
+]
+
+[project.scripts]
+pullplanner = "pullplanner.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "ty"]
+
+[build-system]
+requires = ["uv_build>=0.7.19,<0.8.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "pullplanner"
+module-root = ""
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "PTH"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

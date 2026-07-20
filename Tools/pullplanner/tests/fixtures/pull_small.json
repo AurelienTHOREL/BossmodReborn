@@ -1,0 +1,37 @@
+{
+  "meta": {
+    "schemaVersion": "1", "source": "bmr", "replayPath": "/replays/synth.log", "encounterIndex": 0,
+    "oid": 17984, "moduleType": "BossMod.Modules.Dawntrail.Savage.M09SVampFatale.M09SVampFatale",
+    "zoneId": 1234, "gameVersion": "2026.07.01.0000.0000", "extractorSha": "abc1234",
+    "duration": 100.0, "outcome": "wipe", "wipeStateId": 32, "countdownOnPull": 15.9,
+    "comp": [{"id": 268435457, "name": "Tank One", "class": "WAR", "role": "Tank", "level": 100, "slot": 0}],
+    "arena": {"center": [100.0, 100.0], "boundsType": "ArenaBoundsCircle", "radius": 20.0},
+    "waymarks": {"A": [100.0, 0.0, 90.0]}
+  },
+  "timeline": [
+    {"id": 16, "name": "Intro", "comment": "", "enter": 0.0, "exit": 10.0, "phase": 0},
+    {"id": 32, "name": "VampStomp", "comment": "raidwide", "enter": 10.0, "exit": 40.0, "phase": 0}
+  ],
+  "tracks": [
+    {"id": 268435457, "oid": 0, "player": true, "samples": [
+      {"t": 0.0, "stateId": 16, "pos": [100.0, 0.0, 95.0], "heading": 1.57},
+      {"t": 20.0, "stateId": 32, "pos": [100.0, 0.0, 96.0], "heading": 1.57}
+    ]}
+  ],
+  "casts": [
+    {"aid": 40001, "sourceId": 1073741825, "player": false, "start": 15.0, "resolve": 20.0, "stateId": 32,
+     "sourcePosStart": [100.0, 0.0, 100.0], "headingStart": 0.0, "sourcePosResolve": [100.0, 0.0, 100.0], "headingResolve": 0.0,
+     "targetId": null, "targetLoc": [100.0, 0.0, 100.0]}
+  ],
+  "damageEvents": [
+    {"t": 20.0, "stateId": 32, "aid": 40001, "sourceId": 1073741825, "sourcePos": [100.0, 0.0, 100.0], "sourceHeading": 0.0,
+     "targets": [{"id": 268435457, "pos": [100.0, 0.0, 96.0], "heading": 1.57, "taken": 85000, "absorbed": 12000, "curHp": 143000, "maxHp": 168000, "shield": 12000,
+                  "statuses": [{"id": 1193, "sourceId": 268435457, "extra": 0}]}]},
+    {"t": 35.0, "stateId": 32, "aid": 40002, "sourceId": 1073741825, "sourcePos": [100.0, 0.0, 100.0], "sourceHeading": 0.0,
+     "targets": [{"id": 268435457, "pos": [100.0, 0.0, 96.0], "heading": 1.57, "taken": 60000, "absorbed": 0, "curHp": 58000, "maxHp": 168000, "shield": 0,
+                  "statuses": []}]}
+  ],
+  "deaths": [
+    {"id": 268435457, "t": 36.0, "stateId": 32, "pos": [100.0, 0.0, 96.0], "killingAid": 40002}
+  ]
+}
