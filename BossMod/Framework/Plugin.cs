@@ -281,6 +281,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _fightTimeline.Dispose();
         _pullObserver.Dispose();
         _bossmod.Dispose();
+        _rsr.Dispose();
         CommandManager.RemoveHandler("/bmr");
         GarbageCollection();
     }
