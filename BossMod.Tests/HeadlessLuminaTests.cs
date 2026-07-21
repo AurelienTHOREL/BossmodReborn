@@ -17,4 +17,16 @@ public class HeadlessLuminaTests
         var aid = new ActionID(ActionType.Spell, 3593u);
         Assert.Equal("", aid.Name());
     }
+
+    [Fact]
+    public void LuminaSheet_ReturnsNull_WithoutGameData()
+    {
+        Assert.Null(Service.LuminaSheet<Lumina.Excel.Sheets.Action>());
+    }
+
+    [Fact]
+    public void CharacterIsOmnidirectional_ReturnsFalse_WithoutGameData()
+    {
+        Assert.False(Utils.CharacterIsOmnidirectional(12345u));
+    }
 }
