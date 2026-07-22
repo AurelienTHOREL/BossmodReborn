@@ -1057,7 +1057,7 @@ git commit -m "feat: render mitigation plans as markdown and json"
 - Produces: `pullplanner mitplan --data-dir DIR --module SUBSTRING [--threshold 0.8] [--out FILE] [--json-out FILE] [--audit]`.
   - Module resolution identical to `report` (exact via `modules_matching`, ambiguous/none → exit 1).
   - Comp: taken from the LAST ok pull's `meta.comp` (latest ingested — the current roster).
-  - `--audit`: instead of solving, list every `player: true` cast aid observed in the pulls (with cast count and owner jobs) that has no `actions.yaml` entry and appears ≥ `pulls/2` times, sorted by count desc; exit 0. This is the table-growth loop.
+  - `--audit`: instead of solving, list every `player: true` cast aid observed in the pulls (with cast count and owner jobs) that has no `actions.yaml` entry, appears ≥ `pulls/2` times, AND averages ≤ 5 casts per pull (`count / len(pulls) <= 5`); sorted by count desc; exit 0. This is the table-growth loop. (Amended after real-data E2E: cooldown-class actions fire ~1-10×/pull while GCDs fire dozens-to-hundreds×/pull — without the upper bound the list drowns in combo spam.)
   - Default: solve; write markdown to `--out` (default stdout); optional `--json-out`; exit 0 when feasible, 2 when unsatisfiable (distinct from 1 = usage/resolution errors).
 
 - [ ] **Step 1: Write the failing tests**
