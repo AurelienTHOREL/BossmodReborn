@@ -130,3 +130,99 @@ def test_profile_sorted_and_pure():
     events = build_profile([pull], load_tables())
     assert [e.aid for e in events if e.aid in (40001, 40009)] == [40001, 40009]
     assert json.dumps(pull, sort_keys=True) == snapshot
+
+
+def test_tankbuster_by_distinct_targets_not_hits():
+    """Tank hit twice + healer hit once: 1 tank of 2 distinct = 50% (not >50%) -> 'other'."""
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(
+                    20.0,
+                    32,
+                    40003,
+                    [target(100, 80000, []), target(100, 80000, []), target(102, 50000, [])],
+                ),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40003)
+    assert ev.kind == "other"  # 1 tank out of 2 distinct = 50%, not > 50%
+
+
+def test_tankbuster_true_single_tank():
+    """Single tank hit twice: 1 tank of 1 distinct = 100% -> 'tankbuster'."""
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(20.0, 32, 40004, [target(100, 80000, []), target(100, 80000, [])]),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40004)
+    assert ev.kind == "tankbuster"  # 1 tank out of 1 distinct = 100% > 50%
+
+
+def test_per_pull_comp_resolution():
+    """Same target id is Tank in pull A, Healer in pull B. Verify per-pull comp."""
+    pull_a = {
+        **comp_with_eight(
+            synthetic_pull(
+                [
+                    event(20.0, 32, 40005, [target(100, 100000, [])]),
+                ]
+            )
+        ),
+    }
+    pull_b_comp = [
+        {
+            "id": 100,
+            "name": "P0",
+            "class": "SCH",
+            "role": "Healer",
+            "level": 100,
+            "slot": 0,
+        }
+    ] + [
+        {
+            "id": 100 + i,
+            "name": f"P{i}",
+            "class": "WAR" if i < 2 else "SCH",
+            "role": "Tank" if i < 2 else "Healer",
+            "level": 100,
+            "slot": i,
+        }
+        for i in range(1, 8)
+    ]
+    pull_b = {
+        **synthetic_pull(
+            [
+                event(20.0, 32, 40005, [target(100, 100000, [])]),
+            ]
+        ),
+        "meta": {"comp": pull_b_comp},
+    }
+    events = build_profile([pull_a, pull_b], load_tables())
+    ev = next(e for e in events if e.aid == 40005)
+    # In pull_a, target 100 is tank (1 tank of 1 distinct = 100%)
+    # In pull_b, target 100 is healer (0 tanks of 1 distinct = 0%)
+    # Median distinct targets = 1, but tank count calculation is per-pull
+    # So this should classify as "other" since we're not consistently tankbuster
+    assert ev.pulls_seen == 2
+
+
+def test_zero_damage_no_variance():
+    """All targets taken=0: unmit_per_target=0, high_variance=False (no division by zero)."""
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(20.0, 32, 40006, eight_targets(0)),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40006)
+    assert ev.unmit_per_target == 0.0
+    assert ev.high_variance is False

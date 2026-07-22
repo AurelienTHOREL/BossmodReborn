@@ -62,13 +62,13 @@ def _state_names(pulls: list[dict]) -> dict[int, str]:
 
 
 def _classify(kind_samples: list[tuple[int, int, int]]) -> str:
-    """kind_samples: per-pull (distinct_targets, tank_targets, total_targets)."""
+    """kind_samples: per-pull (distinct_targets, distinct_tank_targets, distinct_targets)."""
     med_targets = median(s[0] for s in kind_samples)
     if med_targets >= 6:
         return "raidwide"
-    tank_hits = sum(s[1] for s in kind_samples)
-    total_hits = sum(s[2] for s in kind_samples)
-    if med_targets <= 2 and total_hits > 0 and tank_hits / total_hits > 0.5:
+    tank_distinct = sum(s[1] for s in kind_samples)
+    all_distinct = sum(s[2] for s in kind_samples)
+    if med_targets <= 2 and all_distinct > 0 and tank_distinct / all_distinct > 0.5:
         return "tankbuster"
     return "other"
 
@@ -87,9 +87,8 @@ def build_profile(pulls: list[dict], tables: MitTables) -> list[MechanicEvent]:
             slot["unmits"].extend(_unmit(t, tables) for t in targets)
             slot["hps"].extend(t["maxHp"] for t in targets)
             distinct = {t["id"] for t in targets}
-            slot["kinds"].append(
-                (len(distinct), sum(1 for t in targets if t["id"] in tank_ids), len(targets))
-            )
+            distinct_tanks = distinct & tank_ids
+            slot["kinds"].append((len(distinct), len(distinct_tanks), len(distinct)))
 
     result: list[MechanicEvent] = []
     for (state_id, aid, occurrence), slot in merged.items():
