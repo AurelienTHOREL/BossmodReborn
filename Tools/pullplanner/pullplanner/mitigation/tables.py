@@ -54,6 +54,8 @@ def load_tables(path: Path | None = None) -> MitTables:
 
     actions: list[MitAction] = []
     for row in rows:
+        if not isinstance(row, dict):
+            raise TableValidationError(f"{src.name}: entry {row!r} is not a mapping")
         label = str(row.get("name", row))
         missing = _REQUIRED_KEYS - row.keys()
         if missing:
@@ -75,6 +77,8 @@ def load_tables(path: Path | None = None) -> MitTables:
             raise TableValidationError(f"{src.name}: '{label}' mit out of range: {action.mit}")
         if action.cooldown <= 0 or action.duration <= 0:
             raise TableValidationError(f"{src.name}: '{label}' needs positive duration/cooldown")
+        if action.shield_potency < 0:
+            raise TableValidationError(f"{src.name}: '{label}' negative shield_potency")
         if action.mit == 0.0 and action.shield_potency == 0:
             raise TableValidationError(f"{src.name}: '{label}' mitigates nothing")
         actions.append(action)

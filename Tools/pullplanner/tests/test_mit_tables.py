@@ -45,3 +45,21 @@ def test_duplicate_aid_rejected(tmp_path: Path):
     dup.write_text("actions:\n" + row + row)
     with pytest.raises(TableValidationError, match="duplicate"):
         load_tables(dup)
+
+
+def test_non_mapping_row_rejected(tmp_path: Path):
+    bad = tmp_path / "bad_row.yaml"
+    bad.write_text("actions:\n  - just a string\n")
+    with pytest.raises(TableValidationError, match="not a mapping"):
+        load_tables(bad)
+
+
+def test_negative_shield_potency_rejected(tmp_path: Path):
+    row = (
+        "  - {aid: 1, name: Neg, job: ALL, scope: party, mit: 0.1,"
+        " shield_potency: -5, duration: 10, cooldown: 60, status_id: 2}\n"
+    )
+    bad = tmp_path / "neg_shield.yaml"
+    bad.write_text("actions:\n" + row)
+    with pytest.raises(TableValidationError, match="negative"):
+        load_tables(bad)
