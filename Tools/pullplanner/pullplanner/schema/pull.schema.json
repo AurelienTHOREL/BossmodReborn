@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pull.schema.json",
+  "title": "BMR extracted pull",
+  "type": "object",
+  "required": ["meta", "timeline", "tracks", "casts", "damageEvents", "deaths"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "statusRef": {
+      "type": "object",
+      "required": ["id", "sourceId", "extra"],
+      "properties": {"id": {"type": "integer"}, "sourceId": {"type": "integer"}, "extra": {"type": "integer"}}
+    }
+  },
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["schemaVersion", "source", "replayPath", "encounterIndex", "oid", "zoneId", "gameVersion", "extractorSha", "duration", "outcome", "countdownOnPull", "comp", "waymarks"],
+      "properties": {
+        "schemaVersion": {"const": "1"},
+        "source": {"enum": ["bmr", "fflogs"]},
+        "replayPath": {"type": "string"},
+        "encounterIndex": {"type": "integer", "minimum": 0},
+        "oid": {"type": "integer"},
+        "moduleType": {"type": ["string", "null"]},
+        "zoneId": {"type": "integer"},
+        "gameVersion": {"type": "string"},
+        "extractorSha": {"type": "string", "minLength": 1},
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        "outcome": {"enum": ["kill", "wipe", "unknown"]},
+        "wipeStateId": {"type": ["integer", "null"]},
+        "countdownOnPull": {"type": "number"},
+        "comp": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "class", "role", "level", "slot"],
+            "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "class": {"type": "string"}, "role": {"type": "string"}, "level": {"type": "integer"}, "slot": {"type": "integer"}}
+          }
+        },
+        "arena": {
+          "type": ["object", "null"],
+          "required": ["center", "boundsType", "radius"],
+          "properties": {
+            "center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+            "boundsType": {"type": "string"},
+            "radius": {"type": "number"},
+            "halfWidth": {"type": ["number", "null"]},
+            "halfHeight": {"type": ["number", "null"]}
+          }
+        },
+        "waymarks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/vec3"}}
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "comment", "enter", "exit", "phase"],
+        "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "comment": {"type": "string"}, "enter": {"type": "number"}, "exit": {"type": "number"}, "phase": {"type": "integer"}}
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "oid", "player", "samples"],
+        "properties": {
+          "id": {"type": "integer"}, "oid": {"type": "integer"}, "player": {"type": "boolean"},
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["t", "stateId", "pos", "heading"],
+              "properties": {"t": {"type": "number"}, "stateId": {"type": "integer"}, "pos": {"$ref": "#/$defs/vec3"}, "heading": {"type": "number"}}
+            }
+          }
+        }
+      }
+    },
+    "casts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["aid", "sourceId", "player", "start", "resolve", "stateId", "sourcePosStart", "headingStart", "sourcePosResolve", "headingResolve"],
+        "properties": {
+          "aid": {"type": "integer"}, "sourceId": {"type": "integer"}, "player": {"type": "boolean"},
+          "start": {"type": "number"}, "resolve": {"type": "number"}, "stateId": {"type": "integer"},
+          "sourcePosStart": {"$ref": "#/$defs/vec3"}, "headingStart": {"type": "number"},
+          "sourcePosResolve": {"$ref": "#/$defs/vec3"}, "headingResolve": {"type": "number"},
+          "targetId": {"type": ["integer", "null"]}, "targetLoc": {"anyOf": [{"$ref": "#/$defs/vec3"}, {"type": "null"}]}
+        }
+      }
+    },
+    "damageEvents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t", "stateId", "aid", "sourceId", "sourcePos", "sourceHeading", "targets"],
+        "properties": {
+          "t": {"type": "number"}, "stateId": {"type": "integer"}, "aid": {"type": "integer"}, "sourceId": {"type": "integer"},
+          "sourcePos": {"$ref": "#/$defs/vec3"}, "sourceHeading": {"type": "number"},
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "pos", "heading", "taken", "absorbed", "curHp", "maxHp", "shield", "statuses"],
+              "properties": {
+                "id": {"type": "integer"}, "pos": {"$ref": "#/$defs/vec3"}, "heading": {"type": "number"},
+                "taken": {"type": "integer", "minimum": 0}, "absorbed": {"type": "integer", "minimum": 0},
+                "curHp": {"type": "integer"}, "maxHp": {"type": "integer"}, "shield": {"type": "integer"},
+                "statuses": {"type": "array", "items": {"$ref": "#/$defs/statusRef"}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "deaths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "t", "stateId", "pos"],
+        "properties": {"id": {"type": "integer"}, "t": {"type": "number"}, "stateId": {"type": "integer"}, "pos": {"$ref": "#/$defs/vec3"}, "killingAid": {"type": ["integer", "null"]}}
+      }
+    }
+  }
+}

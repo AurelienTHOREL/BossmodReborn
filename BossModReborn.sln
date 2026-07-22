@@ -4,6 +4,8 @@ VisualStudioVersion = 18.5.11723.231 stable
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BossModReborn", "BossMod\BossModReborn.csproj", "{13C812E9-0D42-4B95-8646-40EEBF30636F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ReplayDump", "Tools\ReplayDump\ReplayDump.csproj", "{AFC10CA4-071C-41A3-B434-44B7692A7250}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -20,6 +22,14 @@ Global
 		{13C812E9-0D42-4B95-8646-40EEBF30636F}.Release|Any CPU.Build.0 = Release|x64
 		{13C812E9-0D42-4B95-8646-40EEBF30636F}.Release|x64.ActiveCfg = Release|x64
 		{13C812E9-0D42-4B95-8646-40EEBF30636F}.Release|x64.Build.0 = Release|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Debug|Any CPU.Build.0 = Debug|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Debug|x64.ActiveCfg = Debug|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Debug|x64.Build.0 = Debug|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Release|Any CPU.ActiveCfg = Release|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Release|Any CPU.Build.0 = Release|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Release|x64.ActiveCfg = Release|x64
+		{AFC10CA4-071C-41A3-B434-44B7692A7250}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

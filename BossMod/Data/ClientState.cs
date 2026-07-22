@@ -195,6 +195,11 @@ public sealed class ClientState
     public ClientState()
     {
         Inventory = [];
+        if (Service.LuminaGameData == null)
+        {
+            return; // headless (tests/replay tools): ActionDefinitions requires game data
+        }
+
         foreach (var it in ActionDefinitions.Instance.SupportedItems)
         {
             Inventory[it] = default;

@@ -26,6 +26,19 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../BossMod/BossModReborn.csproj" />
+    <ProjectReference Include="../Tools/ReplayDump/ReplayDump.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Reference metadata (HintPath) items aren't transitive via ProjectReference, so BossMod's
+         Lumina types (e.g. ExcelSheet<T>, Sheets.Action) aren't visible here without this. -->
+    <Reference Include="Lumina">
+      <HintPath>$(DalamudLibPath)Lumina.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Lumina.Excel">
+      <HintPath>$(DalamudLibPath)Lumina.Excel.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <!-- test host needs Dalamud's transitive dlls (Lumina etc.) that Private=false references don't copy -->
