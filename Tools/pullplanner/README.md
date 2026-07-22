@@ -25,7 +25,10 @@ report per-state damage timelines.
 - `fflogs` ingests top-ranked kills as pulls (state-anchored against your own replays; fights
   that can't be anchored with ≥0.5 confidence are skipped with a reason). `mitplan` then blends
   them into the damage profile and, unless `--no-prior`, biases assignments toward what top
-  kills actually used. Raw API responses cache forever under `out/fflogs-cache/`.
+  kills actually used. Raw API responses cache forever under `out/fflogs-cache/`. A mechanic
+  seen with different damage types across BMR and fflogs sources degrades to `special` typing
+  (conservative min(phys, mag) mitigation coverage; may slightly underestimate unmit on hits
+  covered by a typed status).
 - Dev: `uv run pytest`, `uv run ruff check .`, `uv run ty check`.
 
 Next phases (not yet implemented): movement clustering, `ReplayDump validate`.

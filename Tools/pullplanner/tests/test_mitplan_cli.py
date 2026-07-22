@@ -3,6 +3,7 @@ from pathlib import Path
 
 from pullplanner.cli import main
 from pullplanner.ingest.bmr import ExtractRun
+from pullplanner.store.pulls import PullStore, pull_key
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
 
@@ -155,8 +156,25 @@ def test_mitplan_audit_lists_untabled_casts(tmp_path, capsys, monkeypatch):
         return {**pull, "casts": casts}
 
     data = ingest_fixture_pull(tmp_path, monkeypatch, mutate=with_unknown_cast)
+
+    # an fflogs-source pull with its own unknown cast — the log party's casts are not
+    # candidates for growing actions.yaml for the user's own comp.
+    fflogs_pull = with_unknown_cast(json.loads(FIXTURE.read_text()))
+    fflogs_pull["meta"]["source"] = "fflogs"
+    fflogs_pull["meta"]["replayPath"] = "fflogs://ZZZ/1"
+    fflogs_pull["casts"] = [_cast(77777, 10.0 + i) for i in range(3)]
+    dst = data / "pulls" / "fflogs_ZZZ_1.json"
+    dst.write_text(json.dumps(fflogs_pull))
+    with PullStore(data / "pulls.duckdb") as store:
+        store.record_ok(
+            pull_key(fflogs_pull["meta"]["replayPath"], fflogs_pull["meta"]["moduleType"], 0),
+            dst,
+            fflogs_pull["meta"],
+        )
+
     assert main(["mitplan", "--data-dir", str(data), "--module", "M09S", "--audit"]) == 0
     out = capsys.readouterr().out
     assert "99123" in out  # unknown cast listed
     assert "7535" not in out  # Reprisal is already in the table
     assert "88888" not in out  # GCD-frequency spam excluded by the per-pull cap
+    assert "77777" not in out  # fflogs-source pull's casts are never table-growth candidates

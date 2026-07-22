@@ -55,7 +55,7 @@ def normalize_fight(
     fight: dict, reference: ReferenceAnchors, min_confidence: float = 0.5
 ) -> NormalizeResult:
     """Schema-valid pull dict from a fight blob, or an explicit skip with reason."""
-    anchor = anchor_fight(fight["enemy_casts"], reference, fight["start"])
+    anchor = anchor_fight(fight["enemy_casts"], reference)
     if anchor.confidence < min_confidence:
         return NormalizeResult(
             None,

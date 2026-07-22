@@ -53,7 +53,7 @@ def test_anchor_fight_maps_and_scores():
         {"timestamp": 58000, "abilityGameID": 40002},
         {"timestamp": 70000, "abilityGameID": 99999},  # unknown to reference
     ]
-    result = anchor_fight(fight_casts, ref, fight_start=1000)
+    result = anchor_fight(fight_casts, ref)
     assert result.state_for[(40001, 0)] == 16
     assert result.state_for[(40001, 1)] == 48
     assert result.state_for[(40002, 0)] == 32

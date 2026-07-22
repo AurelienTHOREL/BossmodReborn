@@ -41,10 +41,13 @@ _AUDIT_MAX_PER_PULL = 5  # cooldowns fire ~1-10x/pull; GCDs fire dozens-hundreds
 
 
 def _run_audit(pulls: list[dict], tables: MitTables) -> int:
-    threshold_count = max(1, len(pulls) // 2)
+    # fflogs pulls carry the log party's own casts, not the user's comp — never candidates
+    # for growing actions.yaml.
+    own_pulls = [p for p in pulls if p["meta"]["source"] != "fflogs"]
+    threshold_count = max(1, len(own_pulls) // 2)
     counts: dict[int, int] = {}
     jobs: dict[int, set[str]] = {}
-    for pull in pulls:
+    for pull in own_pulls:
         comp_jobs = {c["id"]: c["class"] for c in pull["meta"]["comp"]}
         for c in pull["casts"]:
             if c["player"] and tables.action_for_aid(c["aid"]) is None:
@@ -52,7 +55,7 @@ def _run_audit(pulls: list[dict], tables: MitTables) -> int:
                 jobs.setdefault(c["aid"], set()).add(comp_jobs.get(c["sourceId"], "?"))
     print("observed player casts missing from actions.yaml (candidates to add):")
     for aid, n in sorted(counts.items(), key=lambda kv: -kv[1]):
-        if n >= threshold_count and n / len(pulls) <= _AUDIT_MAX_PER_PULL:
+        if n >= threshold_count and n / len(own_pulls) <= _AUDIT_MAX_PER_PULL:
             print(f"  aid {aid}: {n} casts by {', '.join(sorted(jobs[aid]))}")
     return 0
 
@@ -74,7 +77,8 @@ def _run_mitplan(args: argparse.Namespace, store: PullStore) -> int:
         return _run_audit(pulls, tables)
 
     events = build_profile(pulls, tables)
-    comp = pulls[-1]["meta"]["comp"]
+    own_pulls = [p for p in pulls if p["meta"]["source"] != "fflogs"]
+    comp = (own_pulls or pulls)[-1]["meta"]["comp"]
 
     fflogs_kills = [
         p for p in pulls if p["meta"]["source"] == "fflogs" and p["meta"]["outcome"] == "kill"
@@ -99,6 +103,12 @@ def _run_mitplan(args: argparse.Namespace, store: PullStore) -> int:
 
 
 def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
+    if not 0.0 < args.min_confidence <= 1.0:
+        print(
+            f"--min-confidence must be in (0, 1], got {args.min_confidence}",
+            file=sys.stderr,
+        )
+        return 1
     module = _resolve_module(store, args.module, args.data_dir)
     if module is None:
         return 1
@@ -130,13 +140,16 @@ def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
             skipped += 1
             continue
         dst = pulls_dir / f"fflogs_{fight['code']}_{fight['fight']}.json"
-        dst.write_text(json.dumps(result.pull))
+        tmp = dst.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(result.pull))
         try:
-            pull = load_pull(dst)
+            pull = load_pull(tmp)
         except PullValidationError as e:
             print(f"skip fflogs://{fight['code']}/{fight['fight']}: {e}", file=sys.stderr)
             skipped += 1
+            tmp.unlink()
             continue
+        tmp.replace(dst)
         store.record_ok(pull_key(pull["meta"]["replayPath"], module, 0), dst, pull["meta"])
         ingested += 1
     print(f"ingested {ingested} kills, skipped {skipped}")

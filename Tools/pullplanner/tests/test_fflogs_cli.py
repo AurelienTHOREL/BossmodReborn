@@ -164,7 +164,7 @@ def test_fflogs_skips_invalid_cached_fight_and_continues(tmp_path, capsys, monke
     from pullplanner.schema import load_pull as real_load_pull
 
     def flaky_load_pull(path):
-        if path.name == "fflogs_AAA_7.json":
+        if path.name == "fflogs_AAA_7.json.tmp":
             raise PullValidationError(f"{path.name}: corrupt cached fight")
         return real_load_pull(path)
 
@@ -174,3 +174,74 @@ def test_fflogs_skips_invalid_cached_fight_and_continues(tmp_path, capsys, monke
     assert code == 0
     out = capsys.readouterr().out
     assert "ingested 1 kills, skipped 1" in out
+
+
+def test_fflogs_invalid_reingest_does_not_clobber_valid_pull(tmp_path, capsys, monkeypatch):
+    """A bad re-fetch of a fight already ingested must never overwrite the good file on disk,
+    nor its 'ok' store row, with an invalid payload."""
+    from pullplanner.schema import PullValidationError
+    from pullplanner.schema import load_pull as real_load_pull
+    from pullplanner.store.pulls import PullStore
+
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    wire_fflogs(monkeypatch, [fflogs_fight()])
+    assert (
+        main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"]) == 0
+    )
+    dst = data / "pulls" / "fflogs_AAA_7.json"
+    good_content = dst.read_text()
+
+    def flaky_load_pull(path):
+        if path.name == "fflogs_AAA_7.json.tmp":
+            raise PullValidationError(f"{path.name}: corrupt refresh")
+        return real_load_pull(path)
+
+    monkeypatch.setattr("pullplanner.cli.load_pull", flaky_load_pull)
+
+    code = main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"])
+    assert code == 1  # nothing new ingested on this run
+    assert "skip fflogs://AAA/7" in capsys.readouterr().err
+    assert dst.read_text() == good_content
+    assert not (data / "pulls" / "fflogs_AAA_7.json.tmp").exists()
+
+    with PullStore(data / "pulls.duckdb") as store:
+        assert store.counts()["ok"] == 2  # bmr reference pull + the still-good fflogs pull
+
+
+def test_mitplan_uses_own_comp_not_fflogs_roster(tmp_path, capsys, monkeypatch):
+    """expand_comp must draw from the user's own pulls, never the fflogs kill's roster —
+    those actors are someone else's raid, not the toolkit mitplan is solving for."""
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    fight = fflogs_fight()
+    fight["damage_taken"][0]["amount"] = 200000
+    fight["damage_taken"][0]["unmitigatedAmount"] = 250000
+    wire_fflogs(monkeypatch, [fight])
+    assert (
+        main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"]) == 0
+    )
+    out_md = tmp_path / "plan.md"
+    main(["mitplan", "--data-dir", str(data), "--module", "M09S", "--out", str(out_md)])
+    content = out_md.read_text()
+    assert "Tank One" in content  # BMR comp's owner name
+    assert "(T)" not in content  # fflogs actor's short name must never appear as a tool owner
+    assert "(H)" not in content
+
+
+def test_fflogs_rejects_invalid_min_confidence(tmp_path, capsys, monkeypatch):
+    data = tmp_path / "data"
+    wire_fflogs(monkeypatch, [fflogs_fight()])
+    code = main(
+        [
+            "fflogs",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--encounter-id",
+            "99",
+            "--min-confidence",
+            "1.5",
+        ]
+    )
+    assert code == 1
+    assert "--min-confidence" in capsys.readouterr().err

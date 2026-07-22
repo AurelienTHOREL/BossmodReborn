@@ -53,9 +53,7 @@ def build_reference(pulls: list[dict]) -> ReferenceAnchors:
     return ReferenceAnchors(by_key=by_key, state_names=names, module=module)
 
 
-def anchor_fight(
-    enemy_casts: list[dict], reference: ReferenceAnchors, fight_start: float
-) -> AnchorResult:
+def anchor_fight(enemy_casts: list[dict], reference: ReferenceAnchors) -> AnchorResult:
     """Adopt reference stateIds for a fight's enemy casts matched by (aid, occurrence)."""
     ordered = sorted(
         (c for c in enemy_casts if c.get("type", "cast") == "cast"),
