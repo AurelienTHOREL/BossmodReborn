@@ -24,6 +24,7 @@ class MechanicEvent:
     max_hp: float
     pulls_seen: int
     high_variance: bool
+    state_enter: float | None = None
 
 
 def _unmit(target: dict, tables: MitTables, dmg_type: str) -> float:
@@ -89,9 +90,10 @@ def build_profile(pulls: list[dict], tables: MitTables) -> list[MechanicEvent]:
 
     for pull in pulls:
         tank_ids = {c["id"] for c in pull["meta"]["comp"] if c["role"] == "Tank"}
+        state_enters = {s["id"]: s["enter"] for s in pull["timeline"]}
         for key, events in _occurrences(pull).items():
             slot = merged.setdefault(
-                key, {"times": [], "targets": [], "kinds": [], "dmg_types": set()}
+                key, {"times": [], "targets": [], "kinds": [], "dmg_types": set(), "enters": []}
             )
             slot["times"].append(min(e["t"] for e in events))
             slot["dmg_types"].update(e["dmgType"] for e in events)
@@ -100,6 +102,9 @@ def build_profile(pulls: list[dict], tables: MitTables) -> list[MechanicEvent]:
             distinct = {t["id"] for t in targets}
             distinct_tanks = distinct & tank_ids
             slot["kinds"].append((len(distinct), len(distinct_tanks)))
+            state_id = key[0]
+            if state_id in state_enters:
+                slot["enters"].append(state_enters[state_id])
 
     result: list[MechanicEvent] = []
     for (state_id, aid, occurrence), slot in merged.items():
@@ -119,6 +124,7 @@ def build_profile(pulls: list[dict], tables: MitTables) -> list[MechanicEvent]:
                 max_hp=median(t["maxHp"] for t in slot["targets"]),
                 pulls_seen=len(slot["times"]),
                 high_variance=unmit_med > 0 and max(unmits) / unmit_med > _VARIANCE_RATIO,
+                state_enter=median(slot["enters"]) if slot["enters"] else None,
             )
         )
     result.sort(key=lambda e: (e.t, e.state_id, e.aid))

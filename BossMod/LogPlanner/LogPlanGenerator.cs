@@ -11,6 +11,33 @@ public static class LogPlanGenerator
     public const float LeadSeconds = 1f;    // press slightly before the log timing
     public const float WindowSeconds = 10f; // tolerance window for PlanExecution
 
+    // Non-utility rotation modules registered for a class, ordered the same way the UI presents
+    // them (Definition.Order, then DisplayName); callers that need a single default pick take
+    // options[0]. Shared by UILogPlannerWindow (party table default) and MitPlanCommand (no
+    // party/UI to ask, so every job in an imported file gets this same default).
+    public static List<(Type Type, RotationModuleRegistry.Entry Entry)> StandardModulesFor(
+        Class cls)
+    {
+        List<(Type, RotationModuleRegistry.Entry)> result = [];
+        foreach (var (type, entry) in RotationModuleRegistry.Modules)
+        {
+            if (!entry.Definition.Classes[(int)cls])
+                continue;
+            var name = entry.Definition.DisplayName;
+            var category = entry.Definition.Category;
+            var isUtility = name.StartsWith("Utility:", StringComparison.Ordinal)
+                || category.Contains("Utility", StringComparison.OrdinalIgnoreCase);
+            if (isUtility)
+                continue;
+            result.Add((type, entry));
+        }
+        result.Sort((a, b) => a.Item2.Definition.Order != b.Item2.Definition.Order
+            ? a.Item2.Definition.Order.CompareTo(b.Item2.Definition.Order)
+            : string.CompareOrdinal(a.Item2.Definition.DisplayName,
+                b.Item2.Definition.DisplayName));
+        return result;
+    }
+
     public static GeneratedPlan Generate(
         Type encounter, int planLevel, Class cls, Type standardModuleType,
         RaalmFight fight, string reportId, StateMachine sm,

@@ -287,3 +287,31 @@ def test_zero_damage_no_variance():
     ev = next(e for e in events if e.aid == 40006)
     assert ev.unmit_per_target == 0.0
     assert ev.high_variance is False
+
+
+def test_state_enter_from_timeline():
+    """State 32 in the fixture timeline enters at 10.0 -> events in that state carry it."""
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(20.0, 32, 40007, eight_targets(10000)),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40007)
+    assert ev.state_enter == 10.0
+
+
+def test_state_enter_none_when_absent_from_timeline():
+    """stateId 0 is not present in any pull's timeline -> state_enter is None."""
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(20.0, 0, 40008, eight_targets(10000)),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40008)
+    assert ev.state_enter is None

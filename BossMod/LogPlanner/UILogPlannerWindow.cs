@@ -151,7 +151,7 @@ public sealed class UILogPlannerWindow : UIWindow
 
             var name = actor?.Name ?? (member.Name.Length > 0 ? member.Name : "?");
             if (!optionsByClass.TryGetValue(cls, out var options))
-                optionsByClass[cls] = options = StandardModulesFor(cls);
+                optionsByClass[cls] = options = LogPlanGenerator.StandardModulesFor(cls);
             if (options.Count == 0)
             {
                 skipped.Add((name, cls));
@@ -208,29 +208,6 @@ public sealed class UILogPlannerWindow : UIWindow
             }
         }
         ImGui.PopID();
-    }
-
-    private static List<(Type Type, RotationModuleRegistry.Entry Entry)> StandardModulesFor(
-        Class cls)
-    {
-        List<(Type, RotationModuleRegistry.Entry)> result = [];
-        foreach (var (type, entry) in RotationModuleRegistry.Modules)
-        {
-            if (!entry.Definition.Classes[(int)cls])
-                continue;
-            var name = entry.Definition.DisplayName;
-            var category = entry.Definition.Category;
-            var isUtility = name.StartsWith("Utility:", StringComparison.Ordinal)
-                || category.Contains("Utility", StringComparison.OrdinalIgnoreCase);
-            if (isUtility)
-                continue;
-            result.Add((type, entry));
-        }
-        result.Sort((a, b) => a.Item2.Definition.Order != b.Item2.Definition.Order
-            ? a.Item2.Definition.Order.CompareTo(b.Item2.Definition.Order)
-            : string.CompareOrdinal(a.Item2.Definition.DisplayName,
-                b.Item2.Definition.DisplayName));
-        return result;
     }
 
     private void DrawFetchControls()
