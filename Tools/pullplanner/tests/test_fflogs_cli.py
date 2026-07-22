@@ -41,10 +41,10 @@ def ingest_bmr_reference(tmp_path, monkeypatch) -> Path:
     return data
 
 
-def fflogs_fight() -> dict:
+def fflogs_fight(code: str = "AAA", fight: int = 7) -> dict:
     return {
-        "code": "AAA",
-        "fight": 7,
+        "code": code,
+        "fight": fight,
         "start": 1000,
         "end": 301000,
         "kill": True,
@@ -112,3 +112,65 @@ def test_mitplan_reports_prior(tmp_path, capsys, monkeypatch):
         ["mitplan", "--data-dir", str(data), "--module", "M09S", "--out", str(out_md), "--no-prior"]
     )
     assert "Prior:" not in out_md.read_text()
+
+
+def test_fflogs_reference_uses_meta_source_not_filename(tmp_path, capsys, monkeypatch):
+    """A BMR-source pull whose filename happens to start with 'fflogs_' must still be usable
+    as reference material — the filter is meta.source, never the on-disk filename."""
+    replays = tmp_path / "replays"
+    replays.mkdir()
+    (replays / "a.log").write_text("x")
+    data = tmp_path / "data"
+
+    def fake_extract(log, out_dir):
+        pull = json.loads(FIXTURE.read_text())
+        pull["meta"]["replayPath"] = str(log)
+        pull["casts"] = [
+            {
+                "aid": 40001,
+                "sourceId": 1,
+                "player": False,
+                "start": 15.0,
+                "resolve": 20.0,
+                "stateId": 32,
+                "sourcePosStart": [0, 0, 0],
+                "headingStart": 0.0,
+                "sourcePosResolve": [0, 0, 0],
+                "headingResolve": 0.0,
+                "targetId": None,
+                "targetLoc": None,
+            },
+        ]
+        # filename deliberately looks like an fflogs-sourced pull despite meta.source == "bmr"
+        dst = out_dir / f"fflogs_{log.stem}-00000000.e0.M09SVampFatale.json"
+        dst.write_text(json.dumps(pull))
+        return ExtractRun(outputs=[dst], failures=0)
+
+    monkeypatch.setattr("pullplanner.ingest.bmr.run_replaydump", fake_extract)
+    assert main(["ingest", "--replay-dir", str(replays), "--data-dir", str(data)]) == 0
+
+    wire_fflogs(monkeypatch, [fflogs_fight()])
+    code = main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"])
+    assert code == 0
+    assert "ingested 1" in capsys.readouterr().out
+
+
+def test_fflogs_skips_invalid_cached_fight_and_continues(tmp_path, capsys, monkeypatch):
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    fights = [fflogs_fight(code="AAA", fight=7), fflogs_fight(code="BBB", fight=8)]
+    wire_fflogs(monkeypatch, fights)
+
+    from pullplanner.schema import PullValidationError
+    from pullplanner.schema import load_pull as real_load_pull
+
+    def flaky_load_pull(path):
+        if path.name == "fflogs_AAA_7.json":
+            raise PullValidationError(f"{path.name}: corrupt cached fight")
+        return real_load_pull(path)
+
+    monkeypatch.setattr("pullplanner.cli.load_pull", flaky_load_pull)
+
+    code = main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "ingested 1 kills, skipped 1" in out

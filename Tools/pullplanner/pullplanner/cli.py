@@ -17,7 +17,7 @@ from pullplanner.mitigation.prior import build_prior
 from pullplanner.mitigation.profile import build_profile
 from pullplanner.mitigation.solver import expand_comp, solve
 from pullplanner.mitigation.tables import MitTables, load_tables
-from pullplanner.schema import load_pull
+from pullplanner.schema import PullValidationError, load_pull
 from pullplanner.store.pulls import PullStore, pull_key
 
 
@@ -102,9 +102,8 @@ def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
     module = _resolve_module(store, args.module, args.data_dir)
     if module is None:
         return 1
-    bmr_pulls = [
-        load_pull(p) for p in store.pulls_for_module(module) if not p.name.startswith("fflogs_")
-    ]
+    pulls = [load_pull(p) for p in store.pulls_for_module(module)]
+    bmr_pulls = [p for p in pulls if p["meta"]["source"] != "fflogs"]
     if not bmr_pulls:
         print(f"no pulls to build a reference for '{module}'", file=sys.stderr)
         return 1
@@ -132,7 +131,12 @@ def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
             continue
         dst = pulls_dir / f"fflogs_{fight['code']}_{fight['fight']}.json"
         dst.write_text(json.dumps(result.pull))
-        pull = load_pull(dst)
+        try:
+            pull = load_pull(dst)
+        except PullValidationError as e:
+            print(f"skip fflogs://{fight['code']}/{fight['fight']}: {e}", file=sys.stderr)
+            skipped += 1
+            continue
         store.record_ok(pull_key(pull["meta"]["replayPath"], module, 0), dst, pull["meta"])
         ingested += 1
     print(f"ingested {ingested} kills, skipped {skipped}")
