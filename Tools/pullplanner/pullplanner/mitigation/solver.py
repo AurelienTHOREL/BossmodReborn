@@ -118,8 +118,14 @@ def solve(
     threshold: float = 0.8,
     shield_hp_per_potency: float = 60.0,
     time_budget_s: float = 10.0,
+    prior: dict[tuple[int, int, int, int], float] | None = None,
 ) -> SolveResult:
-    """Assign cooldowns to dangerous events; on infeasibility, report per-event deficits."""
+    """Assign cooldowns to dangerous events; on infeasibility, report per-event deficits.
+
+    `prior` optionally biases the objective toward (state_id, aid, occurrence, action_aid)
+    combinations that top-kill pulls actually used near that event (see `mitigation.prior`).
+    """
+    prior = prior or {}
     dangerous = [e for e in events if e.kind in ("raidwide", "tankbuster")]
     required = {id(e): _req_bp(e, threshold) for e in dangerous}
     log_ratios = {id(e): _log_ratio(e, threshold) for e in dangerous}
@@ -156,6 +162,14 @@ def solve(
             else:
                 model.add(cover >= required[id(e)])
 
+        bonus_terms = []
+        for (i, j), var in x.items():
+            e = dangerous[j]
+            key = (e.state_id, e.aid, e.occurrence, tools[i].action.aid)
+            coeff = round(200 * prior.get(key, 0.0))
+            if coeff > 0:
+                bonus_terms.append(coeff * var)
+
         for i, t in enumerate(tools):
             uses = [(j, e) for j, e in enumerate(dangerous) if (i, j) in x]
             for a in range(len(uses)):
@@ -180,10 +194,11 @@ def solve(
             slack_terms.append(s)
 
         use_cost = _USE_COST * sum(x.values()) if x else 0
+        bonus = sum(bonus_terms) if bonus_terms else 0
         if with_relief and relief:
-            model.minimize(1000 * sum(relief.values()) + use_cost - sum(slack_terms))
+            model.minimize(1000 * sum(relief.values()) + use_cost - sum(slack_terms) - bonus)
         else:
-            model.maximize(sum(slack_terms) - use_cost)
+            model.maximize(sum(slack_terms) - use_cost + bonus)
         return model, x, relief
 
     def run(with_relief: bool):
