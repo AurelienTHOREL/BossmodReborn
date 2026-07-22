@@ -426,7 +426,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             Service.ChatGui.Print("[BMR] mitplan: usage: /bmr mitplan <path to json>");
             return;
         }
-        LogPlanner.MitPlanCommand.Execute(messageData[1], _rotationDB.Plans, _ws,
+        LogPlanner.MitPlanCommand.Execute(string.Join(" ", messageData[1..]), _rotationDB.Plans, _ws,
             _mboxCdPlanWriter, msg => Service.ChatGui.Print(msg));
     }
 

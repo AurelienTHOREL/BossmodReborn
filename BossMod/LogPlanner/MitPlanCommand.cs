@@ -37,18 +37,31 @@ public static class MitPlanCommand
             return;
         }
 
+        HashSet<string> printedWarnings = [];
+        List<ImportedMitPlan> storable = [];
         foreach (var imp in imported)
         {
-            planDB.ModifyPlan(null, imp.Plan);
             var entries = imp.Plan.Modules.Sum(m => m.Tracks.Sum(t => t.Count));
-            print($"[BMR] imported plan for {imp.Cls} ({entries} entries)");
+            if (entries == 0)
+            {
+                print($"[BMR] mitplan: plan for {imp.Cls} has no mappable entries - skipped");
+            }
+            else
+            {
+                planDB.ModifyPlan(null, imp.Plan);
+                print($"[BMR] imported plan for {imp.Cls} ({entries} entries)");
+                storable.Add(imp);
+            }
+
             foreach (var warning in imp.Warnings)
-                print($"mitplan: {warning}");
+                if (printedWarnings.Add(warning))
+                    print($"mitplan: {warning}");
             foreach (var unmapped in imp.Unmapped)
                 print($"mitplan: unmapped {unmapped}");
         }
 
-        PushBatch(planDB, ws, pushWriter, print, info.ModuleType, imported);
+        if (storable.Count > 0)
+            PushBatch(planDB, ws, pushWriter, print, info.ModuleType, storable);
     }
 
     private static void PushBatch(PlanDatabase planDB, WorldState ws,
@@ -71,7 +84,7 @@ public static class MitPlanCommand
         if (pushWriter.WriteCdPlanBatch(json))
             print($"[BMR] mitplan: pushed to alts ({imported.Count} plans)");
         else
-            print("mitplan: push failed - batch too large for the transport (plans saved "
+            print("[BMR] mitplan: push failed - batch too large for the transport (plans saved "
                 + "locally)");
     }
 
