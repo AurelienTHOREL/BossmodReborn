@@ -48,6 +48,12 @@ def _run_audit(pulls: list[dict], tables: MitTables) -> int:
 
 
 def _run_mitplan(args: argparse.Namespace, store: PullStore) -> int:
+    if not 0.0 < args.threshold <= 1.0:
+        print(
+            f"--threshold must be in (0, 1], got {args.threshold}",
+            file=sys.stderr,
+        )
+        return 1
     module = _resolve_module(store, args.module, args.data_dir)
     if module is None:
         return 1

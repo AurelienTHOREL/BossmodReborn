@@ -16,7 +16,10 @@ report per-state damage timelines.
 - `REPLAYDUMP_CMD` overrides the extractor invocation (default: `dotnet run --project ../ReplayDump -c Release --`).
 - `mitplan` solves cooldown coverage per mechanic (CP-SAT; exit 2 = honest "toolkit can't cover
   these hits" with per-hit deficits). `pullplanner/mitigation/actions.yaml` is user-maintained
-  data — verify percentages in-game; `--audit` shows observed casts the table lacks.
+  data — verify percentages in-game; `--audit` shows observed casts the table lacks. Known
+  limitation: tool durations aren't modeled — one cast covering multiple clustered hits is
+  counted once per hit, so UNSATISFIABLE may overstate deficits for hits closer together than
+  a tool's duration (phase-2b item, alongside the audit casts/minute discriminator).
 - Dev: `uv run pytest`, `uv run ruff check .`, `uv run ty check`.
 
 Next phases (not yet implemented): FFLogs ingestion (builds on `Tools/fflogs_positions`),

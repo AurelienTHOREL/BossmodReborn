@@ -122,6 +122,10 @@ def solve(
     dangerous = [e for e in events if e.kind in ("raidwide", "tankbuster")]
     required = {id(e): _req_bp(e, threshold) for e in dangerous}
     log_ratios = {id(e): _log_ratio(e, threshold) for e in dangerous}
+    # Hazard: this infers "is a tank slot" from self/target-scope rows in actions.yaml, since
+    # today every such row is a tank personal cooldown. Adding a non-tank self/target-scope
+    # row (e.g. a healer personal) would silently misclassify that owner's slot as a tank;
+    # there is no real role field on ToolInstance/MitAction to check instead.
     tank_slots = {
         t.owner_slot
         for t in tools
@@ -146,7 +150,7 @@ def solve(
                 terms.append(x[(i, j)] * bp)
             cover = sum(terms) if terms else 0
             if with_relief:
-                relief[j] = model.new_int_var(0, 30000, f"d_{j}")
+                relief[j] = model.new_int_var(0, required[id(e)], f"d_{j}")
                 model.add(cover + relief[j] >= required[id(e)])
             else:
                 model.add(cover >= required[id(e)])

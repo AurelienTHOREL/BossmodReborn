@@ -2,6 +2,9 @@
 # mit is a fraction (0.10 = 10%); for split phys/mag values use the LOWER (conservative).
 # Grow this table from your own replays: `uv run pullplanner mitplan --module X --audit`
 # lists observed party mitigation casts that are missing here.
+# Hazard: solver.py derives tank_slots from scope in (self, target), since every current
+# self/target-scope row here is a tank personal cooldown. Adding a non-tank self/target-scope
+# row (e.g. a healer personal) will break that derivation — it needs a real role field first.
 actions:
   # role-shared
   - {aid: 7535, name: Reprisal, job: ALL_TANKS, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 60, status_id: 1193}

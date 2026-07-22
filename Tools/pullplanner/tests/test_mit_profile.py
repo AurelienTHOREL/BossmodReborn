@@ -211,6 +211,41 @@ def test_per_pull_comp_resolution():
     # Median distinct targets = 1, but tank count calculation is per-pull
     # So this should classify as "other" since we're not consistently tankbuster
     assert ev.pulls_seen == 2
+    assert ev.kind == "other"
+
+
+def test_unmit_reversal_includes_absorbed():
+    """Absorbed damage must be added back before reversing the mitigation factor."""
+    reprisal = [{"id": 1193, "sourceId": 100, "extra": 0}]
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(
+                    20.0,
+                    32,
+                    40010,
+                    [
+                        {
+                            "id": 100 + i,
+                            "pos": [100.0, 0.0, 96.0],
+                            "heading": 0.0,
+                            "taken": 90000,
+                            "absorbed": 10000,
+                            "curHp": 168000,
+                            "maxHp": 168000,
+                            "shield": 0,
+                            "statuses": reprisal,
+                        }
+                        for i in range(8)
+                    ],
+                ),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40010)
+    # (90000 + 10000) observed under 10% reprisal -> ~111111 unmitigated
+    assert abs(ev.unmit_per_target - 111111.0) < 1.0
 
 
 def test_zero_damage_no_variance():

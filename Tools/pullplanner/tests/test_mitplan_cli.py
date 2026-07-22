@@ -136,6 +136,13 @@ def _cast(aid: int, t: float) -> dict:
     }
 
 
+def test_mitplan_rejects_invalid_threshold(tmp_path, capsys, monkeypatch):
+    data = ingest_fixture_pull(tmp_path, monkeypatch, mutate=big_raidwide)
+    code = main(["mitplan", "--data-dir", str(data), "--module", "M09S", "--threshold", "0"])
+    assert code == 1
+    assert "threshold" in capsys.readouterr().err
+
+
 def test_mitplan_audit_lists_untabled_casts(tmp_path, capsys, monkeypatch):
     def with_unknown_cast(pull: dict) -> dict:
         pull = big_raidwide(pull)

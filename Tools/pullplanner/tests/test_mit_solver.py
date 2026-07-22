@@ -91,6 +91,16 @@ def test_infeasible_reports_deficit():
     assert 0.4 < d.missing_fraction < 0.7
 
 
+def test_enrage_scale_hit_reports_deficit_not_crash():
+    # req_bp for this hit vastly exceeds the old flat 30000 relief bound; must still solve.
+    events = [raidwide(20.0, 9_999_999.0)]
+    tools = [tool("Small", 0.10, 60.0)]
+    result = solve(events, tools)
+    assert result.feasible is False
+    (d,) = result.deficits
+    assert 0.9 < d.missing_fraction < 1.0
+
+
 def test_tankbuster_accepts_tank_personal():
     # needs ~35% mitigation: Rampart alone (20%) is not enough, forces the party tool too
     tb = MechanicEvent(
