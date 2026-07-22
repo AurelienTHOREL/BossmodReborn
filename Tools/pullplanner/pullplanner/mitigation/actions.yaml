@@ -1,5 +1,6 @@
 # Mitigation action table — hand-maintained DATA, not code truth.
-# mit is a fraction (0.10 = 10%); for split phys/mag values use the LOWER (conservative).
+# mit_phys/mit_mag are fractions (0.10 = 10%) per damage type; most tools are uniform,
+# but Feint/Addle-style tools differ and magic-only tools have mit_phys 0.
 # Grow this table from your own replays: `uv run pullplanner mitplan --module X --audit`
 # lists observed party mitigation casts that are missing here.
 # Hazard: solver.py derives tank_slots from scope in (self, target), since every current
@@ -7,24 +8,36 @@
 # row (e.g. a healer personal) will break that derivation — it needs a real role field first.
 actions:
   # role-shared
-  - {aid: 7535, name: Reprisal, job: ALL_TANKS, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 60, status_id: 1193}
-  - {aid: 7549, name: Feint, job: ALL_MELEE, scope: party, mit: 0.05, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1195}
-  - {aid: 7560, name: Addle, job: ALL_CASTERS, scope: party, mit: 0.05, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1203}
-  - {aid: 7531, name: Rampart, job: ALL_TANKS, scope: self, mit: 0.20, shield_potency: 0, duration: 20, cooldown: 90, status_id: 1191}
+  - {aid: 7535, name: Reprisal, job: ALL_TANKS, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 60, status_id: 1193}
+  - {aid: 7549, name: Feint, job: ALL_MELEE, scope: party, mit_phys: 0.10, mit_mag: 0.05, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1195}
+  - {aid: 7560, name: Addle, job: ALL_CASTERS, scope: party, mit_phys: 0.05, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1203}
+  - {aid: 7531, name: Rampart, job: ALL_TANKS, scope: self, mit_phys: 0.20, mit_mag: 0.20, shield_potency: 0, duration: 20, cooldown: 90, status_id: 1191}
   # tank party mits
-  - {aid: 3540, name: DivineVeil, job: PLD, scope: party, mit: 0.0, shield_potency: 400, duration: 30, cooldown: 90, status_id: 727}
-  - {aid: 7388, name: ShakeItOff, job: WAR, scope: party, mit: 0.0, shield_potency: 500, duration: 30, cooldown: 90, status_id: 1457}
-  - {aid: 16471, name: DarkMissionary, job: DRK, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1894}
-  - {aid: 16160, name: HeartOfLight, job: GNB, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1839}
+  - {aid: 3540, name: DivineVeil, job: PLD, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 400, duration: 30, cooldown: 90, status_id: 727}
+  - {aid: 7385, name: PassageOfArms, job: PLD, scope: party, mit_phys: 0.15, mit_mag: 0.15, shield_potency: 0, duration: 18, cooldown: 120, status_id: 1176}
+  - {aid: 7388, name: ShakeItOff, job: WAR, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 500, duration: 30, cooldown: 90, status_id: 1457}
+  - {aid: 16471, name: DarkMissionary, job: DRK, scope: party, mit_phys: 0.05, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1894}
+  - {aid: 16160, name: HeartOfLight, job: GNB, scope: party, mit_phys: 0.05, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1839}
   # healer party mits
-  - {aid: 16536, name: Temperance, job: WHM, scope: party, mit: 0.10, shield_potency: 0, duration: 20, cooldown: 120, status_id: 1872}
-  - {aid: 188, name: SacredSoil, job: SCH, scope: party, mit: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 299}
-  - {aid: 24298, name: Kerachole, job: SGE, scope: party, mit: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 2618}
-  - {aid: 24311, name: Holos, job: SGE, scope: party, mit: 0.10, shield_potency: 300, duration: 20, cooldown: 120, status_id: 3003}
-  - {aid: 24305, name: Panhaima, job: SGE, scope: party, mit: 0.0, shield_potency: 200, duration: 15, cooldown: 120, status_id: 2613}
-  - {aid: 16538, name: FeyIllumination, job: SCH, scope: party, mit: 0.05, shield_potency: 0, duration: 20, cooldown: 120, status_id: 317}
+  - {aid: 16536, name: Temperance, job: WHM, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 20, cooldown: 120, status_id: 1872}
+  - {aid: 188, name: SacredSoil, job: SCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 299}
+  - {aid: 24298, name: Kerachole, job: SGE, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 2618}
+  - {aid: 24311, name: Holos, job: SGE, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 300, duration: 20, cooldown: 120, status_id: 3003}
+  - {aid: 24305, name: Panhaima, job: SGE, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 200, duration: 15, cooldown: 120, status_id: 2613}
+  - {aid: 16538, name: FeyIllumination, job: SCH, scope: party, mit_phys: 0.0, mit_mag: 0.05, shield_potency: 0, duration: 20, cooldown: 120, status_id: 317}
+  - {aid: 25868, name: Expedient, job: SCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 20, cooldown: 120, status_id: 2712}
   # ranged party mits
-  - {aid: 16889, name: Tactician, job: MCH, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1951}
-  - {aid: 8892, name: Troubadour, job: BRD, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1934}
-  - {aid: 16012, name: ShieldSamba, job: DNC, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1826}
-  - {aid: 25857, name: MagickBarrier, job: RDM, scope: party, mit: 0.10, shield_potency: 0, duration: 10, cooldown: 120, status_id: 2707}
+  - {aid: 16889, name: Tactician, job: MCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1951}
+  - {aid: 8892, name: Troubadour, job: BRD, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1934}
+  - {aid: 16012, name: ShieldSamba, job: DNC, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1826}
+  - {aid: 25857, name: MagickBarrier, job: RDM, scope: party, mit_phys: 0.0, mit_mag: 0.10, shield_potency: 0, duration: 10, cooldown: 120, status_id: 2707}
+  - {aid: 2887, name: Dismantle, job: MCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 10, cooldown: 120, status_id: 860}
+  # tank personals (self/target scope; solver derives tank_slots from these — tanks only!)
+  # Intervention mit is the 10% base; Oblation cooldown is per-charge (2 charges).
+  # Deliberately absent: TheBlackestNight (shield is 25% max HP, not expressible as potency),
+  # HallowedGround/invulns (mit 1.0 out of range), Bulwark (block-only).
+  - {aid: 7382, name: Intervention, job: PLD, scope: target, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 8, cooldown: 10, status_id: 1174}
+  - {aid: 36920, name: Guardian, job: PLD, scope: self, mit_phys: 0.40, mit_mag: 0.40, shield_potency: 0, duration: 15, cooldown: 120, status_id: 3829}
+  - {aid: 3634, name: DarkMind, job: DRK, scope: self, mit_phys: 0.10, mit_mag: 0.20, shield_potency: 0, duration: 10, cooldown: 60, status_id: 746}
+  - {aid: 25754, name: Oblation, job: DRK, scope: target, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 10, cooldown: 60, status_id: 2682}
+  - {aid: 36927, name: ShadowedVigil, job: DRK, scope: self, mit_phys: 0.40, mit_mag: 0.40, shield_potency: 0, duration: 15, cooldown: 120, status_id: 3835}

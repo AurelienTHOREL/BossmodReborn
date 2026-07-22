@@ -44,7 +44,8 @@ public sealed record CastEntry(
 // pre-hit snapshot so Python can refine absorb math with cross-hit context
 public sealed record DamageTarget(ulong Id, float[] Pos, float Heading, int Taken, int Absorbed, uint CurHp, uint MaxHp, uint Shield, IReadOnlyList<StatusRef> Statuses);
 
-public sealed record DamageEvent(float T, uint StateId, uint Aid, ulong SourceId, float[] SourcePos, float SourceHeading, IReadOnlyList<DamageTarget> Targets);
+// DmgType: "phys" | "mag" | "special" (mixed damage-type effects, or unaspected/breath damage)
+public sealed record DamageEvent(float T, uint StateId, uint Aid, ulong SourceId, float[] SourcePos, float SourceHeading, string DmgType, IReadOnlyList<DamageTarget> Targets);
 
 public sealed record DeathEntry(ulong Id, float T, uint StateId, float[] Pos, uint? KillingAid);
 

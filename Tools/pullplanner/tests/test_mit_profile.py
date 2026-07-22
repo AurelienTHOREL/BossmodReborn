@@ -25,7 +25,7 @@ def target(tid: int, taken: int, statuses: list[dict], role_hp: int = 168000) ->
     }
 
 
-def event(t: float, state: int, aid: int, targets: list[dict]) -> dict:
+def event(t: float, state: int, aid: int, targets: list[dict], dmg_type: str = "mag") -> dict:
     return {
         "t": t,
         "stateId": state,
@@ -33,6 +33,7 @@ def event(t: float, state: int, aid: int, targets: list[dict]) -> dict:
         "sourceId": 1,
         "sourcePos": [100.0, 0.0, 100.0],
         "sourceHeading": 0.0,
+        "dmgType": dmg_type,
         "targets": targets,
     }
 
@@ -74,7 +75,32 @@ def test_raidwide_classified_and_unmit_reversed():
     ev = next(e for e in events if e.aid == 40001)
     assert ev.kind == "raidwide"
     assert ev.occurrence == 0
+    assert ev.dmg_type == "mag"
     # 90000 observed under 10% reprisal -> 100000 unmitigated
+    assert abs(ev.unmit_per_target - 100000.0) < 1.0
+
+
+def test_unmit_reversal_uses_event_damage_type():
+    """MagickBarrier (0% phys / 10% mag) must only reverse-correct magical hits."""
+    barrier = [{"id": 2707, "sourceId": 100, "extra": 0}]
+    hit = [target(100 + i, 90000, barrier) for i in range(8)]
+    for dmg_type, expected in (("mag", 100000.0), ("phys", 90000.0), ("special", 90000.0)):
+        pull = comp_with_eight(synthetic_pull([event(20.0, 32, 40011, hit, dmg_type=dmg_type)]))
+        events = build_profile([pull], load_tables())
+        ev = next(e for e in events if e.aid == 40011)
+        assert abs(ev.unmit_per_target - expected) < 1.0, dmg_type
+
+
+def test_conflicting_damage_types_merge_to_special():
+    """Same mechanic observed phys in one pull, mag in another -> 'special' (conservative)."""
+    reprisal = [{"id": 1193, "sourceId": 100, "extra": 0}]
+    hit = [target(100 + i, 90000, reprisal) for i in range(8)]
+    pull_a = comp_with_eight(synthetic_pull([event(20.0, 32, 40012, hit, dmg_type="phys")]))
+    pull_b = comp_with_eight(synthetic_pull([event(20.0, 32, 40012, hit, dmg_type="mag")]))
+    events = build_profile([pull_a, pull_b], load_tables())
+    ev = next(e for e in events if e.aid == 40012)
+    assert ev.dmg_type == "special"
+    # Reprisal is uniform 10/10, so min() still corrects: 90000 -> 100000
     assert abs(ev.unmit_per_target - 100000.0) < 1.0
 
 

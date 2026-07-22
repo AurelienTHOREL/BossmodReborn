@@ -78,7 +78,8 @@ def _bp(fraction: float) -> int:
 
 
 def _pair_bp(tool: ToolInstance, event: MechanicEvent, shield_hp_per_potency: float) -> int:
-    total = _bp(tool.action.mit) if tool.action.mit > 0.0 else 0
+    mit = tool.action.mit_for(event.dmg_type)
+    total = _bp(mit) if mit > 0.0 else 0
     if tool.action.shield_potency > 0 and event.unmit_per_target > 0:
         absorb = tool.action.shield_potency * shield_hp_per_potency
         covered = min(1.0 - _SHIELD_FLOOR, absorb / event.unmit_per_target)

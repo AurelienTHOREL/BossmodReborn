@@ -13,6 +13,7 @@ def make_result(feasible: bool = True) -> SolveResult:
         occurrence=0,
         name="VampStomp",
         kind="raidwide",
+        dmg_type="mag",
         t=125.4,
         unmit_per_target=160000.0,
         max_hp=168000.0,
@@ -24,7 +25,8 @@ def make_result(feasible: bool = True) -> SolveResult:
         name="Reprisal",
         job="ALL_TANKS",
         scope="party",
-        mit=0.10,
+        mit_phys=0.10,
+        mit_mag=0.10,
         shield_potency=0,
         duration=15,
         cooldown=60,
@@ -59,5 +61,6 @@ def test_json_round_trips_and_carries_identity():
     assert payload["module"] == "DMU"
     ev = payload["events"][0]
     assert (ev["stateId"], ev["aid"], ev["occurrence"]) == (32, 40001, 0)
+    assert ev["dmgType"] == "mag"
     assert ev["tools"][0]["name"] == "Reprisal"
     assert payload["deficits"] == []

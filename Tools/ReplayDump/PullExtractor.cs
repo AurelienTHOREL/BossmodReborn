@@ -9,7 +9,7 @@ namespace ReplayDump;
 
 public sealed partial class PullExtractor(Replay replay)
 {
-    private const string SchemaVersion = "1";
+    private const string SchemaVersion = "2";
     private const float TrackSampleInterval = 0.25f;
 
     public PullData Extract(int encounterIndex)
@@ -299,9 +299,45 @@ public sealed partial class PullExtractor(Replay replay)
 
             var t = Rel(a.Timestamp, enc);
             var spr = a.Source.PosRotAt(a.Timestamp);
-            result.Add(new(t, StateAt(timeline, t), a.ID.ID, a.Source.InstanceID, [spr.X, spr.Y, spr.Z], spr.W, targets));
+            result.Add(new(t, StateAt(timeline, t), a.ID.ID, a.Source.InstanceID, [spr.X, spr.Y, spr.Z], spr.W, DamageKind(a), targets));
         }
         return result;
+    }
+
+    // one damage type per event: unanimous across all damage effects, else "special" — the
+    // Python side then applies the conservative min(phys, mag) mitigation for "special"
+    private static string DamageKind(Replay.Action a)
+    {
+        string? kind = null;
+        foreach (var tgt in a.Targets)
+        {
+            var effects = tgt.Effects.ValidEffects();
+            var len = effects.Length;
+            for (var i = 0; i < len; ++i)
+            {
+                ref readonly var eff = ref effects[i];
+                if (eff.Type is not (ActionEffectType.Damage or ActionEffectType.BlockedDamage or ActionEffectType.ParriedDamage) || eff.AtSource)
+                {
+                    continue;
+                }
+
+                var k = eff.DamageType switch
+                {
+                    DamageType.Slashing or DamageType.Piercing or DamageType.Blunt or DamageType.Shot or DamageType.Physical => "phys",
+                    DamageType.Magic => "mag",
+                    _ => "special",
+                };
+                if (kind == null)
+                {
+                    kind = k;
+                }
+                else if (kind != k)
+                {
+                    return "special";
+                }
+            }
+        }
+        return kind ?? "special";
     }
 
     private List<DeathEntry> BuildDeaths(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)

@@ -44,7 +44,8 @@ def render_markdown(result: SolveResult, module: str, threshold: float, pulls_us
         variance = " ⚠ high variance" if e.high_variance else ""
         projected = f"{a.projected_fraction:.2f}× limit" if a.tools else "safe unmitigated"
         lines.append(
-            f"| {_mmss(e.t)} | {e.name} (aid {e.aid}#{e.occurrence}){variance} | {e.kind} "
+            f"| {_mmss(e.t)} | {e.name} (aid {e.aid}#{e.occurrence}){variance} "
+            f"| {e.kind} ({e.dmg_type}) "
             f"| {e.unmit_per_target:,.0f} | {tools} | {projected} |"
         )
     lines.append("")
@@ -66,6 +67,7 @@ def render_json(result: SolveResult, module: str, threshold: float, pulls_used: 
                 "name": a.event.name,
                 "t": a.event.t,
                 "kind": a.event.kind,
+                "dmgType": a.event.dmg_type,
                 "unmitPerTarget": a.event.unmit_per_target,
                 "maxHp": a.event.max_hp,
                 "highVariance": a.event.high_variance,

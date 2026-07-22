@@ -18,6 +18,7 @@ class MechanicEvent:
     occurrence: int
     name: str
     kind: str
+    dmg_type: str  # "phys" | "mag" | "special" (mixed/unaspected, or pulls disagree)
     t: float
     unmit_per_target: float
     max_hp: float
@@ -25,12 +26,15 @@ class MechanicEvent:
     high_variance: bool
 
 
-def _unmit(target: dict, tables: MitTables) -> float:
+def _unmit(target: dict, tables: MitTables, dmg_type: str) -> float:
     factor = 1.0
     for s in target["statuses"]:
         action = tables.action_for_status(s["id"])
-        if action is not None and action.mit > 0.0:
-            factor *= 1.0 - action.mit
+        if action is None:
+            continue
+        mit = action.mit_for(dmg_type)
+        if mit > 0.0:
+            factor *= 1.0 - mit
     return (target["taken"] + target["absorbed"]) / factor
 
 
@@ -61,6 +65,11 @@ def _state_names(pulls: list[dict]) -> dict[int, str]:
     return names
 
 
+def _merged_dmg_type(observed: set[str]) -> str:
+    """One damage type per mechanic: unanimous across pulls/hits, else conservative 'special'."""
+    return next(iter(observed)) if len(observed) == 1 else "special"
+
+
 def _classify(kind_samples: list[tuple[int, int]]) -> str:
     """kind_samples: per-pull (distinct_targets, distinct_tank_targets)."""
     med_targets = median(s[0] for s in kind_samples)
@@ -81,18 +90,22 @@ def build_profile(pulls: list[dict], tables: MitTables) -> list[MechanicEvent]:
     for pull in pulls:
         tank_ids = {c["id"] for c in pull["meta"]["comp"] if c["role"] == "Tank"}
         for key, events in _occurrences(pull).items():
-            slot = merged.setdefault(key, {"times": [], "unmits": [], "hps": [], "kinds": []})
+            slot = merged.setdefault(
+                key, {"times": [], "targets": [], "kinds": [], "dmg_types": set()}
+            )
             slot["times"].append(min(e["t"] for e in events))
+            slot["dmg_types"].update(e["dmgType"] for e in events)
             targets = [t for e in events for t in e["targets"]]
-            slot["unmits"].extend(_unmit(t, tables) for t in targets)
-            slot["hps"].extend(t["maxHp"] for t in targets)
+            slot["targets"].extend(targets)
             distinct = {t["id"] for t in targets}
             distinct_tanks = distinct & tank_ids
             slot["kinds"].append((len(distinct), len(distinct_tanks)))
 
     result: list[MechanicEvent] = []
     for (state_id, aid, occurrence), slot in merged.items():
-        unmit_med = median(slot["unmits"])
+        dmg_type = _merged_dmg_type(slot["dmg_types"])
+        unmits = [_unmit(t, tables, dmg_type) for t in slot["targets"]]
+        unmit_med = median(unmits)
         result.append(
             MechanicEvent(
                 state_id=state_id,
@@ -100,11 +113,12 @@ def build_profile(pulls: list[dict], tables: MitTables) -> list[MechanicEvent]:
                 occurrence=occurrence,
                 name=names.get(state_id, f"state {state_id:X}"),
                 kind=_classify(slot["kinds"]),
+                dmg_type=dmg_type,
                 t=median(slot["times"]),
                 unmit_per_target=unmit_med,
-                max_hp=median(slot["hps"]),
+                max_hp=median(t["maxHp"] for t in slot["targets"]),
                 pulls_seen=len(slot["times"]),
-                high_variance=unmit_med > 0 and max(slot["unmits"]) / unmit_med > _VARIANCE_RATIO,
+                high_variance=unmit_med > 0 and max(unmits) / unmit_med > _VARIANCE_RATIO,
             )
         )
     result.sort(key=lambda e: (e.t, e.state_id, e.aid))

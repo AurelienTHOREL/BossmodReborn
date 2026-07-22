@@ -4,14 +4,20 @@ from pullplanner.mitigation.tables import MitAction, load_tables
 
 
 def action(
-    name: str, mit: float, cooldown: float, scope: str = "party", job: str = "ALL"
+    name: str,
+    mit: float,
+    cooldown: float,
+    scope: str = "party",
+    job: str = "ALL",
+    mit_mag: float | None = None,
 ) -> MitAction:
     return MitAction(
         aid=hash(name) % 100000,
         name=name,
         job=job,
         scope=scope,
-        mit=mit,
+        mit_phys=mit,
+        mit_mag=mit if mit_mag is None else mit_mag,
         shield_potency=0,
         duration=15,
         cooldown=cooldown,
@@ -30,13 +36,14 @@ def tool(
     )
 
 
-def raidwide(t: float, unmit: float, occurrence: int = 0) -> MechanicEvent:
+def raidwide(t: float, unmit: float, occurrence: int = 0, dmg_type: str = "mag") -> MechanicEvent:
     return MechanicEvent(
         state_id=32,
         aid=40001,
         occurrence=occurrence,
         name="RW",
         kind="raidwide",
+        dmg_type=dmg_type,
         t=t,
         unmit_per_target=unmit,
         max_hp=168000.0,
@@ -109,6 +116,7 @@ def test_tankbuster_accepts_tank_personal():
         occurrence=0,
         name="TB",
         kind="tankbuster",
+        dmg_type="phys",
         t=15.0,
         unmit_per_target=230000.0,
         max_hp=220000.0,
@@ -126,6 +134,23 @@ def test_tankbuster_accepts_tank_personal():
     assert result.feasible
     names = {t.action.name for t in result.assignments[0].tools}
     assert "Rampart" in names
+
+
+def test_split_mit_credited_by_event_damage_type():
+    """A phys-heavy tool (Feint-like 10/5) covers a phys hit alone but not the same mag hit."""
+    # unmit 145k vs limit 134.4k needs ~7.3% mitigation: 10% phys side passes, 5% mag side fails
+    tools = [
+        ToolInstance(
+            owner_slot=0,
+            owner_name="M1",
+            owner_job="NIN",
+            action=action("Feint", 0.10, 90.0, mit_mag=0.05),
+        )
+    ]
+    assert solve([raidwide(20.0, 145000.0, dmg_type="phys")], tools).feasible
+    assert not solve([raidwide(20.0, 145000.0, dmg_type="mag")], tools).feasible
+    # "special" (unknown/mixed) uses the conservative minimum -> also infeasible
+    assert not solve([raidwide(20.0, 145000.0, dmg_type="special")], tools).feasible
 
 
 def test_expand_comp_matches_jobs_and_roles():

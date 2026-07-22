@@ -65,6 +65,7 @@ def big_raidwide(pull: dict) -> dict:
         "sourceId": 1,
         "sourcePos": [100.0, 0.0, 100.0],
         "sourceHeading": 0.0,
+        "dmgType": "mag",
         "targets": targets,
     }
     return {**pull, "meta": {**pull["meta"], "comp": comp}, "damageEvents": [ev]}

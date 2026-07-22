@@ -9,7 +9,18 @@ import yaml
 
 _DEFAULT_PATH = Path(__file__).parent / "actions.yaml"
 _REQUIRED_KEYS = frozenset(
-    {"aid", "name", "job", "scope", "mit", "shield_potency", "duration", "cooldown", "status_id"}
+    {
+        "aid",
+        "name",
+        "job",
+        "scope",
+        "mit_phys",
+        "mit_mag",
+        "shield_potency",
+        "duration",
+        "cooldown",
+        "status_id",
+    }
 )
 _SCOPES = frozenset({"party", "self", "target"})
 
@@ -24,11 +35,21 @@ class MitAction:
     name: str
     job: str
     scope: str
-    mit: float
+    mit_phys: float
+    mit_mag: float
     shield_potency: int
     duration: float
     cooldown: float
     status_id: int
+
+    def mit_for(self, dmg_type: str) -> float:
+        """Mitigation fraction against a damage type; unknown/mixed ('special') takes the
+        conservative minimum, matching how special (unaspected) damage ignores typed mits."""
+        if dmg_type == "phys":
+            return self.mit_phys
+        if dmg_type == "mag":
+            return self.mit_mag
+        return min(self.mit_phys, self.mit_mag)
 
 
 @dataclass(frozen=True)
@@ -65,7 +86,8 @@ def load_tables(path: Path | None = None) -> MitTables:
             name=str(row["name"]),
             job=str(row["job"]),
             scope=str(row["scope"]),
-            mit=float(row["mit"]),
+            mit_phys=float(row["mit_phys"]),
+            mit_mag=float(row["mit_mag"]),
             shield_potency=int(row["shield_potency"]),
             duration=float(row["duration"]),
             cooldown=float(row["cooldown"]),
@@ -73,13 +95,16 @@ def load_tables(path: Path | None = None) -> MitTables:
         )
         if action.scope not in _SCOPES:
             raise TableValidationError(f"{src.name}: '{label}' has invalid scope '{action.scope}'")
-        if not 0.0 <= action.mit < 1.0:
-            raise TableValidationError(f"{src.name}: '{label}' mit out of range: {action.mit}")
+        for field_name, mit in (("mit_phys", action.mit_phys), ("mit_mag", action.mit_mag)):
+            if not 0.0 <= mit < 1.0:
+                raise TableValidationError(
+                    f"{src.name}: '{label}' {field_name} out of range: {mit}"
+                )
         if action.cooldown <= 0 or action.duration <= 0:
             raise TableValidationError(f"{src.name}: '{label}' needs positive duration/cooldown")
         if action.shield_potency < 0:
             raise TableValidationError(f"{src.name}: '{label}' negative shield_potency")
-        if action.mit == 0.0 and action.shield_potency == 0:
+        if action.mit_phys == 0.0 and action.mit_mag == 0.0 and action.shield_potency == 0:
             raise TableValidationError(f"{src.name}: '{label}' mitigates nothing")
         actions.append(action)
 
