@@ -6,7 +6,7 @@ from pullplanner.mitigation.solver import Assignment, Deficit, SolveResult, Tool
 from pullplanner.mitigation.tables import MitAction
 
 
-def make_result(feasible: bool = True) -> SolveResult:
+def make_result(feasible: bool = True, state_enter: float | None = 10.0) -> SolveResult:
     ev = MechanicEvent(
         state_id=32,
         aid=40001,
@@ -19,6 +19,7 @@ def make_result(feasible: bool = True) -> SolveResult:
         max_hp=168000.0,
         pulls_seen=12,
         high_variance=True,
+        state_enter=state_enter,
     )
     reprisal = MitAction(
         aid=7535,
@@ -64,3 +65,13 @@ def test_json_round_trips_and_carries_identity():
     assert ev["dmgType"] == "mag"
     assert ev["tools"][0]["name"] == "Reprisal"
     assert payload["deficits"] == []
+
+
+def test_json_includes_state_enter_when_present():
+    payload = json.loads(render_json(make_result(state_enter=10.0), "DMU", 0.8, pulls_used=12))
+    assert payload["events"][0]["stateEnter"] == 10.0
+
+
+def test_json_omits_state_enter_when_none():
+    payload = json.loads(render_json(make_result(state_enter=None), "DMU", 0.8, pulls_used=12))
+    assert "stateEnter" not in payload["events"][0]

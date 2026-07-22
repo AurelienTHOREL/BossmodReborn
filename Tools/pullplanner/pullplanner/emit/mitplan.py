@@ -82,6 +82,7 @@ def render_json(result: SolveResult, module: str, threshold: float, pulls_used: 
                     for t in a.tools
                 ],
                 "projectedFraction": a.projected_fraction,
+                **({"stateEnter": a.event.state_enter} if a.event.state_enter is not None else {}),
             }
             for a in result.assignments
         ],
