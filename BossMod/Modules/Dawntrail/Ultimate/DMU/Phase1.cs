@@ -421,15 +421,13 @@ sealed class Gravitas(BossModule module) : Components.UniformStackSpread(module,
     private enum TetherGroup { Support, DPS }
     private TetherGroup tetherGroup = TetherGroup.Support;
 
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
-
     public override void DrawArenaForeground(int pcSlot, Actor pc)
     {
         base.DrawArenaForeground(pcSlot, pc);
         var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         bool partyConfigRolesSet = true;
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             partyConfigRolesSet = false;
@@ -1106,7 +1104,6 @@ sealed class TeleTrouncing(BossModule module) : BossComponent(module)
 
 sealed class GravenImage3(BossModule module) : Components.UniformStackSpread(module, 5f, 5f, 1, 1)
 {
-    private static readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private static readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
 
     private enum TetherGroup { Support, DPS }
@@ -1149,7 +1146,7 @@ sealed class GravenImage3(BossModule module) : Components.UniformStackSpread(mod
     {
         base.DrawArenaForeground(pcSlot, pc);
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;

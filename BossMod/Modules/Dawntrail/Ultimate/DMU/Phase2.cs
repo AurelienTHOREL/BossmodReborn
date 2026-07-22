@@ -62,7 +62,6 @@ sealed class PathOfLight(BossModule module) : Components.GenericTowers(module, (
 // Used for setting up each player's role, such as the shape the player has, the pair the player belongs, if the player is a helper or soaker, etc.
 sealed class ForsakenShapes(BossModule module) : BossComponent(module)
 {
-    private static readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private static readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
     public int currentTowerSet = 1; // We start on odd tower set
     public bool towerSetLocked = false;
@@ -146,7 +145,7 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
             towerSetLocked = false;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;
@@ -598,7 +597,6 @@ sealed class ForsakenSolverSet1(BossModule module) : BossComponent(module)
 {
     private readonly ForsakenShapes? shapes = module.FindComponent<ForsakenShapes>();
     private readonly PathOfLight? towers = module.FindComponent<PathOfLight>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
     public uint colourCircle = Colors.Safe;
 
@@ -830,7 +828,6 @@ sealed class ForsakenSolverSet2(BossModule module) : BossComponent(module)
 {
     private readonly ForsakenShapes? shapes = module.FindComponent<ForsakenShapes>();
     private readonly PathOfLight? towers = module.FindComponent<PathOfLight>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private readonly DMUConfig dmuConfig = Service.Config.Get<DMUConfig>();
 
     public override void DrawArenaForeground(int pcSlot, Actor pc)
@@ -1128,7 +1125,6 @@ sealed class Trine(BossModule module) : Components.GenericAOEs(module, (uint)AID
     private readonly List<AOEInstance> aoes = [];
     private readonly List<Actor> triangles = [];
     private readonly float radius = 10 * MathF.Sqrt(3) / 3;
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void OnActorCreated(Actor actor)
     {
@@ -1193,7 +1189,7 @@ sealed class Trine(BossModule module) : Components.GenericAOEs(module, (uint)AID
             return;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;

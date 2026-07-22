@@ -33,7 +33,7 @@ sealed class TheDecisiveBattle(BossModule module) : BossComponent(module)
             Arena.Actor(player, player == pc ? Colors.PC : Colors.PlayerGeneric, true);
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;
@@ -185,7 +185,6 @@ sealed class ThunderIII(BossModule module) : Components.SimpleAOEs(module, (uint
 sealed class WaterCrystal(BossModule module) : Components.GenericBaitProximity(module)
 {
     private readonly Crystals? crystals = module.FindComponent<Crystals>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void OnEventCast(Actor caster, ActorCastEvent spell)
     {
@@ -245,7 +244,7 @@ sealed class WaterCrystal(BossModule module) : Components.GenericBaitProximity(m
 
     public override void DrawArenaForeground(int pcSlot, Actor pc)
     {
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;
@@ -287,7 +286,6 @@ sealed class WaterCrystal(BossModule module) : Components.GenericBaitProximity(m
 sealed class FireCrystal(BossModule module) : Components.GenericBaitProximity(module)
 {
     private readonly Crystals? crystals = module.FindComponent<Crystals>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     public override void OnEventCast(Actor caster, ActorCastEvent spell)
     {
@@ -347,7 +345,7 @@ sealed class FireCrystal(BossModule module) : Components.GenericBaitProximity(mo
 
     public override void DrawArenaForeground(int pcSlot, Actor pc)
     {
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;
@@ -478,7 +476,6 @@ sealed class ThunderIIITB(BossModule module) : Components.BaitAwayCast(module, (
 sealed class UmbraSmash(BossModule module) : Components.GenericBaitProximity(module)
 {
     private readonly Crystals? crystals = module.FindComponent<Crystals>();
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
     private bool castStarted = false;
 
     public override void OnCastStarted(Actor caster, ActorCastInfo spell)
@@ -539,7 +536,7 @@ sealed class UmbraSmash(BossModule module) : Components.GenericBaitProximity(mod
             return;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;
@@ -1195,7 +1192,7 @@ sealed class P3Blizzard(BossModule module) : Components.GenericBaitAway(module, 
             return;
         }
 
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length == 0)
         {
             return;
@@ -1412,7 +1409,6 @@ sealed class StompAMole(BossModule module) : Components.GenericTowers(module)
     private readonly KnockDown? stacks = module.FindComponent<KnockDown>();
     private enum TowerSide { LEFT, RIGHT }
     private readonly List<(Tower tower, TowerSide side, int wave)> towers = [];
-    private readonly PartyRolesConfig partyConfig = Service.Config.Get<PartyRolesConfig>();
 
     private IEnumerable<(Tower tower, TowerSide side, int wave)> CurrentTowers => towers.Where(t => t.wave == (NumCasts < 2 ? 0 : 1));
 
@@ -1491,10 +1487,10 @@ sealed class StompAMole(BossModule module) : Components.GenericTowers(module)
     public override void DrawArenaForeground(int pcSlot, Actor pc)
     {
         TowerSide? assignmentTower = null;
-        var slots = partyConfig.SlotsPerAssignment(Raid);
+        var slots = EffectiveSlotsPerAssignment();
         if (slots.Length > 0)
         {
-            var assignment = partyConfig[Raid.Members[pcSlot].ContentId];
+            var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
             if (assignment is PartyRolesConfig.Assignment.MT or PartyRolesConfig.Assignment.H1 or
                 PartyRolesConfig.Assignment.M1 or PartyRolesConfig.Assignment.R1)
             {

@@ -204,7 +204,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
         {
             var state = _tree.Nodes.GetValueOrDefault(e.StateID);
             if (state != null)
-                col.AddElement(state, e.TimeSinceActivation, e.WindowLength, e.Disabled, e.Value);
+                col.AddElement(state, e.TimeSinceActivation, e.WindowLength, e.Disabled, e.Value, default, 0);
         }
     }
 
@@ -219,7 +219,7 @@ public sealed class CoordinationPlannerColumns : Timeline.ColumnGroup
             if (role == sourceRole || !targetRoles[role])
                 continue;
             var copy = v with { }; // record shallow clone: all fields are value types or strings - independent copy
-            cols[role].AddElement(elem.Window.AttachNode, elem.Window.Delay, elem.WindowLength, elem.Disabled, copy);
+            cols[role].AddElement(elem.Window.AttachNode, elem.Window.Delay, elem.WindowLength, elem.Disabled, copy, default, 0);
             if (cols[role].Width == 0)
                 cols[role].Width = _trackWidth; // reveal the column the stamp landed in
             OnModified(kind, role);

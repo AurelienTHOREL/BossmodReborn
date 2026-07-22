@@ -7,8 +7,9 @@ report per-state damage timelines.
     uv sync
     uv run pullplanner ingest --replay-dir <bmr replay folder> --data-dir out
     uv run pullplanner report --data-dir out --module M09SVampFatale
-    uv run pullplanner mitplan --data-dir out --module DMU --out out/mitplan.md
+    uv run pullplanner mitplan --data-dir out --module DMU --json-out out/dmu-mitplan.json
     uv run pullplanner mitplan --data-dir out --module DMU --audit   # grow actions.yaml from your replays
+    /bmr mitplan out/dmu-mitplan.json  # import in-game with /bmr mitplan <path to json>
 
 - `out/pulls.duckdb` — index (idempotent: unchanged logs are skipped on re-run; delete the
   db to force full re-ingestion). `out/pulls/*.json` — extracted pulls.

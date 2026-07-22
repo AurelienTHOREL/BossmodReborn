@@ -664,7 +664,19 @@ sealed class DMUStates : StateMachineBuilder
         ComponentCondition<BlizzardSafeSpots>(id + 0x40, 2.3f, static o => o.NumCasts > 0, "Blizzard safe spots")
             .DeactivateOnExit<BlizzardSafeSpots>();
 
-        ComponentCondition<StackSpreadOrbs>(id + 0x40, 0.8f, static o => !o.Active, "Stack / Spread")
+        // both icons land before the blizzard resolve, so this dispatches immediately
+        ComponentConditionFork<StackSpreadOrbs, bool>(id + 0x41, 0f,
+            static o => o.ResolvedSpread != null, static o => o.ResolvedSpread!.Value,
+            new()
+            {
+                [false] = (0x10u, Phase1StackSpreadBranch),
+                [true] = (0x11u, Phase1StackSpreadBranch),
+            }, "Stack or Spread?");
+    }
+
+    void Phase1GravenImageResolve(uint id)
+    {
+        ComponentCondition<StackSpreadOrbs>(id + 0x41, 0.8f, static o => !o.Active, "Stack / Spread")
             .DeactivateOnExit<StackSpreadOrbs>()
             .ActivateOnEnter<WaveCannon>()
             .ActivateOnExit<DoubleTroubleTrapKnockback>()
