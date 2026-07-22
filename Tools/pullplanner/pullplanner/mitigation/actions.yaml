@@ -19,7 +19,7 @@ actions:
   - {aid: 24298, name: Kerachole, job: SGE, scope: party, mit: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 2618}
   - {aid: 24311, name: Holos, job: SGE, scope: party, mit: 0.10, shield_potency: 300, duration: 20, cooldown: 120, status_id: 3003}
   - {aid: 24305, name: Panhaima, job: SGE, scope: party, mit: 0.0, shield_potency: 200, duration: 15, cooldown: 120, status_id: 2613}
-  - {aid: 16552, name: FeyIllumination, job: SCH, scope: party, mit: 0.05, shield_potency: 0, duration: 20, cooldown: 120, status_id: 317}
+  - {aid: 16538, name: FeyIllumination, job: SCH, scope: party, mit: 0.05, shield_potency: 0, duration: 20, cooldown: 120, status_id: 317}
   # ranged party mits
   - {aid: 16889, name: Tactician, job: MCH, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1951}
   - {aid: 8892, name: Troubadour, job: BRD, scope: party, mit: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1934}
