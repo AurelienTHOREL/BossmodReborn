@@ -60,7 +60,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
                 var misdirectionMode = autorot.Hints.ImminentSpecialMode.mode == AIHints.SpecialMode.Misdirection && autorot.Hints.ImminentSpecialMode.activation <= WorldState.CurrentTime;
                 var forbidTargeting = _config.ForbidActions || _afkMode || gazeImminent || pyreticImminent;
                 var hadNavi = _naviDecision.Destination != null;
-
+                var hints = autorot.Hints;
                 Targeting target = default;
                 if (!forbidTargeting && AIPreset != null && (!_config.ForbidAIMovementMounted || _config.ForbidAIMovementMounted && player.MountId == default))
                 {
@@ -79,7 +79,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
                     }
                     if (target.Target != null || TargetIsForbidden(player.TargetID))
                     {
-                        autorot.Hints.ForcedTarget ??= target.Target?.Actor;
+                        hints.ForcedTarget ??= target.Target?.Actor;
                     }
 
                     AdjustTargetPositional(player, ref target);
@@ -115,7 +115,14 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
                     var planWins = _mboxConfig.PreferPlanOverPreset && autorot.PlannerPlanActive;
                     autorot.Preset = target.Target != null && !planWins ? AIPreset : null;
                 }
-                UpdateMovement(player, master, gazeImminent || pyreticImminent, misdirectionMode ? autorot.Hints.MisdirectionThreshold : default, !forbidTargeting ? autorot.Hints.ActionsToExecute : null);
+                if (WorldState.CurrentCFCID == 844u && player.FindStatus(2973u) != null) // spinning in alzadaal, expand if needed for other content
+                {
+                    if (hints.SpinDirection == null && _naviDecision.Destination is WPos dest)
+                    {
+                        hints.SpinDirection = player.DirectionTo(dest).ToAngle();
+                    }
+                }
+                UpdateMovement(player, master, gazeImminent || pyreticImminent, misdirectionMode ? hints.MisdirectionThreshold : default, !forbidTargeting ? hints.ActionsToExecute : null);
             }
             finally
             {
@@ -133,7 +140,11 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
         AIHints.Enemy? target = null;
         foreach (var e in autorot.Hints.PriorityTargets)
         {
-            if (e.Actor.InstanceID == targetId) { target = e; break; }
+            if (e.Actor.InstanceID == targetId)
+            {
+                target = e;
+                break;
+            }
         }
 
         // if we don't have a valid target yet, use some heuristics to select some 'ok' target to attack
@@ -142,14 +153,26 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
         {
             foreach (var t in autorot.Hints.PriorityTargets)
             {
-                if (master.TargetID == t.Actor.InstanceID) { target = t; break; }
+                if (master.TargetID == t.Actor.InstanceID)
+                {
+                    target = t;
+                    break;
+                }
             }
         }
 
         if (target == null)
         {
             var bestDistSq = float.MaxValue;
-            foreach (var e in autorot.Hints.PriorityTargets) { var dsq = (e.Actor.Position - player.Position).LengthSq(); if (dsq < bestDistSq) { bestDistSq = dsq; target = e; } }
+            foreach (var e in autorot.Hints.PriorityTargets)
+            {
+                var dsq = (e.Actor.Position - player.Position).LengthSq();
+                if (dsq < bestDistSq)
+                {
+                    bestDistSq = dsq;
+                    target = e;
+                }
+            }
         }
 
         // if the previous line returned no target, there aren't any priority targets at all - give up
