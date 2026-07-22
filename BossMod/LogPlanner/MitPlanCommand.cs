@@ -60,10 +60,19 @@ public static class MitPlanCommand
         var mainClass = ws.Party.Player()?.Class ?? Class.None;
         LogPlanBatchSync.Apply(json, planDB, mainClass); // main's own local apply, mirrors Push()
 
-        if (pushWriter != null)
-            pushWriter.WriteCdPlanBatch(json);
-        else
+        if (pushWriter == null)
+        {
             print("[BMR] mitplan: not pushed (multibox inactive)");
+            return;
+        }
+
+        // mirrors UILogPlannerWindow.Push()'s _pushFailed semantics: WriteCdPlanBatch returns
+        // false when the batch was rejected as oversize for the transport instead of queued.
+        if (pushWriter.WriteCdPlanBatch(json))
+            print($"[BMR] mitplan: pushed to alts ({imported.Count} plans)");
+        else
+            print("mitplan: push failed - batch too large for the transport (plans saved "
+                + "locally)");
     }
 
     // Carried finding: MitPlanImporter.Import returns [] with its file-level warnings (e.g. the
@@ -80,9 +89,10 @@ public static class MitPlanCommand
             print($"mitplan: unmatched job '{job}'");
     }
 
-    // Mirrors UILogPlannerWindow.StandardModulesFor's default-selection logic (first non-utility
-    // module for the class, in the same order) - there's no party/UI to ask, so every job present
-    // in the file gets whatever module would have been the UI's default first pick.
+    // Uses LogPlanGenerator.StandardModulesFor's default-selection logic (first non-utility
+    // module for the class, in the same order the UI presents it) - there's no party/UI to ask,
+    // so every job present in the file gets whatever module would have been the UI's default
+    // first pick.
     private static Dictionary<Class, Type> BuildStandardModules()
     {
         Dictionary<Class, Type> result = [];
@@ -90,33 +100,10 @@ public static class MitPlanCommand
         {
             if (cls == Class.None)
                 continue;
-            var options = StandardModulesFor(cls);
+            var options = LogPlanGenerator.StandardModulesFor(cls);
             if (options.Count > 0)
                 result[cls] = options[0].Type;
         }
-        return result;
-    }
-
-    private static List<(Type Type, RotationModuleRegistry.Entry Entry)> StandardModulesFor(
-        Class cls)
-    {
-        List<(Type, RotationModuleRegistry.Entry)> result = [];
-        foreach (var (type, entry) in RotationModuleRegistry.Modules)
-        {
-            if (!entry.Definition.Classes[(int)cls])
-                continue;
-            var name = entry.Definition.DisplayName;
-            var category = entry.Definition.Category;
-            var isUtility = name.StartsWith("Utility:", StringComparison.Ordinal)
-                || category.Contains("Utility", StringComparison.OrdinalIgnoreCase);
-            if (isUtility)
-                continue;
-            result.Add((type, entry));
-        }
-        result.Sort((a, b) => a.Item2.Definition.Order != b.Item2.Definition.Order
-            ? a.Item2.Definition.Order.CompareTo(b.Item2.Definition.Order)
-            : string.CompareOrdinal(a.Item2.Definition.DisplayName,
-                b.Item2.Definition.DisplayName));
         return result;
     }
 }
