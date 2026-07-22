@@ -120,6 +120,7 @@ def fetch_top_fights(
 ) -> list[dict]:
     """Top-ranked unique kill fights for an encounter; each fight cached forever on disk."""
     cache_dir.mkdir(parents=True, exist_ok=True)
+    seen: set[tuple[str, int]] = set()
     rankings: list[dict] = []
     page = 1
     while len(rankings) < top and page <= 25:
@@ -130,31 +131,42 @@ def fetch_top_fights(
         blob = client.graphql(q)["worldData"]["encounter"]["fightRankings"]
         if isinstance(blob, str):
             blob = json.loads(blob)
-        rankings.extend(
-            {
-                "code": r["report"]["code"],
-                "fight": r["report"]["fightID"],
-                "duration": r.get("duration"),
-            }
-            for r in blob.get("rankings", [])
-        )
+        for r in blob.get("rankings", []):
+            key = (r["report"]["code"], r["report"]["fightID"])
+            if key in seen:
+                continue
+            seen.add(key)
+            rankings.append({"code": key[0], "fight": key[1], "duration": r.get("duration")})
         if not blob.get("hasMorePages"):
             break
         page += 1
 
-    seen: set[tuple[str, int]] = set()
     fights: list[dict] = []
-    for r in rankings:
-        key = (r["code"], r["fight"])
-        if key in seen or len(fights) >= top:
-            continue
-        seen.add(key)
+    for r in rankings[:top]:
         cache_file = cache_dir / f"{r['code']}_{r['fight']}.json"
-        if cache_file.exists():
-            fights.append(json.loads(cache_file.read_text()))
+        cached = _read_cache(cache_file)
+        if cached is not None:
+            fights.append(cached)
             continue
         client.wait_for_points()
         fight = _fetch_fight(client, r["code"], r["fight"], r["duration"])
-        cache_file.write_text(json.dumps(fight))
+        _write_cache(cache_file, fight)
         fights.append(fight)
     return fights
+
+
+def _read_cache(cache_file: Path) -> dict | None:
+    """Read a cached fight blob; treat corrupt or unreadable files as a cache miss."""
+    if not cache_file.exists():
+        return None
+    try:
+        return json.loads(cache_file.read_text())
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def _write_cache(cache_file: Path, fight: dict) -> None:
+    """Write a fight blob atomically so a crash mid-write can't corrupt the cache."""
+    tmp = cache_file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(fight))
+    tmp.replace(cache_file)
