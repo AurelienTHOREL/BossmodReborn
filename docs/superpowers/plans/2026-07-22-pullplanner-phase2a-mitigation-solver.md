@@ -615,7 +615,9 @@ def test_infeasible_reports_deficit():
 
 def test_tankbuster_accepts_tank_personal():
     tb = MechanicEvent(state_id=5, aid=40002, occurrence=0, name="TB", kind="tankbuster",
-                       t=15.0, unmit_per_target=300000.0, max_hp=220000.0,
+                       t=15.0, unmit_per_target=230000.0, max_hp=220000.0,
+                       # (amended: 300000 was infeasible with the given tools — 5333bp
+                       # required vs 3285bp available)
                        pulls_seen=5, high_variance=False)
     personal = ToolInstance(owner_slot=0, owner_name="MT", owner_job="WAR",
                             action=action("Rampart", 0.20, 90.0, scope="self", job="ALL_TANKS"))
