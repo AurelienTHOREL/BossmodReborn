@@ -1,0 +1,132 @@
+import json
+from pathlib import Path
+
+from pullplanner.mitigation.profile import build_profile
+from pullplanner.mitigation.tables import load_tables
+
+FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
+
+
+def load_fixture() -> dict:
+    return json.loads(FIXTURE.read_text())
+
+
+def target(tid: int, taken: int, statuses: list[dict], role_hp: int = 168000) -> dict:
+    return {
+        "id": tid,
+        "pos": [100.0, 0.0, 96.0],
+        "heading": 0.0,
+        "taken": taken,
+        "absorbed": 0,
+        "curHp": role_hp,
+        "maxHp": role_hp,
+        "shield": 0,
+        "statuses": statuses,
+    }
+
+
+def event(t: float, state: int, aid: int, targets: list[dict]) -> dict:
+    return {
+        "t": t,
+        "stateId": state,
+        "aid": aid,
+        "sourceId": 1,
+        "sourcePos": [100.0, 0.0, 100.0],
+        "sourceHeading": 0.0,
+        "targets": targets,
+    }
+
+
+def synthetic_pull(events: list[dict]) -> dict:
+    pull = load_fixture()
+    return {**pull, "damageEvents": events}
+
+
+def eight_targets(taken: int) -> list[dict]:
+    return [target(100 + i, taken, []) for i in range(8)]
+
+
+def comp_with_eight(pull: dict) -> dict:
+    comp = [
+        {
+            "id": 100 + i,
+            "name": f"P{i}",
+            "class": "WAR" if i < 2 else "SCH",
+            "role": "Tank" if i < 2 else "Healer",
+            "level": 100,
+            "slot": i,
+        }
+        for i in range(8)
+    ]
+    return {**pull, "meta": {**pull["meta"], "comp": comp}}
+
+
+def test_raidwide_classified_and_unmit_reversed():
+    reprisal = [{"id": 1193, "sourceId": 100, "extra": 0}]
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(20.0, 32, 40001, [target(100 + i, 90000, reprisal) for i in range(8)]),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40001)
+    assert ev.kind == "raidwide"
+    assert ev.occurrence == 0
+    # 90000 observed under 10% reprisal -> 100000 unmitigated
+    assert abs(ev.unmit_per_target - 100000.0) < 1.0
+
+
+def test_tankbuster_classified_by_role():
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(30.0, 32, 40002, [target(100, 250000, [])]),
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    ev = next(e for e in events if e.aid == 40002)
+    assert ev.kind == "tankbuster"
+
+
+def test_occurrence_split_on_time_gap():
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(20.0, 32, 40001, eight_targets(50000)),
+                event(20.5, 32, 40001, eight_targets(50000)),  # same occurrence (0.5s gap)
+                event(45.0, 32, 40001, eight_targets(80000)),  # new occurrence (24.5s gap)
+            ]
+        )
+    )
+    events = build_profile([pull], load_tables())
+    occ = sorted(e.occurrence for e in events if e.aid == 40001)
+    assert occ == [0, 1]
+
+
+def test_median_across_pulls_and_variance_flag():
+    def pull_with(taken: int) -> dict:
+        return comp_with_eight(synthetic_pull([event(20.0, 32, 40001, eight_targets(taken))]))
+
+    events = build_profile([pull_with(100000), pull_with(100000), pull_with(300000)], load_tables())
+    ev = next(e for e in events if e.aid == 40001)
+    assert ev.pulls_seen == 3
+    assert abs(ev.unmit_per_target - 100000.0) < 1.0  # median, not mean
+    assert ev.high_variance  # 300000 / 100000 > 2.0
+
+
+def test_profile_sorted_and_pure():
+    pull = comp_with_eight(
+        synthetic_pull(
+            [
+                event(50.0, 32, 40009, eight_targets(10000)),
+                event(20.0, 32, 40001, eight_targets(10000)),
+            ]
+        )
+    )
+    snapshot = json.dumps(pull, sort_keys=True)
+    events = build_profile([pull], load_tables())
+    assert [e.aid for e in events if e.aid in (40001, 40009)] == [40001, 40009]
+    assert json.dumps(pull, sort_keys=True) == snapshot
