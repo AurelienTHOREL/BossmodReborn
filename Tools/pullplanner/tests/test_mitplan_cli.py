@@ -119,38 +119,30 @@ def test_mitplan_unsatisfiable_exits_2(tmp_path, capsys, monkeypatch):
     assert "UNSATISFIABLE" in (tmp_path / "p.md").read_text()
 
 
+def _cast(aid: int, t: float) -> dict:
+    return {
+        "aid": aid,
+        "sourceId": 200,
+        "player": True,
+        "start": t,
+        "resolve": t,
+        "stateId": 32,
+        "sourcePosStart": [0, 0, 0],
+        "headingStart": 0.0,
+        "sourcePosResolve": [0, 0, 0],
+        "headingResolve": 0.0,
+        "targetId": None,
+        "targetLoc": None,
+    }
+
+
 def test_mitplan_audit_lists_untabled_casts(tmp_path, capsys, monkeypatch):
     def with_unknown_cast(pull: dict) -> dict:
         pull = big_raidwide(pull)
         casts = [
-            {
-                "aid": 99123,
-                "sourceId": 200,
-                "player": True,
-                "start": 10.0,
-                "resolve": 10.0,
-                "stateId": 32,
-                "sourcePosStart": [0, 0, 0],
-                "headingStart": 0.0,
-                "sourcePosResolve": [0, 0, 0],
-                "headingResolve": 0.0,
-                "targetId": None,
-                "targetLoc": None,
-            },
-            {
-                "aid": 7535,
-                "sourceId": 200,
-                "player": True,
-                "start": 12.0,
-                "resolve": 12.0,
-                "stateId": 32,
-                "sourcePosStart": [0, 0, 0],
-                "headingStart": 0.0,
-                "sourcePosResolve": [0, 0, 0],
-                "headingResolve": 0.0,
-                "targetId": None,
-                "targetLoc": None,
-            },
+            _cast(99123, 10.0),
+            _cast(7535, 12.0),
+            *[_cast(88888, 13.0 + i) for i in range(60)],  # GCD spam: 60 casts in 1 pull
         ]
         return {**pull, "casts": casts}
 
@@ -159,3 +151,4 @@ def test_mitplan_audit_lists_untabled_casts(tmp_path, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "99123" in out  # unknown cast listed
     assert "7535" not in out  # Reprisal is already in the table
+    assert "88888" not in out  # GCD-frequency spam excluded by the per-pull cap

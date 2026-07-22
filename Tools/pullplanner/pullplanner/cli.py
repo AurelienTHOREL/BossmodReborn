@@ -27,6 +27,9 @@ def _resolve_module(store: PullStore, substring: str, data_dir: Path) -> str | N
     return modules[0]
 
 
+_AUDIT_MAX_PER_PULL = 5  # cooldowns fire ~1-10x/pull; GCDs fire dozens-hundreds x/pull
+
+
 def _run_audit(pulls: list[dict], tables: MitTables) -> int:
     threshold_count = max(1, len(pulls) // 2)
     counts: dict[int, int] = {}
@@ -39,7 +42,7 @@ def _run_audit(pulls: list[dict], tables: MitTables) -> int:
                 jobs.setdefault(c["aid"], set()).add(comp_jobs.get(c["sourceId"], "?"))
     print("observed player casts missing from actions.yaml (candidates to add):")
     for aid, n in sorted(counts.items(), key=lambda kv: -kv[1]):
-        if n >= threshold_count:
+        if n >= threshold_count and n / len(pulls) <= _AUDIT_MAX_PER_PULL:
             print(f"  aid {aid}: {n} casts by {', '.join(sorted(jobs[aid]))}")
     return 0
 
