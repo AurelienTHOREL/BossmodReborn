@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from pullplanner.emit.mitplan import render_json, render_markdown
 from pullplanner.emit.report import damage_report
-from pullplanner.ingest import bmr
+from pullplanner.ingest import bmr, fflogs
+from pullplanner.ingest.fflogs_client import FFLogsClient, FFLogsError
+from pullplanner.ingest.fflogs_norm import normalize_fight
+from pullplanner.mitigation.anchor import build_reference
+from pullplanner.mitigation.prior import build_prior
 from pullplanner.mitigation.profile import build_profile
 from pullplanner.mitigation.solver import expand_comp, solve
 from pullplanner.mitigation.tables import MitTables, load_tables
 from pullplanner.schema import load_pull
-from pullplanner.store.pulls import PullStore
+from pullplanner.store.pulls import PullStore, pull_key
+
+
+def _make_client(data_dir: Path) -> FFLogsClient:
+    cid, secret = fflogs.load_credentials()
+    return FFLogsClient(cid, secret, data_dir / "fflogs-cache")
 
 
 def _resolve_module(store: PullStore, substring: str, data_dir: Path) -> str | None:
@@ -65,8 +75,20 @@ def _run_mitplan(args: argparse.Namespace, store: PullStore) -> int:
 
     events = build_profile(pulls, tables)
     comp = pulls[-1]["meta"]["comp"]
-    result = solve(events, expand_comp(comp, tables), threshold=args.threshold)
-    md = render_markdown(result, module, args.threshold, pulls_used=len(pulls))
+
+    fflogs_kills = [
+        p for p in pulls if p["meta"]["source"] == "fflogs" and p["meta"]["outcome"] == "kill"
+    ]
+    prior = None
+    prior_kills = 0
+    if args.prior and fflogs_kills:
+        prior = build_prior(fflogs_kills, events, tables)
+        prior_kills = len(fflogs_kills)
+
+    result = solve(events, expand_comp(comp, tables), threshold=args.threshold, prior=prior)
+    md = render_markdown(
+        result, module, args.threshold, pulls_used=len(pulls), prior_kills=prior_kills
+    )
     if args.out is not None:
         args.out.write_text(md)
     else:
@@ -74,6 +96,47 @@ def _run_mitplan(args: argparse.Namespace, store: PullStore) -> int:
     if args.json_out is not None:
         args.json_out.write_text(render_json(result, module, args.threshold, len(pulls)))
     return 0 if result.feasible else 2
+
+
+def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
+    module = _resolve_module(store, args.module, args.data_dir)
+    if module is None:
+        return 1
+    bmr_pulls = [
+        load_pull(p) for p in store.pulls_for_module(module) if not p.name.startswith("fflogs_")
+    ]
+    if not bmr_pulls:
+        print(f"no pulls to build a reference for '{module}'", file=sys.stderr)
+        return 1
+    reference = build_reference(bmr_pulls)
+    try:
+        client = _make_client(args.data_dir)
+        fights = fflogs.fetch_top_fights(
+            client, args.encounter_id, args.top, args.data_dir / "fflogs-cache"
+        )
+    except FFLogsError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+
+    pulls_dir = args.data_dir / "pulls"
+    pulls_dir.mkdir(exist_ok=True)
+    ingested = skipped = 0
+    for fight in fights:
+        result = normalize_fight(fight, reference, args.min_confidence)
+        if result.pull is None:
+            print(
+                f"skip fflogs://{fight['code']}/{fight['fight']}: {result.skipped_reason}",
+                file=sys.stderr,
+            )
+            skipped += 1
+            continue
+        dst = pulls_dir / f"fflogs_{fight['code']}_{fight['fight']}.json"
+        dst.write_text(json.dumps(result.pull))
+        pull = load_pull(dst)
+        store.record_ok(pull_key(pull["meta"]["replayPath"], module, 0), dst, pull["meta"])
+        ingested += 1
+    print(f"ingested {ingested} kills, skipped {skipped}")
+    return 0 if ingested else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -103,6 +166,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="list observed player casts missing from actions.yaml, then exit",
     )
+    mitplan.add_argument(
+        "--prior",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="bias assignments toward what top fflogs kills actually used (default: on)",
+    )
+
+    ff = sub.add_parser("fflogs", help="ingest top-ranked fflogs kills for a module")
+    ff.add_argument("--data-dir", type=Path, required=True)
+    ff.add_argument("--module", required=True)
+    ff.add_argument("--encounter-id", type=int, required=True)
+    ff.add_argument("--top", type=int, default=20)
+    ff.add_argument("--min-confidence", type=float, default=0.5)
 
     args = parser.parse_args(argv)
     args.data_dir.mkdir(parents=True, exist_ok=True)
@@ -125,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "mitplan":
             return _run_mitplan(args, store)
+
+        if args.command == "fflogs":
+            return _run_fflogs(args, store)
 
         module = _resolve_module(store, args.module, args.data_dir)
         if module is None:

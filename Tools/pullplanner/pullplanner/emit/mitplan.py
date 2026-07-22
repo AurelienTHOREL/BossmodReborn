@@ -12,14 +12,22 @@ def _mmss(t: float) -> str:
     return f"{m}:{s:02d}"
 
 
-def render_markdown(result: SolveResult, module: str, threshold: float, pulls_used: int) -> str:
+def render_markdown(
+    result: SolveResult,
+    module: str,
+    threshold: float,
+    pulls_used: int,
+    prior_kills: int = 0,
+) -> str:
     lines = [
         "# Mitigation plan",
         "",
         f"**Module:** {module}  ",
         f"**Source:** {pulls_used} pulls, survivability threshold {threshold:.0%} of max HP",
-        "",
     ]
+    if prior_kills > 0:
+        lines.append(f"**Prior:** {prior_kills} top kills  ")
+    lines.append("")
     if not result.feasible:
         lines += [
             "> **UNSATISFIABLE** — the comp's toolkit cannot cover every hit below.",

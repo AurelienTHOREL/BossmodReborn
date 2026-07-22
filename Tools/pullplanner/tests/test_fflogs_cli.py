@@ -1,0 +1,114 @@
+import json
+from pathlib import Path
+
+from pullplanner.cli import main
+from pullplanner.ingest.bmr import ExtractRun
+
+FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
+
+
+def ingest_bmr_reference(tmp_path, monkeypatch) -> Path:
+    replays = tmp_path / "replays"
+    replays.mkdir()
+    (replays / "a.log").write_text("x")
+    data = tmp_path / "data"
+
+    def fake_extract(log, out_dir):
+        pull = json.loads(FIXTURE.read_text())
+        pull["meta"]["replayPath"] = str(log)
+        pull["casts"] = [
+            {
+                "aid": 40001,
+                "sourceId": 1,
+                "player": False,
+                "start": 15.0,
+                "resolve": 20.0,
+                "stateId": 32,
+                "sourcePosStart": [0, 0, 0],
+                "headingStart": 0.0,
+                "sourcePosResolve": [0, 0, 0],
+                "headingResolve": 0.0,
+                "targetId": None,
+                "targetLoc": None,
+            },
+        ]
+        dst = out_dir / f"{log.stem}-00000000.e0.M09SVampFatale.json"
+        dst.write_text(json.dumps(pull))
+        return ExtractRun(outputs=[dst], failures=0)
+
+    monkeypatch.setattr("pullplanner.ingest.bmr.run_replaydump", fake_extract)
+    assert main(["ingest", "--replay-dir", str(replays), "--data-dir", str(data)]) == 0
+    return data
+
+
+def fflogs_fight() -> dict:
+    return {
+        "code": "AAA",
+        "fight": 7,
+        "start": 1000,
+        "end": 301000,
+        "kill": True,
+        "duration": 300000,
+        "actors": [
+            {"id": 1, "name": "T", "server": "X", "subType": "Warrior"},
+            {"id": 2, "name": "H", "server": "X", "subType": "Sage"},
+            {"id": 3, "name": "M", "server": "X", "subType": "Monk"},
+            {"id": 4, "name": "R", "server": "X", "subType": "Machinist"},
+        ],
+        "enemy_casts": [{"timestamp": 15000, "abilityGameID": 40001}],
+        "player_casts": [{"timestamp": 18000, "abilityGameID": 7535, "sourceID": 1}],
+        "damage_taken": [
+            {
+                "timestamp": 21000,
+                "abilityGameID": 40001,
+                "targetID": 1,
+                "amount": 90000,
+                "absorbed": 0,
+                "unmitigatedAmount": 100000,
+                "maxHitPoints": 168000,
+            }
+        ],
+    }
+
+
+def wire_fflogs(monkeypatch, fights):
+    monkeypatch.setattr("pullplanner.cli._make_client", lambda data_dir: object())
+    monkeypatch.setattr(
+        "pullplanner.ingest.fflogs.fetch_top_fights",
+        lambda client, encounter_id, top, cache_dir, metric="speed": fights,
+    )
+
+
+def test_fflogs_ingest_records_kills(tmp_path, capsys, monkeypatch):
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    wire_fflogs(monkeypatch, [fflogs_fight()])
+    code = main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "ingested 1" in out
+    assert (data / "pulls" / "fflogs_AAA_7.json").exists()
+
+
+def test_fflogs_requires_reference_pulls(tmp_path, capsys, monkeypatch):
+    data = tmp_path / "empty"
+    wire_fflogs(monkeypatch, [fflogs_fight()])
+    assert (
+        main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"]) == 1
+    )
+    assert "no pulls" in capsys.readouterr().err
+
+
+def test_mitplan_reports_prior(tmp_path, capsys, monkeypatch):
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    wire_fflogs(monkeypatch, [fflogs_fight()])
+    assert (
+        main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"]) == 0
+    )
+    out_md = tmp_path / "plan.md"
+    main(["mitplan", "--data-dir", str(data), "--module", "M09S", "--out", str(out_md)])
+    assert "**Prior:** 1 top kills" in out_md.read_text()
+    # --no-prior suppresses it
+    main(
+        ["mitplan", "--data-dir", str(data), "--module", "M09S", "--out", str(out_md), "--no-prior"]
+    )
+    assert "Prior:" not in out_md.read_text()

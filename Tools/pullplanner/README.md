@@ -10,6 +10,7 @@ report per-state damage timelines.
     uv run pullplanner mitplan --data-dir out --module DMU --json-out out/dmu-mitplan.json
     uv run pullplanner mitplan --data-dir out --module DMU --audit   # grow actions.yaml from your replays
     /bmr mitplan out/dmu-mitplan.json  # import in-game with /bmr mitplan <path to json>
+    uv run pullplanner fflogs --data-dir out --module DMU --encounter-id <fflogs id> --top 20
 
 - `out/pulls.duckdb` — index (idempotent: unchanged logs are skipped on re-run; delete the
   db to force full re-ingestion). `out/pulls/*.json` — extracted pulls.
@@ -21,7 +22,10 @@ report per-state damage timelines.
   limitation: tool durations aren't modeled — one cast covering multiple clustered hits is
   counted once per hit, so UNSATISFIABLE may overstate deficits for hits closer together than
   a tool's duration (phase-2b item, alongside the audit casts/minute discriminator).
+- `fflogs` ingests top-ranked kills as pulls (state-anchored against your own replays; fights
+  that can't be anchored with ≥0.5 confidence are skipped with a reason). `mitplan` then blends
+  them into the damage profile and, unless `--no-prior`, biases assignments toward what top
+  kills actually used. Raw API responses cache forever under `out/fflogs-cache/`.
 - Dev: `uv run pytest`, `uv run ruff check .`, `uv run ty check`.
 
-Next phases (not yet implemented): FFLogs ingestion (builds on `Tools/fflogs_positions`),
-movement clustering, `ReplayDump validate`.
+Next phases (not yet implemented): movement clustering, `ReplayDump validate`.

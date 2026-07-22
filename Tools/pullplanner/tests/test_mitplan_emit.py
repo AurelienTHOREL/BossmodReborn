@@ -47,6 +47,12 @@ def test_markdown_contains_event_row_and_owner():
     assert "VampStomp" in md
     assert "Reprisal (Tank One)" in md
     assert "high variance" in md.lower()
+    assert "Prior:" not in md  # prior_kills defaults to 0 -> no line
+
+
+def test_markdown_prior_line_shown_only_when_kills_present():
+    md = render_markdown(make_result(), "DMU", 0.8, pulls_used=12, prior_kills=3)
+    assert "**Prior:** 3 top kills" in md
 
 
 def test_markdown_infeasible_lists_options():
