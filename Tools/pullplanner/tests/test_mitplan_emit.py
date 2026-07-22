@@ -1,0 +1,63 @@
+import json
+
+from pullplanner.emit.mitplan import render_json, render_markdown
+from pullplanner.mitigation.profile import MechanicEvent
+from pullplanner.mitigation.solver import Assignment, Deficit, SolveResult, ToolInstance
+from pullplanner.mitigation.tables import MitAction
+
+
+def make_result(feasible: bool = True) -> SolveResult:
+    ev = MechanicEvent(
+        state_id=32,
+        aid=40001,
+        occurrence=0,
+        name="VampStomp",
+        kind="raidwide",
+        t=125.4,
+        unmit_per_target=160000.0,
+        max_hp=168000.0,
+        pulls_seen=12,
+        high_variance=True,
+    )
+    reprisal = MitAction(
+        aid=7535,
+        name="Reprisal",
+        job="ALL_TANKS",
+        scope="party",
+        mit=0.10,
+        shield_potency=0,
+        duration=15,
+        cooldown=60,
+        status_id=1193,
+    )
+    tool = ToolInstance(owner_slot=0, owner_name="Tank One", owner_job="WAR", action=reprisal)
+    a = Assignment(event=ev, tools=(tool,), projected_fraction=0.94)
+    deficits = () if feasible else (Deficit(event=ev, missing_fraction=0.15),)
+    return SolveResult(assignments=(a,), deficits=deficits, feasible=feasible)
+
+
+def test_markdown_contains_event_row_and_owner():
+    md = render_markdown(make_result(), "DMU", 0.8, pulls_used=12)
+    assert "# Mitigation plan" in md
+    assert "DMU" in md and "12 pulls" in md
+    assert "2:05" in md  # 125.4s formatted m:ss
+    assert "VampStomp" in md
+    assert "Reprisal (Tank One)" in md
+    assert "high variance" in md.lower()
+
+
+def test_markdown_infeasible_lists_options():
+    md = render_markdown(make_result(feasible=False), "DMU", 0.8, pulls_used=12)
+    assert "UNSATISFIABLE" in md
+    assert "15%" in md  # missing_fraction rendered as percentage
+    assert "options" in md.lower()  # pot earlier / accept a death / re-time guidance
+
+
+def test_json_round_trips_and_carries_identity():
+    payload = json.loads(render_json(make_result(), "DMU", 0.8, pulls_used=12))
+    assert payload["schemaVersion"] == "mitplan-1"
+    assert payload["module"] == "DMU"
+    ev = payload["events"][0]
+    assert (ev["stateId"], ev["aid"], ev["occurrence"]) == (32, 40001, 0)
+    assert ev["tools"][0]["name"] == "Reprisal"
+    assert payload["deficits"] == []
