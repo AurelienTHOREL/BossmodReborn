@@ -250,6 +250,44 @@ def test_tail_sentinel_state_zero_does_not_shadow_genuine_state_zero():
     assert entry.pos == (100.0, 90.0)
 
 
+def _timeline_entry(state: int, exit_t: float) -> dict:
+    return {"id": state, "name": "X", "comment": "", "enter": 0.0, "exit": exit_t, "phase": 0}
+
+
+def test_stale_sample_dropped_with_guard():
+    # timeline state 32 exit=30.0; only track sample in state 32 at t=20.0
+    # -> present with max_staleness=None, absent with max_staleness=4.0
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    assert (32, "MT") in successful_samples([pull])
+    assert (32, "MT") not in successful_samples([pull], max_staleness=4.0)
+
+
+def test_fresh_sample_kept_with_guard():
+    # sample at t=27.5, exit=30.0 -> kept with max_staleness=4.0
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(27.5, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    result = successful_samples([pull], max_staleness=4.0)
+    assert (32, "MT") in result
+
+
+def test_state_missing_from_timeline_exempt_from_guard():
+    # samples tagged a stateId with no timeline entry -> kept either way
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 99, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    assert (99, "MT") in successful_samples([pull])
+    assert (99, "MT") in successful_samples([pull], max_staleness=4.0)
+
+
 def test_sample_is_frozen_dataclass():
     entry = Sample(
         pull_index=0,
