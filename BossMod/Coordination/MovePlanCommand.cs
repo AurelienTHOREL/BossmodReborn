@@ -44,14 +44,27 @@ public static class MovePlanCommand
         }
 
         var imported = MovePlanImporter.Import(file, plan);
+
+        // imported.Plan is a clone that already had every prior "moveplan " entry stripped
+        // (MovePlanImporter.RemoveExistingMovePlanEntries) before the fresh set was added back.
+        // When every role in the file fails to map, that clone is an emptied-out plan with
+        // nothing new to show for it - never persist that: TryModifyPlan would push the wipe to
+        // alts via PlanModified before the "nothing imported" message even prints. Mirrors
+        // MitPlanCommand's ReportUnimportableFile guard (0 plans imported -> nothing stored).
+        if (imported.ImportedByRole.Count == 0)
+        {
+            print("[BMR] moveplan: nothing importable - stored plan left unchanged");
+            foreach (var warning in imported.Warnings)
+                print($"moveplan: {warning}");
+            return;
+        }
+
         if (!planDB.TryModifyPlan(plan, imported.Plan))
         {
             print("[BMR] moveplan: failed to save coordination plan (see log)");
             return;
         }
 
-        if (imported.ImportedByRole.Count == 0)
-            print("[BMR] moveplan: 0 entries imported (no mappable roles found in the file)");
         foreach (var (role, count) in imported.ImportedByRole)
             print($"[BMR] moveplan: imported {count} entries for {role}");
         if (imported.ReplacedCount > 0)

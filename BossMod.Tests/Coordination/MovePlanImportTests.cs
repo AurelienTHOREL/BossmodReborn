@@ -241,6 +241,44 @@ public class MovePlanImportTests
         Assert.Contains(result.Warnings, w => w.Contains("Bard4"));
     }
 
+    // Command-level guard seam (fix wave: empty-import guard): when every role label in the file
+    // fails to map, MovePlanImporter.Import still returns a clone with prior "moveplan " entries
+    // stripped (RemoveExistingMovePlanEntries runs unconditionally before role resolution) - that
+    // clone must NEVER be the thing MovePlanCommand persists. ImportedByRole.Count == 0 is the
+    // signal MovePlanCommand checks to skip TryModifyPlan entirely and leave the STORED plan (this
+    // test's untouched 'plan', not 'result.Plan') as-is. This test pins both halves of that
+    // contract: the discardable clone is emptied, but the caller's own plan reference never is.
+    [Fact]
+    public void AllRolesUnmappableEmptiesTheDiscardableCloneButNeverTheInputPlan()
+    {
+        var stale = new CoordinationValue
+        {
+            Option = CoordinationDirective.GoTo,
+            LearnedId = "moveplan TestModule 10 MT",
+        };
+        var plan = new CoordinationPlan("test", typeof(object));
+        plan.Movement[(int)PartyRolesConfig.Assignment.MT].Add(new(stale)
+        {
+            StateID = 0x10,
+            TimeSinceActivation = 0f,
+            WindowLength = 8f,
+        });
+
+        var entry = MakeEntry(0x20u);
+        var file = MakeFile("TestModule", ("Bard4", [entry])); // only an unknown role label
+
+        var result = MovePlanImporter.Import(file, plan);
+
+        // the returned clone lost its prior moveplan entry...
+        Assert.Empty(result.Plan.Movement[(int)PartyRolesConfig.Assignment.MT]);
+        Assert.Equal(1, result.ReplacedCount);
+        // ...but nothing new was imported, which is exactly what tells MovePlanCommand to discard
+        // result.Plan and never call TryModifyPlan with it.
+        Assert.Empty(result.ImportedByRole);
+        // the caller's original plan is untouched regardless of what the command decides
+        Assert.Single(plan.Movement[(int)PartyRolesConfig.Assignment.MT]);
+    }
+
     [Fact]
     public void UnassignedRoleLabelIsTreatedAsUnknown()
     {
