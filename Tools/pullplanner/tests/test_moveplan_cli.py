@@ -307,7 +307,7 @@ def test_moveplan_excludes_non_standard_comp_pulls(tmp_path, capsys, monkeypatch
 
     code = main(["moveplan", "--data-dir", str(data), "--module", "M09S", "--json-out", str(jout)])
     assert code == 0
-    assert "skipped 1 pulls with non-standard comp" in capsys.readouterr().err
+    assert "skipped 1 own-source pulls with non-standard comp" in capsys.readouterr().err
 
     payload = json.loads(jout.read_text())
     assert payload["pullsUsed"] == 5  # the 1-member-comp pull is excluded, not merely discounted
@@ -387,6 +387,21 @@ def test_moveplan_fflogs_group_selects_only_that_group(tmp_path, monkeypatch):
     assert entry["offset1"] == pytest.approx(1000.0)  # A's offsets
     assert entry["offset2"] == pytest.approx(1000.0)
     assert entry["offset1"] != pytest.approx(2000.0)  # not B's
+
+
+def test_moveplan_fflogs_group_comp_filter_message_is_source_aware(tmp_path, capsys):
+    data = tmp_path / "data"
+    data.mkdir()
+    for i in range(3):
+        pull = _fflogs_pull("A", i, 1000.0, 1000.0)
+        pull["meta"]["comp"] = _COMP[:7]  # non-standard: 7 members, not 8
+        _write_pull(data, pull, f"fflogs_A_{i}.json")
+
+    code = main(["moveplan", "--data-dir", str(data), "--module", "M09S", "--fflogs-group", "A"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "fflogs pulls (group 'A')" in err
+    assert "own-source" not in err
 
 
 def test_moveplan_fflogs_group_missing_is_exit_1(tmp_path, capsys, monkeypatch):

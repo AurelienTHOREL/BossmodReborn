@@ -203,6 +203,29 @@ def test_deaths_mapped_with_state():
     ]
 
 
+def test_death_killing_aid_falls_back_when_present_but_null():
+    f = fight(
+        deaths=[
+            {
+                "targetID": 2,
+                "timestamp": 20000,
+                "killingAbilityGameID": None,
+                "abilityGameID": 555,
+            }
+        ]
+    )
+    result = normalize_fight(f, reference())
+    assert result.pull is not None
+    assert result.pull["deaths"][0]["killingAid"] == 555
+
+
+def test_death_killing_aid_none_when_both_keys_missing():
+    f = fight(deaths=[{"targetID": 2, "timestamp": 20000}])
+    result = normalize_fight(f, reference())
+    assert result.pull is not None
+    assert result.pull["deaths"][0]["killingAid"] is None
+
+
 def test_mt_is_tank_with_more_hits_taken():
     actors = [
         {"id": 2, "name": "Tank Two", "server": "X", "subType": "Warrior"},
@@ -302,6 +325,25 @@ def test_no_friendly_players_key_uses_all_mappable_actors(capsys):
     comp_ids = {m["id"] for m in result.pull["meta"]["comp"]}
     assert comp_ids == {1, 2, 3, 4}
     assert "UnknownJob" in capsys.readouterr().err
+
+
+def test_limit_break_actor_skipped_silently(capsys):
+    actors = [
+        {"id": 1, "name": "Tank One", "server": "X", "subType": "Warrior"},
+        {"id": 2, "name": "Heal One", "server": "X", "subType": "Sage"},
+        {"id": 3, "name": "M One", "server": "X", "subType": "Monk"},
+        {"id": 4, "name": "R One", "server": "X", "subType": "Machinist"},
+        {"id": 99, "name": "Limit Break", "server": "X", "subType": "LimitBreak"},
+        {"id": 5, "name": "Report Extra", "server": "X", "subType": "UnknownJob"},
+    ]
+    f = fight(actors=actors, friendly_players=[1, 2, 3, 4, 99, 5])
+    result = normalize_fight(f, reference())
+    assert result.pull is not None
+    comp_ids = {m["id"] for m in result.pull["meta"]["comp"]}
+    assert 99 not in comp_ids
+    err = capsys.readouterr().err
+    assert "LimitBreak" not in err
+    assert "UnknownJob" in err
 
 
 def test_old_fixture_without_resources_still_normalizes(tmp_path):

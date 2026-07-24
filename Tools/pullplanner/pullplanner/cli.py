@@ -140,12 +140,17 @@ def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
             print(f"no own-source pulls to build a movement plan for '{module}'", file=sys.stderr)
             return 1
 
+    if args.fflogs_group is not None:
+        source_desc = f"fflogs pulls (group '{args.fflogs_group}')"
+    else:
+        source_desc = "own-source pulls"
+
     standard_pulls = [p for p in source_pulls if len(p["meta"]["comp"]) == 8]
     skipped_comp = len(source_pulls) - len(standard_pulls)
     if skipped_comp:
-        print(f"skipped {skipped_comp} pulls with non-standard comp", file=sys.stderr)
+        print(f"skipped {skipped_comp} {source_desc} with non-standard comp", file=sys.stderr)
     if not standard_pulls:
-        print(f"no own-source pulls with a standard 8-man comp for '{module}'", file=sys.stderr)
+        print(f"no {source_desc} with a standard 8-man comp for '{module}'", file=sys.stderr)
         return 1
 
     waypoints = build_waypoints(successful_samples(standard_pulls, max_staleness=staleness))

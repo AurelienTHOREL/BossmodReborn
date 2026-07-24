@@ -35,6 +35,10 @@ FFLOGS_JOB_MAP: dict[str, tuple[str, str]] = {
 
 _ZERO3 = [0.0, 0.0, 0.0]
 
+# FFLogs pseudo-actors that show up inside friendlyPlayers but aren't real jobs; skip them
+# silently instead of warning like a genuinely unmapped job would.
+_KNOWN_NON_PLAYERS = {"LimitBreak"}
+
 
 @dataclass(frozen=True)
 class NormalizeResult:
@@ -172,6 +176,8 @@ def normalize_fight(
     for actor in fight["actors"]:
         if friendly_players and actor["id"] not in friendly_players:
             continue
+        if actor.get("subType") in _KNOWN_NON_PLAYERS:
+            continue
         mapped = FFLOGS_JOB_MAP.get(actor.get("subType", ""))
         if mapped is None:
             print(
@@ -248,7 +254,7 @@ def normalize_fight(
             "t": (d["timestamp"] - start) / 1000.0,
             "stateId": _anchored_state_at(anchored, d["timestamp"]),
             "pos": _ZERO3,
-            "killingAid": d.get("killingAbilityGameID", d.get("abilityGameID")),
+            "killingAid": d.get("killingAbilityGameID") or d.get("abilityGameID"),
         }
         for d in fight.get("deaths", [])
     ]
