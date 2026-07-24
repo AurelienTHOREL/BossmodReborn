@@ -1,4 +1,5 @@
 using BossMod;
+using BossMod.Coordination.Learning;
 
 namespace ReplayDump;
 
@@ -16,6 +17,7 @@ public static class Program
         {
             "info" => Info(args[1]),
             "extract" when args.Length == 4 && args[2] == "-o" => Extract(args[1], args[3]),
+            "learn" when args.Length == 4 && args[2] == "--store" => Learn(args[1], args[3]),
             _ => Usage(),
         };
     }
@@ -24,6 +26,7 @@ public static class Program
     {
         Console.Error.WriteLine("usage: ReplayDump info <replay.log>");
         Console.Error.WriteLine("       ReplayDump extract <replay.log|dir> -o <outdir>");
+        Console.Error.WriteLine("       ReplayDump learn <replay.log|dir> --store <dir>");
         return 2;
     }
 
@@ -92,6 +95,29 @@ public static class Program
 
         Console.WriteLine($"extracted {written} pulls, {failed} failures");
         return failed == 0 ? 0 : 1; // partial success is still exit 1 — the ingester must know about failed encounters
+    }
+
+    private static int Learn(string path, string storeDir)
+    {
+        var result = LearnCommand.Run(path, storeDir, new SheetShapeProvider(), ResolveArena, LoadReplay, Console.Out, Console.Error);
+        return result.ExitCode;
+    }
+
+    // mirrors PullExtractor.BuildArena: a live BossModule instance is the only source of real arena
+    // bounds for a bare replay (no live module.Center/Bounds without one); degrades to a generic
+    // default rather than failing the whole encounter when no module or bounds are available.
+    private static (WPos Center, float Radius) ResolveArena(uint oid)
+    {
+        try
+        {
+            var module = BossModuleRegistry.CreateModuleForTimeline(oid);
+            return module != null ? (module.Center, module.Bounds.Radius) : (default, 30f);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"arena info unavailable for oid {oid:X}: {e.Message}");
+            return (default, 30f);
+        }
     }
 
     // stable disambiguator: identically named logs in different directories must not collide in outDir
