@@ -22,7 +22,7 @@ query($code: String!, $fid: Int!, $start: Float!, $end: Float!,
       $dataType: EventDataType!, $hostility: HostilityType) {
   reportData { report(code: $code) {
     events(fightIDs: [$fid], startTime: $start, endTime: $end, dataType: $dataType,
-           hostilityType: $hostility, limit: 10000) {
+           hostilityType: $hostility, includeResources: true, limit: 10000) {
       data nextPageTimestamp
     }
   } }
@@ -34,6 +34,14 @@ query($code: String!, $fid: Int!) {
   reportData { report(code: $code) {
     fights(fightIDs: [$fid]) { id startTime endTime kill friendlyPlayers }
     masterData { actors(type: "Player") { id name server subType icon } }
+  } }
+}
+"""
+
+_REPORT_FIGHTS_QUERY = """
+query($code: String!) {
+  reportData { report(code: $code) {
+    fights { id startTime endTime kill encounterID }
   } }
 }
 """
@@ -104,10 +112,12 @@ def _fetch_fight(client: GraphQLClient, code: str, fid: int, duration: float | N
         "end": end,
         "kill": fight["kill"],
         "duration": duration,
+        "friendly_players": fight.get("friendlyPlayers") or [],
         "actors": meta["masterData"]["actors"],
         "enemy_casts": _fetch_events(client, code, fid, start, end, "Casts", "Enemies"),
         "player_casts": _fetch_events(client, code, fid, start, end, "Casts", "Friendlies"),
         "damage_taken": _fetch_events(client, code, fid, start, end, "DamageTaken"),
+        "deaths": _fetch_events(client, code, fid, start, end, "Deaths", "Friendlies"),
     }
 
 
@@ -143,13 +153,35 @@ def fetch_top_fights(
 
     fights: list[dict] = []
     for r in rankings[:top]:
-        cache_file = cache_dir / f"{r['code']}_{r['fight']}.json"
+        cache_file = cache_dir / f"{r['code']}_{r['fight']}_v3.json"
         cached = _read_cache(cache_file)
         if cached is not None:
             fights.append(cached)
             continue
         client.wait_for_points()
         fight = _fetch_fight(client, r["code"], r["fight"], r["duration"])
+        _write_cache(cache_file, fight)
+        fights.append(fight)
+    return fights
+
+
+def fetch_report_fights(
+    client: GraphQLClient, code: str, encounter_id: int, cache_dir: Path
+) -> list[dict]:
+    """Every KILL fight of one report matching encounter_id; each fight cached forever."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    report = client.graphql(_REPORT_FIGHTS_QUERY, {"code": code})["reportData"]["report"]
+    matching = [f for f in report["fights"] if f["kill"] and f["encounterID"] == encounter_id]
+
+    fights: list[dict] = []
+    for f in matching:
+        cache_file = cache_dir / f"{code}_{f['id']}_v3.json"
+        cached = _read_cache(cache_file)
+        if cached is not None:
+            fights.append(cached)
+            continue
+        client.wait_for_points()
+        fight = _fetch_fight(client, code, f["id"], None)
         _write_cache(cache_file, fight)
         fights.append(fight)
     return fights

@@ -250,6 +250,44 @@ def test_tail_sentinel_state_zero_does_not_shadow_genuine_state_zero():
     assert entry.pos == (100.0, 90.0)
 
 
+def _timeline_entry(state: int, exit_t: float) -> dict:
+    return {"id": state, "name": "X", "comment": "", "enter": 0.0, "exit": exit_t, "phase": 0}
+
+
+def test_stale_sample_dropped_with_guard():
+    # timeline state 32 exit=30.0; only track sample in state 32 at t=20.0
+    # -> present with max_staleness=None, absent with max_staleness=4.0
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    assert (32, "MT") in successful_samples([pull])
+    assert (32, "MT") not in successful_samples([pull], max_staleness=4.0)
+
+
+def test_fresh_sample_kept_with_guard():
+    # sample at t=27.5, exit=30.0 -> kept with max_staleness=4.0
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(27.5, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    result = successful_samples([pull], max_staleness=4.0)
+    assert (32, "MT") in result
+
+
+def test_state_missing_from_timeline_exempt_from_guard():
+    # samples tagged a stateId with no timeline entry -> kept either way
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 99, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    assert (99, "MT") in successful_samples([pull])
+    assert (99, "MT") in successful_samples([pull], max_staleness=4.0)
+
+
 def test_sample_is_frozen_dataclass():
     entry = Sample(
         pull_index=0,
@@ -261,3 +299,38 @@ def test_sample_is_frozen_dataclass():
     )
     with pytest.raises(AttributeError):
         setattr(entry, "pos", (3.0, 4.0))  # noqa: B010 -- exercising frozen-dataclass immutability
+
+
+def test_duplicate_timeline_entries_uses_max_exit():
+    # timeline has TWO entries for state 32 with smaller exit LAST in list (positions would
+    # matter to buggy last-wins dict). Sample at t=26.0 is fresh relative to the max exit of
+    # 35.0 but stale relative to the smaller exit of 25.0.
+    # With max-exit logic (correct): 35.0 - 26.0 = 9.0 > 4.0, dropped
+    # With buggy last-wins: 25.0 - 26.0 = -1.0 not > 4.0, kept
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(26.0, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull = {
+        **pull,
+        "timeline": [
+            _timeline_entry(32, 35.0),
+            _timeline_entry(32, 25.0),  # smaller exit, but comes last in list
+        ],
+    }
+    # With correct max-exit logic, sample is too stale and should be dropped
+    result = successful_samples([pull], max_staleness=4.0)
+    assert (32, "MT") not in result
+
+
+def test_staleness_boundary_equality_keeps_sample():
+    # Spec: drop condition is strict >, so a sample with exit - t == max_staleness exactly
+    # must be KEPT, not dropped.
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(26.0, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull = {**pull, "timeline": [_timeline_entry(32, 30.0)]}
+    # 30.0 - 26.0 = 4.0, which is NOT > 4.0, so should be kept
+    result = successful_samples([pull], max_staleness=4.0)
+    assert (32, "MT") in result

@@ -79,6 +79,49 @@ def wire_fflogs(monkeypatch, fights):
     )
 
 
+def wire_fflogs_report(monkeypatch, fights):
+    monkeypatch.setattr("pullplanner.cli._make_client", lambda data_dir: object())
+    monkeypatch.setattr(
+        "pullplanner.ingest.fflogs.fetch_report_fights",
+        lambda client, code, encounter_id, cache_dir: fights,
+    )
+
+
+def test_fflogs_report_mode_ingests_and_tags_group(tmp_path, capsys, monkeypatch):
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    fights = [fflogs_fight(code="AAA", fight=7), fflogs_fight(code="AAA", fight=8)]
+    wire_fflogs_report(monkeypatch, fights)
+    code = main(
+        [
+            "fflogs",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--encounter-id",
+            "99",
+            "--report",
+            "AAA",
+            "--group",
+            "statics-a",
+        ]
+    )
+    assert code == 0
+    assert "ingested 2" in capsys.readouterr().out
+    for fight_id in (7, 8):
+        pull = json.loads((data / "pulls" / f"fflogs_AAA_{fight_id}.json").read_text())
+        assert pull["meta"]["group"] == "statics-a"
+
+
+def test_fflogs_rankings_mode_defaults_group_to_report_code(tmp_path, capsys, monkeypatch):
+    data = ingest_bmr_reference(tmp_path, monkeypatch)
+    wire_fflogs(monkeypatch, [fflogs_fight(code="AAA", fight=7)])
+    code = main(["fflogs", "--data-dir", str(data), "--module", "M09S", "--encounter-id", "99"])
+    assert code == 0
+    pull = json.loads((data / "pulls" / "fflogs_AAA_7.json").read_text())
+    assert pull["meta"]["group"] == "AAA"
+
+
 def test_fflogs_ingest_records_kills(tmp_path, capsys, monkeypatch):
     data = ingest_bmr_reference(tmp_path, monkeypatch)
     wire_fflogs(monkeypatch, [fflogs_fight()])

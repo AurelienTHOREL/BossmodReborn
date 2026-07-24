@@ -11,6 +11,7 @@ class ReferenceAnchors:
     by_key: dict[tuple[int, int], int]
     state_names: dict[int, str]
     module: str
+    arena: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,8 @@ def build_reference(pulls: list[dict]) -> ReferenceAnchors:
             if s["id"] not in names and (s["name"] or s["comment"]):
                 names[s["id"]] = s["name"] or s["comment"]
     module = pulls[0]["meta"].get("moduleType") or "<unknown>" if pulls else "<unknown>"
-    return ReferenceAnchors(by_key=by_key, state_names=names, module=module)
+    arena = next((a for p in pulls if (a := p["meta"].get("arena")) is not None), None)
+    return ReferenceAnchors(by_key=by_key, state_names=names, module=module, arena=arena)
 
 
 def anchor_fight(enemy_casts: list[dict], reference: ReferenceAnchors) -> AnchorResult:

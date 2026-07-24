@@ -94,13 +94,36 @@ def _nearest_boss_sample(pull: dict, t: float) -> dict | None:
     return min(boss_samples, key=lambda s: abs(s["t"] - t)) if boss_samples else None
 
 
-def successful_samples(pulls: list[dict]) -> dict[tuple[int, str], list[Sample]]:
+def _is_stale(
+    sample: dict, state_id: int, state_exits: dict[int, float], max_staleness: float | None
+) -> bool:
+    """Whether sample should be dropped as too far before its state's timeline exit.
+
+    Exempt (never stale) when the guard is disabled (max_staleness is None) or the state has
+    no timeline entry to judge against.
+    """
+    if max_staleness is None:
+        return False
+    exit_t = state_exits.get(state_id)
+    if exit_t is None:
+        return False
+    return exit_t - sample["t"] > max_staleness
+
+
+def successful_samples(
+    pulls: list[dict], max_staleness: float | None = None
+) -> dict[tuple[int, str], list[Sample]]:
     """Per (stateId, role label): one sample per pull, from states with no death.
 
     A pull's whole state is skipped when any actor died in it. The sample is the last track
     sample (by t) for the role's actor within that state; boss_pos is the non-player track
     sample nearest in time to it (None if the pull has no non-player track); waymarks and
     arena_center come from the pull's own meta.
+
+    When max_staleness is not None, a candidate sample is dropped if its state has a timeline
+    entry and that entry's exit is more than max_staleness after the sample's own time — a
+    guard against sparse (event-only) position tracks whose last sample in a state can be
+    seconds before the state actually ends. States absent from the timeline are exempt.
     """
     result: dict[tuple[int, str], list[Sample]] = {}
 
@@ -112,6 +135,10 @@ def successful_samples(pulls: list[dict]) -> dict[tuple[int, str], list[Sample]]
         arena_center = _arena_center(pull["meta"])
         state_ids = {s["stateId"] for t in pull["tracks"] for s in t["samples"]} - dead_states
         timeline_cutoff = max((entry["exit"] for entry in pull["timeline"]), default=math.inf)
+        state_exits = {
+            state_id: max(entry["exit"] for entry in pull["timeline"] if entry["id"] == state_id)
+            for state_id in {entry["id"] for entry in pull["timeline"]}
+        }
 
         for actor_id, label in roles.items():
             track = player_tracks.get(actor_id)
@@ -120,6 +147,8 @@ def successful_samples(pulls: list[dict]) -> dict[tuple[int, str], list[Sample]]
             for state_id in state_ids:
                 sample = _last_sample_in_state(track, state_id, timeline_cutoff)
                 if sample is None:
+                    continue
+                if _is_stale(sample, state_id, state_exits, max_staleness):
                     continue
                 boss_sample = _nearest_boss_sample(pull, sample["t"])
                 result.setdefault((state_id, label), []).append(

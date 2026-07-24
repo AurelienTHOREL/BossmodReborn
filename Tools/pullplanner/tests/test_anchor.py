@@ -59,3 +59,15 @@ def test_anchor_fight_maps_and_scores():
     assert result.state_for[(40002, 0)] == 32
     assert result.matched == 3 and result.total == 4
     assert 0.74 < result.confidence < 0.76
+
+
+def test_reference_arena_from_own_pull():
+    no_arena = own_pull([(40001, 10.0, 16)])
+    no_arena["meta"].pop("arena", None)
+    with_arena = own_pull([(40002, 20.0, 32)])
+
+    ref = build_reference([no_arena, with_arena])
+    assert ref.arena == with_arena["meta"]["arena"]
+
+    ref_none = build_reference([no_arena])
+    assert ref_none.arena is None
