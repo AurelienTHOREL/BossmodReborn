@@ -135,7 +135,10 @@ def successful_samples(
         arena_center = _arena_center(pull["meta"])
         state_ids = {s["stateId"] for t in pull["tracks"] for s in t["samples"]} - dead_states
         timeline_cutoff = max((entry["exit"] for entry in pull["timeline"]), default=math.inf)
-        state_exits = {entry["id"]: entry["exit"] for entry in pull["timeline"]}
+        state_exits = {
+            state_id: max(entry["exit"] for entry in pull["timeline"] if entry["id"] == state_id)
+            for state_id in {entry["id"] for entry in pull["timeline"]}
+        }
 
         for actor_id, label in roles.items():
             track = player_tracks.get(actor_id)
