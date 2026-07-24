@@ -110,6 +110,30 @@ public sealed class CoordinationPlanDatabase
 
     public PlanList GetPlans(Type module) => Plans.GetOrAdd(module);
 
+    // the only supported way to change which plan an encounter executes: persists the choice and
+    // fires ListModified, which is what the multibox auto-push (Plugin.SendCoordinationPlanToAlts)
+    // listens on. Pass -1 to deselect. Returns false (writing nothing) for an out-of-range index
+    // or a selection that is already current, so callers can't spam the manifest.
+    public bool SelectPlan(Type encounter, int index)
+    {
+        var list = GetPlans(encounter);
+        if (index < -1 || index >= list.Plans.Count || index == list.SelectedIndex)
+            return false;
+        list.SelectedIndex = index;
+        ModifyManifest(encounter);
+        return true;
+    }
+
+    // reference identity, not '==': CoordinationPlan is a record, so a shallow copy compares equal
+    // while being a different plan as far as the database is concerned. The multibox push gate
+    // depends on this distinction.
+    public bool IsSelected(CoordinationPlan plan)
+    {
+        var list = GetPlans(plan.Encounter);
+        return list.SelectedIndex >= 0 && list.SelectedIndex < list.Plans.Count
+            && ReferenceEquals(list.Plans[list.SelectedIndex], plan);
+    }
+
     public void ModifyManifest(Type encounter)
     {
         ListModified.Fire(encounter);

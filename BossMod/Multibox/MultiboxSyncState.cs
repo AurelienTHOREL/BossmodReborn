@@ -147,7 +147,8 @@ public unsafe struct MultiboxAltReportSlot
     public long CdPlanBatchId;         // last cd-plan batch this alt processed
     public byte CdPlanStatus;          // CdPlan* constant
     public fixed byte PresetName[NameMaxBytes];
-    public fixed byte PlanName[NameMaxBytes];
+    public fixed byte PlanName[NameMaxBytes];        // rotation cooldown plan
+    public fixed byte CoordPlanName[NameMaxBytes];   // coordination plan last applied from the sync channel
     public fixed byte BuildNumber[NameMaxBytes];
 
     public void SetPresetName(string? name)
@@ -174,6 +175,18 @@ public unsafe struct MultiboxAltReportSlot
             return ReadFixedString(ptr, NameMaxBytes);
     }
 
+    public void SetCoordPlanName(string? name)
+    {
+        fixed (byte* ptr = CoordPlanName)
+            WriteFixedString(ptr, NameMaxBytes, name);
+    }
+
+    public readonly string GetCoordPlanName()
+    {
+        fixed (byte* ptr = CoordPlanName)
+            return ReadFixedString(ptr, NameMaxBytes);
+    }
+
     public void SetBuildNumber(string? name)
     {
         fixed (byte* ptr = BuildNumber)
@@ -193,8 +206,12 @@ public unsafe struct MultiboxAltReportSlot
             ptr[0] = 0;
             return;
         }
+        // Encoding.GetBytes throws when the destination is too small rather than truncating, and
+        // these are free-form user-typed names (presets, plans) - a long one would throw every
+        // frame out of the alt report write. Encoder.Convert fills what fits and stops, never
+        // splitting a multi-byte sequence.
         var target = new Span<byte>(ptr, maxBytes);
-        var written = Encoding.UTF8.GetBytes(name.AsSpan(), target[..(maxBytes - 1)]);
+        Encoding.UTF8.GetEncoder().Convert(name.AsSpan(), target[..(maxBytes - 1)], true, out _, out var written, out _);
         target[written] = 0;
     }
 
@@ -211,7 +228,7 @@ public unsafe struct MultiboxAltReportSlot
 public struct MultiboxAltReport
 {
     public const int MaxSlots = 8;
-    public const int TotalSize = 1024; // padded
+    public const int TotalSize = 2048; // padded; MultiboxSyncStateTests guards the slot growth
 
     public MultiboxAltReportSlot Slot0;
     public MultiboxAltReportSlot Slot1;

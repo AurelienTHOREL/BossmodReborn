@@ -8,6 +8,8 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
 {
     private enum Preset { None, Cardinals, Intercardinals, ClockSpots, LightParties, StackCenter }
 
+    private const string NoCoordPlan = "(none)";
+
     private static readonly WPos DefaultCenter = new(100, 100);
     private static readonly string[] RoleNames = ["MT", "OT", "H1", "H2", "M1", "M2", "R1", "R2"];
     private static readonly uint[] RoleColors =
@@ -269,7 +271,11 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
             ImGui.TextColored(new Vector4(0.5f, 0.8f, 1f, 1f), $"({rotation.Preset.Name})");
         }
 
-        if (ImGui.BeginTable("mbox_dashboard", 9, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
+        DrawCoordinationPlanSelector(mboxCfg);
+
+        var expectedCoordPlan = SelectedCoordPlanName();
+
+        if (ImGui.BeginTable("mbox_dashboard", 10, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
         {
             ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed, 30);
             ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, 80);
@@ -278,6 +284,7 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
             ImGui.TableSetupColumn("AI", ImGuiTableColumnFlags.WidthFixed, 30);
             ImGui.TableSetupColumn("Preset", ImGuiTableColumnFlags.WidthFixed, 80);
             ImGui.TableSetupColumn("Plan", ImGuiTableColumnFlags.WidthFixed, 80);
+            ImGui.TableSetupColumn("Coord", ImGuiTableColumnFlags.WidthFixed, 80);
             ImGui.TableSetupColumn("Update", ImGuiTableColumnFlags.WidthFixed, 60);
             ImGui.TableSetupColumn("Build", ImGuiTableColumnFlags.WidthFixed, 100);
             ImGui.TableHeadersRow();
@@ -317,6 +324,8 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
                 ImGui.TableNextColumn();
                 ImGui.Text(hasReport ? altSlot.GetPlanName() : "-");
                 ImGui.TableNextColumn();
+                DrawAltCoordPlan(hasReport ? altSlot.GetCoordPlanName() : null, expectedCoordPlan);
+                ImGui.TableNextColumn();
                 if (hasReport)
                 {
                     var staleness = frameSeq - altSlot.LastSyncSequence;
@@ -345,6 +354,77 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
             }
             ImGui.EndTable();
         }
+    }
+
+    // plan selection for the active encounter. Selecting persists the choice and fires
+    // ListModified, which the multibox auto-push (Plugin.SendCoordinationPlanToAlts) forwards to
+    // the alts - so there is deliberately no separate push button here.
+    private void DrawCoordinationPlanSelector(MultiboxConfig cfg)
+    {
+        var db = Coordination.CoordinationManager.Database;
+        if (db == null)
+        {
+            ImGui.TextDisabled("Coordination: plan database unavailable");
+            return;
+        }
+
+        var encounter = bossmod.ActiveModule?.GetType();
+        if (encounter == null)
+        {
+            ImGui.TextDisabled("Coordination: no active encounter");
+            return;
+        }
+
+        var list = db.GetPlans(encounter);
+        if (list.Plans.Count == 0)
+        {
+            ImGui.TextDisabled("Coordination: no plans for this encounter");
+            return;
+        }
+
+        var selected = list.SelectedIndex >= 0 && list.SelectedIndex < list.Plans.Count
+            ? list.Plans[list.SelectedIndex].Name
+            : NoCoordPlan;
+
+        // deliberately no "(none)" entry: deselecting cannot be pushed (SendCoordinationPlanToAlts
+        // has no plan to send), so alts would keep executing the old plan while Main stopped. Use
+        // the Coordination config toggle to turn coordination off.
+        ImGui.SetNextItemWidth(220);
+        if (ImGui.BeginCombo("Coordination", selected))
+        {
+            for (var i = 0; i < list.Plans.Count; ++i)
+            {
+                ImGui.PushID(i);
+                if (ImGui.Selectable(list.Plans[i].Name, i == list.SelectedIndex))
+                    db.SelectPlan(encounter, i);
+                ImGui.PopID();
+            }
+            ImGui.EndCombo();
+        }
+
+        if (cfg.Role != MultiboxRole.Main)
+            ImGui.TextDisabled("Selection applies locally only (this client is not Main).");
+        else if (!cfg.SyncCoordinationPlans)
+            ImGui.TextDisabled("Plan sync is off - alts keep their own selection.");
+    }
+
+    private string? SelectedCoordPlanName()
+    {
+        var encounter = bossmod.ActiveModule?.GetType();
+        return encounter != null ? Coordination.CoordinationManager.SelectedPlan(encounter)?.Name : null;
+    }
+
+    private static void DrawAltCoordPlan(string? reported, string? expected)
+    {
+        if (string.IsNullOrEmpty(reported))
+        {
+            ImGui.Text("-");
+            return;
+        }
+        // the alt echoes back the plan it last applied off the sync channel; orange means it is
+        // executing something other than what Main currently has selected
+        var matches = expected != null && reported == expected;
+        ImGui.TextColored(matches ? new Vector4(0, 1, 0, 1) : new Vector4(1, 0.6f, 0, 1), reported);
     }
 
     private void PresetButton(string label, Preset preset, WPos center, float r)

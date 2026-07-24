@@ -63,6 +63,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private string? _mboxPendingCdPlanJson;
     private EventSubscription? _mboxPlanModifiedSub;
     private EventSubscription? _mboxPlanListSub;
+    // coordination plan this alt last applied off the sync channel, echoed back in its report so
+    // main's dashboard can confirm the push landed
+    private string? _mboxLastCoordPlanName;
     private MultiboxAltReport _altReport;
     private MultiboxPositionEditor _mboxPosEditor = null!;
     private MultiboxPositionalTp _mboxPositionalTp = null!;
@@ -394,8 +397,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             plan = new Coordination.CoordinationPlan("New coordination plan", module.GetType()) { Guid = System.Guid.NewGuid().ToString() };
             db.ModifyPlan(null, plan);
-            list.SelectedIndex = list.Plans.Count - 1;
-            db.ModifyManifest(module.GetType());
+            db.SelectPlan(module.GetType(), list.Plans.Count - 1);
         }
         _ = new Coordination.UICoordinationPlanEditorWindow(db, plan, module.StateMachine, _ws, module);
     }
@@ -1085,7 +1087,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             _mboxPlanModifiedSub = coordDB.PlanModified.Subscribe((_, modified) =>
             {
-                if (modified != null)
+                // only the selected plan is ever executed, so only its edits are worth pushing;
+                // without this gate, saving any other plan for the encounter re-broadcasts the
+                // selected one, which looks like "my new plan never syncs"
+                if (modified != null && coordDB.IsSelected(modified))
                     SendCoordinationPlanToAlts(modified.Encounter);
             });
             _mboxPlanListSub = coordDB.ListModified.Subscribe(SendCoordinationPlanToAlts);
@@ -1118,7 +1123,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             var planName = Coordination.CoordinationPlanSync.Apply(planJson);
             if (planName != null)
+            {
+                _mboxLastCoordPlanName = planName;
                 Service.Log($"[MultiboxSync] Coordination plan sync: applied '{planName}'");
+            }
         }
 
         // cd-plan batch sync is likewise independent of the per-frame state stream. A newer batch
@@ -1315,6 +1323,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 report.Flags |= 2;
             report.SetPresetName(_rotation.Preset?.Name);
             report.SetPlanName(_rotation.Planner?.Plan?.Name);
+            report.SetCoordPlanName(_mboxLastCoordPlanName);
             report.SetBuildNumber(BuildNumber);
             report.CdPlanBatchId = _mboxLastCdPlanBatchId;
             report.CdPlanStatus = _mboxLastCdPlanStatus;

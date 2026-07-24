@@ -45,12 +45,11 @@ public static class CoordinationPlanSync
             var list = db.GetPlans(plan.Encounter);
             var existing = list.Plans.Find(p => p.Guid == guid);
             db.ModifyPlan(existing, plan);
+            // -1 would mean "deselect"; a synced plan that somehow failed to land in the list must
+            // not silently clear the alt's current selection
             var index = list.Plans.IndexOf(plan);
-            if (index >= 0 && list.SelectedIndex != index)
-            {
-                list.SelectedIndex = index;
-                db.ModifyManifest(plan.Encounter);
-            }
+            if (index >= 0)
+                db.SelectPlan(plan.Encounter, index);
             return plan.Name;
         }
         catch (Exception ex)

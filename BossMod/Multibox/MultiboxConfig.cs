@@ -39,7 +39,7 @@ sealed class MultiboxConfig : ConfigNode
     [PropertyDisplay("Sync DiveEnd invuln commands to alts")]
     public bool SyncDiveEndInvuln = true;
 
-    [PropertyDisplay("Sync coordination plans to alts", tooltip: "Pushes the selected coordination plan to alts whenever it is saved or selected on Main, so every client executes the same plan. Manual push: /bmr mbox syncplan.")]
+    [PropertyDisplay("Sync coordination plans to alts", tooltip: "Pushes the selected coordination plan to alts whenever it is saved or selected on Main, so every client executes the same plan. Pick the plan from the Coordination dropdown in /bmr mbox ui. Manual push: /bmr mbox syncplan.")]
     public bool SyncCoordinationPlans = true;
 
     [PropertyDisplay("Macro number for 'Run Macro' button (0-99, individual)")]

@@ -9,7 +9,8 @@ public class TransportTests
     public void TransportAltReportFitsBudget()
     {
         var slot = Marshal.SizeOf<MultiboxAltReportSlot>();
-        Assert.True(slot * 8 <= 1024, $"8 slots ({slot}B each) fit TotalSize 1024");
+        Assert.True(slot * MultiboxAltReport.MaxSlots <= MultiboxAltReport.TotalSize,
+            $"{MultiboxAltReport.MaxSlots} slots ({slot}B each) fit TotalSize {MultiboxAltReport.TotalSize}");
 
         var s = new MultiboxAltReportSlot
         {

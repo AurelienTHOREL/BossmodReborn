@@ -463,10 +463,7 @@ public sealed class ModuleViewer : IDisposable
             var plan = new Coordination.CoordinationPlan($"New {list.Plans.Count + 1}", info.ModuleType) { Guid = Guid.NewGuid().ToString() };
             db.ModifyPlan(null, plan);
             if (list.SelectedIndex < 0)
-            {
-                list.SelectedIndex = list.Plans.Count - 1;
-                db.ModifyManifest(info.ModuleType);
-            }
+                db.SelectPlan(info.ModuleType, list.Plans.Count - 1);
             StartCoordinationPlanEditor(db, plan);
         }
     }
