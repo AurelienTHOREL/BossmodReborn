@@ -1,0 +1,240 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from pullplanner.movement.segments import Sample, role_labels, successful_samples
+
+FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
+
+
+def load_fixture() -> dict:
+    return json.loads(FIXTURE.read_text())
+
+
+def comp_member(actor_id: int, role: str, slot: int) -> dict:
+    return {
+        "id": actor_id,
+        "name": f"P{slot}",
+        "class": "WAR",
+        "role": role,
+        "level": 100,
+        "slot": slot,
+    }
+
+
+STANDARD_COMP = [
+    comp_member(1, "Tank", 0),
+    comp_member(2, "Tank", 1),
+    comp_member(3, "Healer", 2),
+    comp_member(4, "Healer", 3),
+    comp_member(5, "Melee", 4),
+    comp_member(6, "Melee", 5),
+    comp_member(7, "Ranged", 6),
+    comp_member(8, "Caster", 7),
+]
+
+
+def test_role_labels_standard_eight_man():
+    assert role_labels(STANDARD_COMP) == {
+        1: "MT",
+        2: "OT",
+        3: "H1",
+        4: "H2",
+        5: "M1",
+        6: "M2",
+        7: "R1",
+        8: "R2",
+    }
+
+
+def test_role_labels_stable_under_shuffled_slot_order():
+    shuffled = [STANDARD_COMP[i] for i in (7, 3, 0, 6, 1, 5, 2, 4)]
+    assert role_labels(shuffled) == role_labels(STANDARD_COMP)
+
+
+def test_role_labels_overflow_beyond_two_per_group():
+    comp = [*STANDARD_COMP, comp_member(9, "Tank", 8), comp_member(10, "Tank", 9)]
+    labels = role_labels(comp)
+    assert labels[9] == "T3"
+    assert labels[10] == "T4"
+
+
+def test_role_labels_unrecognized_role_raises():
+    with pytest.raises(ValueError):
+        role_labels([comp_member(1, "Support", 0)])
+
+
+def track(actor_id: int, player: bool, samples: list[dict], oid: int = 0) -> dict:
+    return {"id": actor_id, "oid": oid, "player": player, "samples": samples}
+
+
+def sample(t: float, state: int, pos: list[float]) -> dict:
+    return {"t": t, "stateId": state, "pos": pos, "heading": 0.0}
+
+
+def death(actor_id: int, t: float, state: int, pos: list[float]) -> dict:
+    return {"id": actor_id, "t": t, "stateId": state, "pos": pos, "killingAid": None}
+
+
+def pull_with(
+    comp: list[dict],
+    tracks: list[dict],
+    deaths: list[dict] | None = None,
+    waymarks: dict[str, list[float]] | None = None,
+    arena: dict | None = None,
+) -> dict:
+    base = load_fixture()
+    meta = {**base["meta"], "comp": comp, "waymarks": waymarks or {}, "arena": arena}
+    return {**base, "meta": meta, "tracks": tracks, "deaths": deaths or []}
+
+
+def test_last_sample_in_state_selected():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[
+            track(
+                1,
+                True,
+                [sample(20.0, 32, [100.0, 0.0, 90.0]), sample(25.0, 32, [100.0, 0.0, 95.0])],
+            )
+        ],
+    )
+    result = successful_samples([pull])
+    (entry,) = result[(32, "MT")]
+    assert entry.t == 25.0
+    assert entry.pos == (100.0, 95.0)
+
+
+def test_death_in_state_excludes_whole_state():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(25.0, 32, [100.0, 0.0, 95.0])])],
+        deaths=[death(1, 30.0, 32, [100.0, 0.0, 90.0])],
+    )
+    result = successful_samples([pull])
+    assert (32, "MT") not in result
+    assert result == {}
+
+
+def test_death_in_other_state_does_not_exclude_this_one():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[
+            track(
+                1,
+                True,
+                [sample(5.0, 16, [100.0, 0.0, 92.0]), sample(25.0, 32, [100.0, 0.0, 95.0])],
+            )
+        ],
+        deaths=[death(1, 30.0, 32, [100.0, 0.0, 90.0])],
+    )
+    result = successful_samples([pull])
+    assert (32, "MT") not in result
+    (entry,) = result[(16, "MT")]
+    assert entry.pos == (100.0, 92.0)
+
+
+def test_boss_pos_nearest_in_time():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[
+            track(1, True, [sample(25.0, 32, [100.0, 0.0, 95.0])]),
+            track(
+                999,
+                False,
+                [sample(19.0, 32, [10.0, 0.0, 20.0]), sample(26.0, 32, [11.0, 0.0, 21.0])],
+                oid=123,
+            ),
+        ],
+    )
+    result = successful_samples([pull])
+    (entry,) = result[(32, "MT")]
+    assert entry.boss_pos == (11.0, 21.0)
+
+
+def test_boss_pos_none_without_non_player_track():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(25.0, 32, [100.0, 0.0, 95.0])])],
+    )
+    result = successful_samples([pull])
+    (entry,) = result[(32, "MT")]
+    assert entry.boss_pos is None
+
+
+def test_waymarks_and_arena_center_from_meta():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(25.0, 32, [103.0, 0.0, 94.0])])],
+        waymarks={"A": [100.0, 0.0, 90.0]},
+        arena={"center": [100.0, 100.0], "boundsType": "ArenaBoundsCircle", "radius": 20.0},
+    )
+    result = successful_samples([pull])
+    (entry,) = result[(32, "MT")]
+    assert entry.waymarks == {"A": (100.0, 90.0)}
+    assert entry.arena_center == (100.0, 100.0)
+
+
+def test_arena_center_none_when_meta_arena_is_null():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(25.0, 32, [100.0, 0.0, 95.0])])],
+        arena=None,
+    )
+    result = successful_samples([pull])
+    (entry,) = result[(32, "MT")]
+    assert entry.arena_center is None
+
+
+def test_multiple_actors_produce_separate_keys():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0), comp_member(2, "Healer", 1)],
+        tracks=[
+            track(1, True, [sample(20.0, 32, [100.0, 0.0, 90.0])]),
+            track(2, True, [sample(20.0, 32, [90.0, 0.0, 80.0])]),
+        ],
+    )
+    result = successful_samples([pull])
+    assert result[(32, "MT")][0].pos == (100.0, 90.0)
+    assert result[(32, "H1")][0].pos == (90.0, 80.0)
+
+
+def test_pull_index_recorded_across_multiple_pulls():
+    pull_a = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 32, [100.0, 0.0, 90.0])])],
+    )
+    pull_b = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 32, [105.0, 0.0, 95.0])])],
+    )
+    result = successful_samples([pull_a, pull_b])
+    entries = result[(32, "MT")]
+    assert [e.pull_index for e in entries] == [0, 1]
+    assert entries[0].pos == (100.0, 90.0)
+    assert entries[1].pos == (105.0, 95.0)
+
+
+def test_successful_samples_does_not_mutate_input():
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[track(1, True, [sample(20.0, 32, [100.0, 0.0, 90.0])])],
+        deaths=[death(1, 30.0, 32, [100.0, 0.0, 90.0])],
+    )
+    snapshot = json.dumps(pull, sort_keys=True)
+    successful_samples([pull])
+    assert json.dumps(pull, sort_keys=True) == snapshot
+
+
+def test_sample_is_frozen_dataclass():
+    entry = Sample(
+        pull_index=0,
+        pos=(1.0, 2.0),
+        t=0.0,
+        boss_pos=None,
+        waymarks={},
+        arena_center=None,
+    )
+    with pytest.raises(AttributeError):
+        setattr(entry, "pos", (3.0, 4.0))  # noqa: B010 -- exercising frozen-dataclass immutability

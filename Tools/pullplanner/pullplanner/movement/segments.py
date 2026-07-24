@@ -1,0 +1,126 @@
+"""Extract per-state positioning samples for successful (non-death) states, keyed by role."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+_ROLE_GROUP: dict[str, str] = {
+    "Tank": "Tank",
+    "Healer": "Healer",
+    "Melee": "Melee",
+    "Ranged": "Ranged",
+    "Caster": "Ranged",
+}
+_TWO_LABELS: dict[str, tuple[str, str]] = {
+    "Tank": ("MT", "OT"),
+    "Healer": ("H1", "H2"),
+    "Melee": ("M1", "M2"),
+    "Ranged": ("R1", "R2"),
+}
+_OVERFLOW_PREFIX: dict[str, str] = {"Tank": "T", "Healer": "H", "Melee": "M", "Ranged": "R"}
+
+
+def _group_for(role: str) -> str:
+    group = _ROLE_GROUP.get(role)
+    if group is None:
+        raise ValueError(f"unrecognized comp role: {role!r}")
+    return group
+
+
+def role_labels(comp: list[dict]) -> dict[int, str]:
+    """Map each comp actor id to a role label, stable by comp slot order.
+
+    Tank -> MT/OT, Healer -> H1/H2, Melee -> M1/M2, Ranged and Caster combined -> R1/R2,
+    ordered within each group by comp slot (not list position). A third+ member of a group
+    (degenerate comp) gets T3/H3/M3/R3, T4, ... instead.
+    """
+    groups: dict[str, list[dict]] = {}
+    for member in comp:
+        groups.setdefault(_group_for(member["role"]), []).append(member)
+
+    labels: dict[int, str] = {}
+    for group, members in groups.items():
+        ordered = sorted(members, key=lambda m: m["slot"])
+        two = _TWO_LABELS[group]
+        prefix = _OVERFLOW_PREFIX[group]
+        for index, member in enumerate(ordered):
+            labels[member["id"]] = two[index] if index < len(two) else f"{prefix}{index + 1}"
+    return labels
+
+
+@dataclass(frozen=True)
+class Sample:
+    pull_index: int
+    pos: tuple[float, float]
+    t: float
+    boss_pos: tuple[float, float] | None
+    waymarks: dict[str, tuple[float, float]]
+    arena_center: tuple[float, float] | None
+
+
+def _xz(pos: list[float]) -> tuple[float, float]:
+    return (pos[0], pos[2])
+
+
+def _waymarks(meta: dict) -> dict[str, tuple[float, float]]:
+    return {name: _xz(pos) for name, pos in meta["waymarks"].items()}
+
+
+def _arena_center(meta: dict) -> tuple[float, float] | None:
+    arena = meta.get("arena")
+    if arena is None:
+        return None
+    x, z = arena["center"]
+    return (x, z)
+
+
+def _last_sample_in_state(track: dict, state_id: int) -> dict | None:
+    matches = [s for s in track["samples"] if s["stateId"] == state_id]
+    return max(matches, key=lambda s: s["t"]) if matches else None
+
+
+def _nearest_boss_sample(pull: dict, t: float) -> dict | None:
+    """Nearest-in-time sample across every non-player track; None if no such track exists."""
+    boss_samples = [s for track in pull["tracks"] if not track["player"] for s in track["samples"]]
+    return min(boss_samples, key=lambda s: abs(s["t"] - t)) if boss_samples else None
+
+
+def successful_samples(pulls: list[dict]) -> dict[tuple[int, str], list[Sample]]:
+    """Per (stateId, role label): one sample per pull, from states with no death.
+
+    A pull's whole state is skipped when any actor died in it. The sample is the last track
+    sample (by t) for the role's actor within that state; boss_pos is the non-player track
+    sample nearest in time to it (None if the pull has no non-player track); waymarks and
+    arena_center come from the pull's own meta.
+    """
+    result: dict[tuple[int, str], list[Sample]] = {}
+
+    for pull_index, pull in enumerate(pulls):
+        dead_states = {d["stateId"] for d in pull["deaths"]}
+        roles = role_labels(pull["meta"]["comp"])
+        player_tracks = {t["id"]: t for t in pull["tracks"] if t["player"]}
+        waymarks = _waymarks(pull["meta"])
+        arena_center = _arena_center(pull["meta"])
+        state_ids = {s["stateId"] for t in pull["tracks"] for s in t["samples"]} - dead_states
+
+        for actor_id, label in roles.items():
+            track = player_tracks.get(actor_id)
+            if track is None:
+                continue
+            for state_id in state_ids:
+                sample = _last_sample_in_state(track, state_id)
+                if sample is None:
+                    continue
+                boss_sample = _nearest_boss_sample(pull, sample["t"])
+                result.setdefault((state_id, label), []).append(
+                    Sample(
+                        pull_index=pull_index,
+                        pos=_xz(sample["pos"]),
+                        t=sample["t"],
+                        boss_pos=_xz(boss_sample["pos"]) if boss_sample else None,
+                        waymarks=waymarks,
+                        arena_center=arena_center,
+                    )
+                )
+
+    return result
