@@ -19,7 +19,7 @@ from pullplanner.mitigation.profile import build_profile
 from pullplanner.mitigation.solver import expand_comp, solve
 from pullplanner.mitigation.tables import MitTables, load_tables
 from pullplanner.movement.cluster import Waypoint, build_waypoints
-from pullplanner.movement.segments import successful_samples
+from pullplanner.movement.segments import CANONICAL_LABELS, successful_samples
 from pullplanner.schema import PullValidationError, load_pull
 from pullplanner.store.pulls import PullStore, pull_key
 
@@ -121,11 +121,21 @@ def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
         print(f"no own-source pulls to build a movement plan for '{module}'", file=sys.stderr)
         return 1
 
-    waypoints = build_waypoints(successful_samples(own_pulls))
+    standard_pulls = [p for p in own_pulls if len(p["meta"]["comp"]) == 8]
+    skipped_comp = len(own_pulls) - len(standard_pulls)
+    if skipped_comp:
+        print(f"skipped {skipped_comp} pulls with non-standard comp", file=sys.stderr)
+    if not standard_pulls:
+        print(f"no own-source pulls with a standard 8-man comp for '{module}'", file=sys.stderr)
+        return 1
+
+    waypoints = build_waypoints(successful_samples(standard_pulls))
     emitted: list[Waypoint] = []
     dropped: list[tuple[Waypoint, str]] = []
     for wp in waypoints:
-        if wp.confidence < args.min_confidence:
+        if wp.role not in CANONICAL_LABELS:
+            dropped.append((wp, f"overflow role {wp.role} — no plan lane"))
+        elif wp.confidence < args.min_confidence:
             dropped.append((wp, f"low confidence {wp.confidence:.2f}"))
         elif wp.multimodal:
             dropped.append((wp, "multimodal — author by hand"))
@@ -140,15 +150,15 @@ def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
         )
         return 2
 
-    timelines = [p["timeline"] for p in own_pulls]
-    md = moveplan_emit.render_markdown(emitted, module, len(own_pulls), dropped)
+    timelines = [p["timeline"] for p in standard_pulls]
+    md = moveplan_emit.render_markdown(emitted, module, len(standard_pulls), dropped)
     if args.out is not None:
         args.out.write_text(md)
     else:
         print(md)
     if args.json_out is not None:
         args.json_out.write_text(
-            moveplan_emit.render_json(emitted, module, len(own_pulls), timelines)
+            moveplan_emit.render_json(emitted, module, len(standard_pulls), timelines)
         )
     return 0
 

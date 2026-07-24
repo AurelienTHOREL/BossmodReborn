@@ -227,6 +227,29 @@ def test_successful_samples_does_not_mutate_input():
     assert json.dumps(pull, sort_keys=True) == snapshot
 
 
+def test_tail_sentinel_state_zero_does_not_shadow_genuine_state_zero():
+    # fixture timeline's last exit is 40.0 (state 32); a stateId-0 sample at t=500 is an
+    # unanchored-tail sentinel emitted by the extractor after that exit, and must never shadow
+    # the genuine in-timeline state-0 sample at t=2.0 just because it has a larger t.
+    pull = pull_with(
+        comp=[comp_member(1, "Tank", 0)],
+        tracks=[
+            track(
+                1,
+                True,
+                [
+                    sample(2.0, 0, [100.0, 0.0, 90.0]),
+                    sample(500.0, 0, [999.0, 0.0, 999.0]),
+                ],
+            )
+        ],
+    )
+    result = successful_samples([pull])
+    (entry,) = result[(0, "MT")]
+    assert entry.t == 2.0
+    assert entry.pos == (100.0, 90.0)
+
+
 def test_sample_is_frozen_dataclass():
     entry = Sample(
         pull_index=0,

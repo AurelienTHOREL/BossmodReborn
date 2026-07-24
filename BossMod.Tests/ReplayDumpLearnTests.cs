@@ -29,10 +29,10 @@ public class ReplayDumpLearnTests
     private static (Type moduleType, uint oid) PickRegisteredModule()
         => BossModuleRegistry.RegisteredModules.Select(kv => (kv.Value.ModuleType, kv.Key)).First();
 
-    private static (Replay replay, Type moduleType) BuildDeathReplay(string path)
+    private static (Replay replay, Type moduleType) BuildDeathReplay(string path, int partyCount = 8)
     {
         var (moduleType, oid) = PickRegisteredModule();
-        var (replay, _, _) = new ReplayTestBuilder(8)
+        var (replay, _, _) = new ReplayTestBuilder(partyCount)
             .AddState(0x10, 0f, 30f)
             .AddBoss(oid, 100f, 100f)
             .MovePlayer(0, 1f, 103f, 100f)
@@ -64,9 +64,40 @@ public class ReplayDumpLearnTests
             Assert.Equal(0, result.Skipped);
             Assert.Equal(0, result.Failed);
             Assert.Equal(0, result.ExitCode);
-            Assert.Contains($"LEARNED {moduleType.Name} 1 record(s)", stdout.ToString());
+            Assert.Contains($"LEARNED {moduleType.Name} (1 encounter(s) processed)", stdout.ToString());
             Assert.Contains("learned 1, skipped 0, failed 0", stdout.ToString());
             Assert.Empty(stderr.ToString());
+        }
+        finally
+        {
+            if (Directory.Exists(storeDir))
+                Directory.Delete(storeDir, true);
+        }
+    }
+
+    [Fact]
+    public void Run_NonStandardPartyEncounter_PrintsZeroMatchedMessage()
+    {
+        // 9 members = alliance/cross-party layout; LearningBackfill.IsCleanEightMan skips the
+        // encounter (processed stays 0), but the log itself is still successfully handled - the
+        // "learned" counter and the zero-match message are the only observable difference.
+        var (replay, moduleType) = BuildDeathReplay("oversized.log", partyCount: 9);
+        var storeDir = NewStoreDir();
+        try
+        {
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+
+            var result = LearnCommand.Run("oversized.log", storeDir, new StubShapes(UntargetedCircle), FixedArena,
+                log => log == "oversized.log" ? replay : throw new InvalidOperationException($"unexpected log '{log}'"),
+                stdout, stderr);
+
+            Assert.Equal(1, result.Learned);
+            Assert.Equal(0, result.Skipped);
+            Assert.Equal(0, result.Failed);
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains($"LEARNED {moduleType.Name} (0 encounters matched filters)", stdout.ToString());
+            Assert.Contains("learned 1, skipped 0, failed 0", stdout.ToString());
         }
         finally
         {
@@ -132,7 +163,7 @@ public class ReplayDumpLearnTests
             Assert.Equal(0, result.Skipped);
             Assert.Equal(1, result.Failed);
             Assert.Equal(1, result.ExitCode);
-            Assert.Contains($"LEARNED {moduleType.Name} 1 record(s)", stdout.ToString());
+            Assert.Contains($"LEARNED {moduleType.Name} (1 encounter(s) processed)", stdout.ToString());
             Assert.Contains("learned 1, skipped 0, failed 1", stdout.ToString());
             Assert.Contains($"FAIL {badLog}: corrupt replay", stderr.ToString());
         }

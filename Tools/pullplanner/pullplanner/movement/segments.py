@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 _ROLE_GROUP: dict[str, str] = {
@@ -18,6 +19,8 @@ _TWO_LABELS: dict[str, tuple[str, str]] = {
     "Ranged": ("R1", "R2"),
 }
 _OVERFLOW_PREFIX: dict[str, str] = {"Tank": "T", "Healer": "H", "Melee": "M", "Ranged": "R"}
+
+CANONICAL_LABELS = frozenset(label for labels in _TWO_LABELS.values() for label in labels)
 
 
 def _group_for(role: str) -> str:
@@ -74,8 +77,14 @@ def _arena_center(meta: dict) -> tuple[float, float] | None:
     return (x, z)
 
 
-def _last_sample_in_state(track: dict, state_id: int) -> dict | None:
-    matches = [s for s in track["samples"] if s["stateId"] == state_id]
+def _last_sample_in_state(track: dict, state_id: int, cutoff: float) -> dict | None:
+    """Last sample (by t) tagged state_id, excluding samples past the timeline's cutoff.
+
+    The extractor tags positioning recorded after the last timeline state's exit (an
+    unanchored tail with no real state to attribute it to) with stateId 0. Without this cutoff,
+    those tail samples out-t and shadow a genuine state-0 sample from within the timeline.
+    """
+    matches = [s for s in track["samples"] if s["stateId"] == state_id and s["t"] <= cutoff]
     return max(matches, key=lambda s: s["t"]) if matches else None
 
 
@@ -102,13 +111,14 @@ def successful_samples(pulls: list[dict]) -> dict[tuple[int, str], list[Sample]]
         waymarks = _waymarks(pull["meta"])
         arena_center = _arena_center(pull["meta"])
         state_ids = {s["stateId"] for t in pull["tracks"] for s in t["samples"]} - dead_states
+        timeline_cutoff = max((entry["exit"] for entry in pull["timeline"]), default=math.inf)
 
         for actor_id, label in roles.items():
             track = player_tracks.get(actor_id)
             if track is None:
                 continue
             for state_id in state_ids:
-                sample = _last_sample_in_state(track, state_id)
+                sample = _last_sample_in_state(track, state_id, timeline_cutoff)
                 if sample is None:
                     continue
                 boss_sample = _nearest_boss_sample(pull, sample["t"])

@@ -88,7 +88,9 @@ public static class LearnCommand
 
         var (center, radius) = resolveArena(info.PrimaryActorOID);
         var n = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, center, radius);
-        stdout.WriteLine($"LEARNED {moduleType.Name} {n} record(s)");
+        stdout.WriteLine(n == 0
+            ? $"LEARNED {moduleType.Name} (0 encounters matched filters)"
+            : $"LEARNED {moduleType.Name} ({n} encounter(s) processed)");
         ++learned;
 
         if (!store.Save(storePath))
