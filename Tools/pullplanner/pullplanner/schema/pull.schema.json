@@ -50,6 +50,7 @@
             "halfHeight": {"type": ["number", "null"]}
           }
         },
+        "group": {"type": "string"},
         "waymarks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/vec3"}}
       }
     },
