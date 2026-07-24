@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from pullplanner.emit import moveplan as moveplan_emit
 from pullplanner.emit.mitplan import render_json, render_markdown
 from pullplanner.emit.report import damage_report
 from pullplanner.ingest import bmr, fflogs
@@ -17,6 +18,8 @@ from pullplanner.mitigation.prior import build_prior
 from pullplanner.mitigation.profile import build_profile
 from pullplanner.mitigation.solver import expand_comp, solve
 from pullplanner.mitigation.tables import MitTables, load_tables
+from pullplanner.movement.cluster import Waypoint, build_waypoints
+from pullplanner.movement.segments import successful_samples
 from pullplanner.schema import PullValidationError, load_pull
 from pullplanner.store.pulls import PullStore, pull_key
 
@@ -100,6 +103,54 @@ def _run_mitplan(args: argparse.Namespace, store: PullStore) -> int:
     if args.json_out is not None:
         args.json_out.write_text(render_json(result, module, args.threshold, len(pulls)))
     return 0 if result.feasible else 2
+
+
+def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
+    if not 0.0 < args.min_confidence <= 1.0:
+        print(
+            f"--min-confidence must be in (0, 1], got {args.min_confidence}",
+            file=sys.stderr,
+        )
+        return 1
+    module = _resolve_module(store, args.module, args.data_dir)
+    if module is None:
+        return 1
+    pulls = [load_pull(p) for p in store.pulls_for_module(module)]
+    own_pulls = [p for p in pulls if p["meta"]["source"] != "fflogs"]
+    if not own_pulls:
+        print(f"no own-source pulls to build a movement plan for '{module}'", file=sys.stderr)
+        return 1
+
+    waypoints = build_waypoints(successful_samples(own_pulls))
+    emitted: list[Waypoint] = []
+    dropped: list[tuple[Waypoint, str]] = []
+    for wp in waypoints:
+        if wp.confidence < args.min_confidence:
+            dropped.append((wp, f"low confidence {wp.confidence:.2f}"))
+        elif wp.multimodal:
+            dropped.append((wp, "multimodal — author by hand"))
+        else:
+            emitted.append(wp)
+
+    if not emitted:
+        print(
+            f"nothing confident enough to emit for '{module}' "
+            f"({len(dropped)} waypoint(s) dropped, none met the bar)",
+            file=sys.stderr,
+        )
+        return 2
+
+    timelines = [p["timeline"] for p in own_pulls]
+    md = moveplan_emit.render_markdown(emitted, module, len(own_pulls), dropped)
+    if args.out is not None:
+        args.out.write_text(md)
+    else:
+        print(md)
+    if args.json_out is not None:
+        args.json_out.write_text(
+            moveplan_emit.render_json(emitted, module, len(own_pulls), timelines)
+        )
+    return 0
 
 
 def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
@@ -190,6 +241,13 @@ def main(argv: list[str] | None = None) -> int:
         help="bias assignments toward what top fflogs kills actually used (default: on)",
     )
 
+    moveplan = sub.add_parser("moveplan", help="cluster movement waypoints for a module")
+    moveplan.add_argument("--data-dir", type=Path, required=True)
+    moveplan.add_argument("--module", required=True)
+    moveplan.add_argument("--min-confidence", type=float, default=0.5)
+    moveplan.add_argument("--out", type=Path, default=None, help="markdown output (default stdout)")
+    moveplan.add_argument("--json-out", type=Path, default=None)
+
     ff = sub.add_parser("fflogs", help="ingest top-ranked fflogs kills for a module")
     ff.add_argument("--data-dir", type=Path, required=True)
     ff.add_argument("--module", required=True)
@@ -221,6 +279,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "fflogs":
             return _run_fflogs(args, store)
+
+        if args.command == "moveplan":
+            return _run_moveplan(args, store)
 
         module = _resolve_module(store, args.module, args.data_dir)
         if module is None:
