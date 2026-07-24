@@ -130,7 +130,7 @@ def test_fetch_top_fights_dedups_and_caches(tmp_path):
     assert [(f["code"], f["fight"]) for f in fights] == [("AAA", 7), ("BBB", 3)]
     assert fights[0]["enemy_casts"][0]["abilityGameID"] == 40001
     assert fights[0]["damage_taken"][0]["unmitigatedAmount"] == 120000
-    assert (tmp_path / "AAA_7_v2.json").exists()
+    assert (tmp_path / "AAA_7_v3.json").exists()
 
     # second run: rankings query only, fights come from cache
     client2 = FakeClient([rankings_response([("AAA", 7), ("BBB", 3)])])
@@ -165,7 +165,7 @@ def test_fetch_top_fights_pages_until_enough_unique_fights(tmp_path):
 
 
 def test_fetch_top_fights_recovers_from_corrupt_cache(tmp_path):
-    cache_file = tmp_path / "AAA_7_v2.json"
+    cache_file = tmp_path / "AAA_7_v3.json"
     cache_file.write_text("{not valid json")
     client = FakeClient(
         [
@@ -181,6 +181,20 @@ def test_fetch_top_fights_recovers_from_corrupt_cache(tmp_path):
     assert fights[0]["enemy_casts"][0]["abilityGameID"] == 40001
     assert len(client.calls) == 6
     assert json.loads(cache_file.read_text())["code"] == "AAA"
+
+
+def test_fetch_fight_blob_has_friendly_players():
+    client = FakeClient(
+        [
+            fight_meta_response(),
+            events_response([]),
+            events_response([]),
+            events_response([]),
+            events_response([]),
+        ]
+    )
+    fight = fflogs._fetch_fight(client, "AAA", 7, None)
+    assert fight["friendly_players"] == [1, 2]
 
 
 def test_event_query_requests_resources_and_deaths():
@@ -243,10 +257,10 @@ def test_fetch_report_fights_filters_encounter_and_kills(tmp_path):
     )
     fights = fflogs.fetch_report_fights(client, "AAA", 99, tmp_path)
     assert [f["fight"] for f in fights] == [1]
-    assert (tmp_path / "AAA_1_v2.json").exists()
+    assert (tmp_path / "AAA_1_v3.json").exists()
 
 
-def test_top_fights_cache_uses_v2_suffix(tmp_path):
+def test_top_fights_cache_uses_v3_suffix(tmp_path):
     client = FakeClient(
         [
             rankings_response([("AAA", 7)]),
@@ -258,4 +272,4 @@ def test_top_fights_cache_uses_v2_suffix(tmp_path):
         ]
     )
     fflogs.fetch_top_fights(client, 99, 1, tmp_path)
-    assert list(tmp_path.glob("*_v2.json"))
+    assert list(tmp_path.glob("*_v3.json"))

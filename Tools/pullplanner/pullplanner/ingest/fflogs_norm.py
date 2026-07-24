@@ -167,8 +167,11 @@ def normalize_fight(
         if key in anchor.state_for:
             anchored.append((c["timestamp"], anchor.state_for[key]))
 
+    friendly_players = set(fight.get("friendly_players") or [])
     comp = []
     for actor in fight["actors"]:
+        if friendly_players and actor["id"] not in friendly_players:
+            continue
         mapped = FFLOGS_JOB_MAP.get(actor.get("subType", ""))
         if mapped is None:
             print(

@@ -37,6 +37,7 @@ def fight(
     player_casts: list[dict] | None = None,
     damage_taken: list[dict] | None = None,
     deaths: list[dict] | None = None,
+    friendly_players: list[int] | None = None,
 ) -> dict:
     blob = {
         "code": "AAA",
@@ -82,6 +83,8 @@ def fight(
     }
     if deaths is not None:
         blob["deaths"] = deaths
+    if friendly_players is not None:
+        blob["friendly_players"] = friendly_players
     return blob
 
 
@@ -262,6 +265,43 @@ def test_arena_and_group_propagated(tmp_path):
     p = tmp_path / "f.json"
     p.write_text(json.dumps(result.pull))
     load_pull(p)  # raises if schema-invalid
+
+
+def test_friendly_players_scopes_comp_and_suppresses_unmapped_warnings(capsys):
+    actors = [
+        {"id": 1, "name": "Tank One", "server": "X", "subType": "Warrior"},
+        {"id": 2, "name": "Tank Two", "server": "X", "subType": "Paladin"},
+        {"id": 3, "name": "Heal One", "server": "X", "subType": "Sage"},
+        {"id": 4, "name": "Heal Two", "server": "X", "subType": "Scholar"},
+        {"id": 5, "name": "M One", "server": "X", "subType": "Monk"},
+        {"id": 6, "name": "M Two", "server": "X", "subType": "Dragoon"},
+        {"id": 7, "name": "R One", "server": "X", "subType": "Machinist"},
+        {"id": 8, "name": "R Two", "server": "X", "subType": "Bard"},
+        {"id": 9, "name": "Report Extra One", "server": "X", "subType": "UnknownJob"},
+        {"id": 10, "name": "Report Extra Two", "server": "X", "subType": "AnotherUnknownJob"},
+    ]
+    f = fight(actors=actors, friendly_players=[1, 2, 3, 4, 5, 6, 7, 8])
+    result = normalize_fight(f, reference())
+    assert result.pull is not None
+    comp_ids = {m["id"] for m in result.pull["meta"]["comp"]}
+    assert comp_ids == {1, 2, 3, 4, 5, 6, 7, 8}
+    assert capsys.readouterr().err == ""
+
+
+def test_no_friendly_players_key_uses_all_mappable_actors(capsys):
+    actors = [
+        {"id": 1, "name": "Tank One", "server": "X", "subType": "Warrior"},
+        {"id": 2, "name": "Heal One", "server": "X", "subType": "Sage"},
+        {"id": 3, "name": "M One", "server": "X", "subType": "Monk"},
+        {"id": 4, "name": "R One", "server": "X", "subType": "Machinist"},
+        {"id": 5, "name": "Report Extra", "server": "X", "subType": "UnknownJob"},
+    ]
+    f = fight(actors=actors)
+    result = normalize_fight(f, reference())
+    assert result.pull is not None
+    comp_ids = {m["id"] for m in result.pull["meta"]["comp"]}
+    assert comp_ids == {1, 2, 3, 4}
+    assert "UnknownJob" in capsys.readouterr().err
 
 
 def test_old_fixture_without_resources_still_normalizes(tmp_path):

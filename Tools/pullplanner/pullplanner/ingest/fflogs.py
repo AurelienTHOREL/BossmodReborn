@@ -112,6 +112,7 @@ def _fetch_fight(client: GraphQLClient, code: str, fid: int, duration: float | N
         "end": end,
         "kill": fight["kill"],
         "duration": duration,
+        "friendly_players": fight.get("friendlyPlayers") or [],
         "actors": meta["masterData"]["actors"],
         "enemy_casts": _fetch_events(client, code, fid, start, end, "Casts", "Enemies"),
         "player_casts": _fetch_events(client, code, fid, start, end, "Casts", "Friendlies"),
@@ -152,7 +153,7 @@ def fetch_top_fights(
 
     fights: list[dict] = []
     for r in rankings[:top]:
-        cache_file = cache_dir / f"{r['code']}_{r['fight']}_v2.json"
+        cache_file = cache_dir / f"{r['code']}_{r['fight']}_v3.json"
         cached = _read_cache(cache_file)
         if cached is not None:
             fights.append(cached)
@@ -174,7 +175,7 @@ def fetch_report_fights(
 
     fights: list[dict] = []
     for f in matching:
-        cache_file = cache_dir / f"{code}_{f['id']}_v2.json"
+        cache_file = cache_dir / f"{code}_{f['id']}_v3.json"
         cached = _read_cache(cache_file)
         if cached is not None:
             fights.append(cached)
