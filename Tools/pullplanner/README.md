@@ -29,6 +29,17 @@ report per-state damage timelines.
   seen with different damage types across BMR and fflogs sources degrades to `special` typing
   (conservative min(phys, mag) mitigation coverage; may slightly underestimate unmit on hits
   covered by a typed status).
+- `moveplan` clusters successful positioning per state and role into frame-relative waypoints,
+  electing waymark/arena/boss-fixed frames by tightness. Low-confidence and multimodal
+  candidates are listed in the markdown for hand-authoring and never auto-emitted to JSON.
+  `uv run pullplanner moveplan --data-dir out --module DMU --out out/moveplan.md
+  --json-out out/moveplan.json`, then import in-game with `/bmr moveplan <path>` on the main
+  client. Each import creates soft GoTo entries in the coordination plan's Movement lane with
+  `LearnedId` provenance `moveplan ...`, pushing one batch to all alts via the plan-sync channel.
+  Re-import after regenerating replaces entries (not duplicates).
+- `ReplayDump learn` runs the in-plugin wipe-learning pipeline over a replay folder and
+  persists learned zones to disk; configure the persistent storage path in `CoordinationConfig`
+  and gate with `EnableLearning` before the learned zones appear in the coordination editor.
 - Dev: `uv run pytest`, `uv run ruff check .`, `uv run ty check`.
 
-Next phases (not yet implemented): movement clustering, `ReplayDump validate`.
+Next phases (not yet implemented): `ReplayDump validate`.
