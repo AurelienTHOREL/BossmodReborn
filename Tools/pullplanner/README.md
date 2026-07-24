@@ -37,9 +37,14 @@ report per-state damage timelines.
   client. Each import creates soft GoTo entries in the coordination plan's Movement lane with
   `LearnedId` provenance `moveplan ...`, pushing one batch to all alts via the plan-sync channel.
   Re-import after regenerating replaces entries (not duplicates).
-- `ReplayDump learn` runs the in-plugin wipe-learning pipeline over a replay folder and
-  persists learned zones to disk; configure the persistent storage path in `CoordinationConfig`
-  and gate with `EnableLearning` before the learned zones appear in the coordination editor.
+- `ReplayDump learn` runs the in-plugin wipe-learning pipeline over a replay folder and persists
+  records to a `LearningStore` file. There is no `CoordinationConfig` storage-path setting: the
+  live plugin always reads/writes `<Dalamud config dir>/coordination/learning/<ModuleFullName>.json`
+  (hardcoded in `PullObserver.StorePathFor`), so `ReplayDump learn --store <dir>` must point at
+  that same `coordination/learning` directory for its output to feed the live system. `learn`
+  only populates wipe statistics in that store; gate with `EnableLearning` to see the effect —
+  plan entries appear via the live wipe-analysis patching (`PullObserver`/`PlanPatcher`) reading
+  the store during play, not directly from the backfill run itself.
 - Dev: `uv run pytest`, `uv run ruff check .`, `uv run ty check`.
 
 Next phases (not yet implemented): `ReplayDump validate`.
