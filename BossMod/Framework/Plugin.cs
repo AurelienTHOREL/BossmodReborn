@@ -344,6 +344,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "MITPLAN":
                 HandleMitPlanCommand(split);
                 break;
+            case "MOVEPLAN":
+                HandleMovePlanCommand(split);
+                break;
         }
     }
 
@@ -428,6 +431,17 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }
         LogPlanner.MitPlanCommand.Execute(string.Join(" ", messageData[1..]), _rotationDB.Plans, _ws,
             _mboxCdPlanWriter, msg => Service.ChatGui.Print(msg));
+    }
+
+    private void HandleMovePlanCommand(string[] messageData)
+    {
+        if (messageData.Length < 2)
+        {
+            Service.ChatGui.Print("[BMR] moveplan: usage: /bmr moveplan <path to json>");
+            return;
+        }
+        Coordination.MovePlanCommand.Execute(string.Join(" ", messageData[1..]),
+            Coordination.CoordinationManager.Database, msg => Service.ChatGui.Print(msg));
     }
 
     // best-effort batchId extraction from a batch payload that failed LogPlanBatchSync.Apply

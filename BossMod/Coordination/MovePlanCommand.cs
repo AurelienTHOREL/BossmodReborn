@@ -1,0 +1,62 @@
+using System;
+
+namespace BossMod.Coordination;
+
+// Glue for `/bmr moveplan <path>`: loads a pullplanner moveplan-1 json (Task 4) and imports its
+// per-role movement waypoints into the SELECTED coordination plan for the resolved encounter.
+// Saves via CoordinationPlanDatabase.TryModifyPlan - the same persist-then-swap path
+// PlanPatcher's learned patches use (CoordinationPlanDatabase.cs) - so the existing PlanModified
+// subscription (Plugin.cs's multibox auto-push) fires with no new sync code required.
+public static class MovePlanCommand
+{
+    public static void Execute(string path, CoordinationPlanDatabase? planDB, Action<string> print)
+    {
+        var file = MovePlanFile.Load(path, out var error);
+        if (file == null)
+        {
+            print($"[BMR] moveplan: {error}");
+            return;
+        }
+
+        if (planDB == null)
+        {
+            print("[BMR] moveplan: coordination plan database not initialized");
+            return;
+        }
+
+        var moduleType = Type.GetType(file.Module);
+        var info = moduleType != null ? BossModuleRegistry.FindByType(moduleType) : null;
+        if (info == null)
+        {
+            print($"[BMR] moveplan: unknown or unregistered module '{file.Module}'");
+            return;
+        }
+
+        var list = planDB.GetPlans(info.ModuleType);
+        var plan = list.SelectedIndex >= 0 && list.SelectedIndex < list.Plans.Count
+            ? list.Plans[list.SelectedIndex]
+            : null;
+        if (plan == null)
+        {
+            print($"[BMR] moveplan: no coordination plan selected for '{file.Module}' - "
+                + "open /bmr coord and select or create one first");
+            return;
+        }
+
+        var imported = MovePlanImporter.Import(file, plan);
+        if (!planDB.TryModifyPlan(plan, imported.Plan))
+        {
+            print("[BMR] moveplan: failed to save coordination plan (see log)");
+            return;
+        }
+
+        if (imported.ImportedByRole.Count == 0)
+            print("[BMR] moveplan: 0 entries imported (no mappable roles found in the file)");
+        foreach (var (role, count) in imported.ImportedByRole)
+            print($"[BMR] moveplan: imported {count} entries for {role}");
+        if (imported.ReplacedCount > 0)
+            print($"[BMR] moveplan: replaced {imported.ReplacedCount} prior moveplan entries");
+        foreach (var warning in imported.Warnings)
+            print($"moveplan: {warning}");
+    }
+}
