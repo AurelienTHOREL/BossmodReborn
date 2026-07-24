@@ -116,20 +116,39 @@ def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
     if module is None:
         return 1
     pulls = [load_pull(p) for p in store.pulls_for_module(module)]
-    own_pulls = [p for p in pulls if p["meta"]["source"] != "fflogs"]
-    if not own_pulls:
-        print(f"no own-source pulls to build a movement plan for '{module}'", file=sys.stderr)
-        return 1
 
-    standard_pulls = [p for p in own_pulls if len(p["meta"]["comp"]) == 8]
-    skipped_comp = len(own_pulls) - len(standard_pulls)
+    if args.fflogs_group is not None:
+        source_pulls = [
+            p
+            for p in pulls
+            if p["meta"]["source"] == "fflogs"
+            and p["meta"].get("group") == args.fflogs_group
+            and p["tracks"]
+        ]
+        staleness: float | None = 4.0
+        if not source_pulls:
+            print(
+                f"no fflogs pulls with tracks for group '{args.fflogs_group}' "
+                f"in '{module}' (re-ingest with --report after the tracks upgrade?)",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        source_pulls = [p for p in pulls if p["meta"]["source"] != "fflogs"]
+        staleness = None
+        if not source_pulls:
+            print(f"no own-source pulls to build a movement plan for '{module}'", file=sys.stderr)
+            return 1
+
+    standard_pulls = [p for p in source_pulls if len(p["meta"]["comp"]) == 8]
+    skipped_comp = len(source_pulls) - len(standard_pulls)
     if skipped_comp:
         print(f"skipped {skipped_comp} pulls with non-standard comp", file=sys.stderr)
     if not standard_pulls:
         print(f"no own-source pulls with a standard 8-man comp for '{module}'", file=sys.stderr)
         return 1
 
-    waypoints = build_waypoints(successful_samples(standard_pulls))
+    waypoints = build_waypoints(successful_samples(standard_pulls, max_staleness=staleness))
     emitted: list[Waypoint] = []
     dropped: list[tuple[Waypoint, str]] = []
     for wp in waypoints:
@@ -179,11 +198,17 @@ def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
         print(f"no pulls to build a reference for '{module}'", file=sys.stderr)
         return 1
     reference = build_reference(bmr_pulls)
+    cache_dir = args.data_dir / "fflogs-cache"
     try:
         client = _make_client(args.data_dir)
-        fights = fflogs.fetch_top_fights(
-            client, args.encounter_id, args.top, args.data_dir / "fflogs-cache"
-        )
+        if args.report:
+            fights = [
+                fight
+                for code in args.report
+                for fight in fflogs.fetch_report_fights(client, code, args.encounter_id, cache_dir)
+            ]
+        else:
+            fights = fflogs.fetch_top_fights(client, args.encounter_id, args.top, cache_dir)
     except FFLogsError as e:
         print(str(e), file=sys.stderr)
         return 1
@@ -192,7 +217,8 @@ def _run_fflogs(args: argparse.Namespace, store: PullStore) -> int:
     pulls_dir.mkdir(exist_ok=True)
     ingested = skipped = 0
     for fight in fights:
-        result = normalize_fight(fight, reference, args.min_confidence)
+        group = args.group or fight["code"]
+        result = normalize_fight(fight, reference, args.min_confidence, group=group)
         if result.pull is None:
             print(
                 f"skip fflogs://{fight['code']}/{fight['fight']}: {result.skipped_reason}",
@@ -257,6 +283,11 @@ def main(argv: list[str] | None = None) -> int:
     moveplan.add_argument("--min-confidence", type=float, default=0.5)
     moveplan.add_argument("--out", type=Path, default=None, help="markdown output (default stdout)")
     moveplan.add_argument("--json-out", type=Path, default=None)
+    moveplan.add_argument(
+        "--fflogs-group",
+        default=None,
+        help="learn from this fflogs group's tracked pulls instead of own-source pulls",
+    )
 
     ff = sub.add_parser("fflogs", help="ingest top-ranked fflogs kills for a module")
     ff.add_argument("--data-dir", type=Path, required=True)
@@ -264,6 +295,17 @@ def main(argv: list[str] | None = None) -> int:
     ff.add_argument("--encounter-id", type=int, required=True)
     ff.add_argument("--top", type=int, default=20)
     ff.add_argument("--min-confidence", type=float, default=0.5)
+    ff.add_argument(
+        "--report",
+        action="append",
+        default=None,
+        help="ingest every kill fight of this report code instead of top rankings (repeatable)",
+    )
+    ff.add_argument(
+        "--group",
+        default=None,
+        help="tag ingested pulls with this group label (default: each fight's report code)",
+    )
 
     args = parser.parse_args(argv)
     args.data_dir.mkdir(parents=True, exist_ok=True)

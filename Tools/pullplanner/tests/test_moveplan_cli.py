@@ -165,6 +165,35 @@ def _pull_with_overflow_role(index: int) -> dict:
     return pull
 
 
+def _fflogs_pull(group: str, index: int, x: float, z: float, sample_t: float = 38.0) -> dict:
+    """One fflogs-source pull: single state-32 sample, at `sample_t` (default 2s before the
+    state's 40.0 exit, well inside the 4.0 staleness guard)."""
+    meta = {**_meta(f"fflogs://{group}/{index}"), "source": "fflogs", "group": group}
+    return {
+        "meta": meta,
+        "timeline": [_timeline_entry(32, "Move", 10.0, 30.0)],
+        "tracks": [
+            {"id": 268435457, "oid": 0, "player": True, "samples": [_sample(sample_t, 32, x, z)]}
+        ],
+        "casts": [],
+        "damageEvents": [],
+        "deaths": [],
+    }
+
+
+def _write_pull(data: Path, pull: dict, filename: str) -> None:
+    """Register a pull directly with the store, bypassing the ingest/fflogs CLI pipelines --
+    the shape fflogs pulls with real tracks already have once normalized and ingested."""
+    pulls_dir = data / "pulls"
+    pulls_dir.mkdir(parents=True, exist_ok=True)
+    dst = pulls_dir / filename
+    dst.write_text(json.dumps(pull))
+    with PullStore(data / "pulls.duckdb") as store:
+        store.record_ok(
+            pull_key(pull["meta"]["replayPath"], pull["meta"]["moduleType"], 0), dst, pull["meta"]
+        )
+
+
 def _ingest_pulls(tmp_path: Path, monkeypatch, pulls: list[dict]) -> Path:
     replays = tmp_path / "replays"
     replays.mkdir()
@@ -325,3 +354,95 @@ def test_moveplan_rejects_invalid_min_confidence(tmp_path, capsys, monkeypatch):
     code = main(["moveplan", "--data-dir", str(data), "--module", "M09S", "--min-confidence", "0"])
     assert code == 1
     assert "min-confidence" in capsys.readouterr().err
+
+
+def test_moveplan_fflogs_group_selects_only_that_group(tmp_path, monkeypatch):
+    own_pulls = [_pull_with_all_states(i) for i in range(2)]
+    data = _ingest_pulls(tmp_path, monkeypatch, own_pulls)
+    for i in range(3):
+        _write_pull(data, _fflogs_pull("A", i, 1000.0, 1000.0), f"fflogs_A_{i}.json")
+    for i in range(2):
+        _write_pull(data, _fflogs_pull("B", i, 2000.0, 2000.0), f"fflogs_B_{i}.json")
+
+    jout = tmp_path / "plan.json"
+    code = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--fflogs-group",
+            "A",
+            "--json-out",
+            str(jout),
+        ]
+    )
+    assert code == 0
+
+    payload = json.loads(jout.read_text())
+    assert payload["pullsUsed"] == 3  # count(A), not own pulls nor group B
+    assert list(payload["roles"].keys()) == ["MT"]
+    (entry,) = payload["roles"]["MT"]
+    assert entry["offset1"] == pytest.approx(1000.0)  # A's offsets
+    assert entry["offset2"] == pytest.approx(1000.0)
+    assert entry["offset1"] != pytest.approx(2000.0)  # not B's
+
+
+def test_moveplan_fflogs_group_missing_is_exit_1(tmp_path, capsys, monkeypatch):
+    data = _ingest_pulls(tmp_path, monkeypatch, [_pull_with_all_states(0)])
+    _write_pull(data, _fflogs_pull("A", 0, 1000.0, 1000.0), "fflogs_A_0.json")
+
+    code = main(
+        ["moveplan", "--data-dir", str(data), "--module", "M09S", "--fflogs-group", "nosuch"]
+    )
+    assert code == 1
+    assert "nosuch" in capsys.readouterr().err
+
+
+def test_moveplan_default_still_own_pulls_only(tmp_path, monkeypatch):
+    own_pulls = [_pull_with_all_states(i) for i in range(5)]
+    data = _ingest_pulls(tmp_path, monkeypatch, own_pulls)
+    for i in range(3):
+        _write_pull(data, _fflogs_pull("A", i, 9999.0, 9999.0), f"fflogs_A_{i}.json")
+
+    jout = tmp_path / "plan.json"
+    code = main(["moveplan", "--data-dir", str(data), "--module", "M09S", "--json-out", str(jout)])
+    assert code == 0
+
+    payload = json.loads(jout.read_text())
+    assert payload["pullsUsed"] == 5  # fflogs pulls ignored, exactly as without the flag
+    (entry,) = payload["roles"]["MT"]
+    assert entry["offset1"] == pytest.approx(100.0)  # own pulls' cluster, not fflogs' 9999.0
+
+
+def test_moveplan_fflogs_applies_staleness(tmp_path, monkeypatch):
+    """State 32's only sample is 20s before the state's timeline exit -- stale under the fflogs
+    path's 4.0s guard, so (32, "MT") produces no waypoint even though state 100 does."""
+    data = _ingest_pulls(tmp_path, monkeypatch, [_pull_with_all_states(0)])
+    for i in range(2):
+        pull = _fflogs_pull("STALE", i, 1000.0, 1000.0, sample_t=20.0)
+        pull["timeline"].append(_timeline_entry(100, "Later", 50.0, 10.0))
+        pull["tracks"][0]["samples"].append(_sample(58.0, 100, 500.0, 500.0))
+        _write_pull(data, pull, f"fflogs_STALE_{i}.json")
+
+    jout = tmp_path / "plan.json"
+    code = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--fflogs-group",
+            "STALE",
+            "--json-out",
+            str(jout),
+        ]
+    )
+    assert code == 0
+
+    payload = json.loads(jout.read_text())
+    state_ids = {entry["stateId"] for entries in payload["roles"].values() for entry in entries}
+    assert 32 not in state_ids  # stale sample dropped, no waypoint
+    assert 100 in state_ids  # clean sample still produces one
