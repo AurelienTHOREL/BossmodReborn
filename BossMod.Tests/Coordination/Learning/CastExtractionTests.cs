@@ -7,6 +7,44 @@ namespace BossMod.Tests.Coordination.Learning;
 
 public class CastExtractionTests
 {
+    // Replay.Action/Cast/ClientAction are records whose synthesized Equals/GetHashCode walk every
+    // instance field, including the mutual back-references ReplayBuilder links for the local
+    // player's tracked actions (Action.ClientAction <-> ClientAction.Action, Cast.ClientAction <->
+    // ClientAction.Cast). Once that cycle exists, any hash-container or == use on the linked
+    // Action/Cast recurses forever - a native, uncatchable StackOverflowException that killed
+    // ReplayDump's "learn" subcommand (and would kill the live plugin via PullObserver). This test
+    // retrofits that cycle onto an otherwise-ordinary cast/resolve pair and exercises every
+    // Action-hashing/equality site CastExtraction touches (ClaimedResolves.Add/Contains,
+    // DeadlyActions ToHashSet/Contains, and the direct == against a ContributingHit.Action) to
+    // prove they're all reference-based now.
+    [Fact]
+    public void Extract_ResolvesCyclicClientActionLinkedCast_WithoutRecursingIntoClientAction()
+    {
+        var (replay, enc, roles) = new ReplayTestBuilder()
+            .AddState(0x10, 0f, 20f)
+            .AddBoss(0x4501, 100f, 100f)
+            .AddCast(0x4501, 111, 5f, 8f, 100f, 100f, (0, true))
+            .KillPlayer(0, 8.1f)
+            .Build();
+
+        var boss = enc.ParticipantsByOID[0x4501][0];
+        var cast = boss.Casts.Single();
+        var resolve = replay.Actions.Single(a => a.ID == cast.ID && a.Source == boss);
+        var clientAction = new Replay.ClientAction(cast.ID, 0, null, default, cast.Time.Start)
+        {
+            Action = resolve,
+            Cast = cast,
+        };
+        resolve.ClientAction = clientAction;
+        cast.ClientAction = clientAction;
+
+        var deaths = DeathAnalysis.FindDeaths(replay, enc, roles);
+
+        var obs = Assert.Single(CastExtraction.Extract(replay, enc, roles, deaths, new(100f, 100f)));
+        Assert.True(obs.AnyDeath);
+        Assert.True(obs.Sample.Roles.Single(r => r.Role == 0).Died);
+    }
+
     [Fact]
     public void RepeatedCastsGetDistinctOccurrences()
     {

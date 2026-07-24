@@ -27,13 +27,21 @@ public static class CastExtraction
     private sealed class PassState
     {
         public readonly Dictionary<(uint State, uint Oid, uint Aid), int> Occurrences = [];
-        public readonly HashSet<Replay.Action> ClaimedResolves = [];
+
+        // Replay.Action's synthesized equality/hashcode walks every instance field, including the
+        // ClientAction back-reference ReplayBuilder links for the local player's tracked actions;
+        // once that cycle exists, default hashing recurses forever (native StackOverflowException).
+        // Actions are identity objects here, so reference equality is both correct and safe.
+        public readonly HashSet<Replay.Action> ClaimedResolves = new(ReferenceEqualityComparer.Instance);
     }
 
     public static List<CastObservation> Extract(Replay replay, Replay.Encounter enc,
         IReadOnlyDictionary<ulong, int> roleByInstance, List<DeathEvent> deaths, WPos arenaCenter)
     {
-        var deadlyActions = deaths.SelectMany(d => d.Hits.Select(h => h.Action)).ToHashSet();
+        // see PassState.ClaimedResolves: must use reference equality to avoid recursing into a
+        // cyclic ClientAction/Cast/Action link when hashing
+        var deadlyActions = deaths.SelectMany(d => d.Hits.Select(h => h.Action))
+            .ToHashSet<Replay.Action>(ReferenceEqualityComparer.Instance);
         var ctx = new ExtractionContext(enc, replay.EncounterActions(enc).ToList(), roleByInstance, deaths, deadlyActions, arenaCenter);
 
         // occurrence indices must follow cast-start order globally, not participant enumeration
@@ -139,7 +147,10 @@ public static class CastExtraction
             var boss = ToFrame(pos - srcPos, srcRot);
             var arena = pos - ctx.ArenaCenter;
             var hit = resolve.Targets.Any(t => t.Target == p);
-            var died = ctx.Deaths.Any(d => d.VictimInstanceId == p.InstanceID && d.Hits.Any(h => h.Action == resolve));
+            // ReferenceEquals: h.Action's == would invoke Replay.Action's recursive record equality
+            // (see PassState.ClaimedResolves) once a ClientAction cycle is linked
+            var died = ctx.Deaths.Any(d => d.VictimInstanceId == p.InstanceID
+                && d.Hits.Any(h => ReferenceEquals(h.Action, resolve)));
             res.Add(new(role, boss.X, boss.Z, arena.X, arena.Z, hit, died));
         }
         return res;
