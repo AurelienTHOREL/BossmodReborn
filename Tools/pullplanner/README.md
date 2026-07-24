@@ -37,6 +37,31 @@ report per-state damage timelines.
   client. Each import creates soft GoTo entries in the coordination plan's Movement lane with
   `LearnedId` provenance `moveplan ...`, pushing one batch to all alts via the plan-sync channel.
   Re-import after regenerating replaces entries (not duplicates).
+- `fflogs --group LABEL` / `moveplan --fflogs-group LABEL` learn movement from FFLogs report
+  data instead of your own replays: ingest tags every pull with a group (rankings mode defaults
+  the group to the report code), and `moveplan --fflogs-group` clusters exactly one group's kills
+  into a moveplan. One `--fflogs-group` = one strat; never pool groups — compare by generating
+  one moveplan per group and reading the markdown reports side by side. A group's ideal input is
+  several kill pulls from the same static's reports.
+
+  ```bash
+  # find the encounter id (helper from the prior-art tool):
+  python3 ../fflogs_positions/fetch_positions.py --list-encounters --search <fight name>
+  # ingest one group's clears (repeat --report for the static's other reports):
+  uv run pullplanner fflogs --data-dir out --module DMU --encounter-id <ID> \
+      --report <CODE1> --report <CODE2> --group statics-a
+  # cluster that group's positioning into a moveplan:
+  uv run pullplanner moveplan --data-dir out --module DMU --fflogs-group statics-a \
+      --out out/dmu-moveplan-statics-a.md --json-out out/dmu-moveplan-statics-a.json
+  # import in-game (unchanged): /bmr moveplan <abs path to the json>
+  ```
+
+  FFLogs caveats: position tracks are sparse (only combat events carry positions), so a 4s
+  staleness guard drops stale samples rather than interpolating across gaps. FFLogs has no
+  waymark data, so only `ArenaCenter`/`BossFixed`/`Absolute` frames are ever candidates for
+  fflogs-sourced pulls (the Waymark frame self-excludes). Cross-group H1/H2-convention
+  differences are exactly why pooling is banned — slot identity is only stable within one
+  group's own logs.
 - `ReplayDump learn` runs the in-plugin wipe-learning pipeline over a replay folder and persists
   records to a `LearningStore` file. There is no `CoordinationConfig` storage-path setting: the
   live plugin always reads/writes `<Dalamud config dir>/coordination/learning/<ModuleFullName>.json`
