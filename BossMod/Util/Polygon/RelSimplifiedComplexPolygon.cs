@@ -43,53 +43,48 @@ public sealed class RelSimplifiedComplexPolygon(List<RelPolygonWithHoles> parts)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(in WDir p)
     {
-        var idx = _rayIndex;
-        if (idx == null)
-        {
-            var built = PolygonBoundaryIndex2D.Build(this);
-            var original = Interlocked.CompareExchange(ref _rayIndex, built, null);
-            idx = original ?? built;
-        }
-        return idx.Contains(p);
+        return RayIndex().Contains(p);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float Raycast(in WDir originOffset, in WDir dir)
     {
-        var idx = _rayIndex;
-        if (idx == null)
-        {
-            var built = PolygonBoundaryIndex2D.Build(this);
-            var prev = Interlocked.CompareExchange(ref _rayIndex, built, null);
-            idx = prev ?? built;
-        }
-        return idx.Raycast(originOffset, dir);
+        return RayIndex().Raycast(originOffset, dir);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public WDir ClosestPointOnBoundary(in WDir offset)
     {
-        var idx = _rayIndex;
-        if (idx == null)
-        {
-            var built = PolygonBoundaryIndex2D.Build(this);
-            var prev = Interlocked.CompareExchange(ref _rayIndex, built, null);
-            idx = prev ?? built;
-        }
-        return idx.ClosestPointOnBoundary(offset);
+        return RayIndex().ClosestPointOnBoundary(offset);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public WDir[] Visibility(in WDir origin)
     {
+        return RayIndex().VisibilityFrom(origin, this);
+    }
+
+    // first-build-wins lazy init shared by all queries; the CAS loser's index never escaped, so it
+    // is disposed deterministically instead of waiting for its finalizer to free the native block
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private PolygonBoundaryIndex2D RayIndex()
+    {
         var idx = _rayIndex;
         if (idx == null)
         {
             var built = PolygonBoundaryIndex2D.Build(this);
-            var prev = Interlocked.CompareExchange(ref _rayIndex, built, null);
-            idx = prev ?? built;
+            var original = Interlocked.CompareExchange(ref _rayIndex, built, null);
+            if (original != null)
+            {
+                built.Dispose();
+                idx = original;
+            }
+            else
+            {
+                idx = built;
+            }
         }
-        return idx.VisibilityFrom(origin, this);
+        return idx;
     }
 
     // positive offsets inflate, negative shrink polygon, use join JoinType Round to simulate a Minkowski Sum with a circle

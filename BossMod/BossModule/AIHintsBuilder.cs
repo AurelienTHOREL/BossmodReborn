@@ -77,9 +77,10 @@ public sealed class AIHintsBuilder : IDisposable
             if (!isTank && playerAssignment == PartyRolesConfig.Assignment.OT)
             {
                 var anyOtherTank = false;
-                foreach (var p in _ws.Party.WithoutSlot(false, false, true))
+                for (var slot = 0; slot < PartyState.MaxAllianceSize; ++slot)
                 {
-                    if (p != player && p.Role == Role.Tank)
+                    var p = _ws.Party[slot];
+                    if (p != null && p != player && !p.IsDead && p.Role == Role.Tank)
                     {
                         anyOtherTank = true;
                         break;
@@ -145,12 +146,12 @@ public sealed class AIHintsBuilder : IDisposable
             }
 
             // determine default priority for the enemy
-            var (priority, reason) = actor.FateID > 0 && actor.FateID != allowedFateID ? (AIHints.Enemy.PriorityInvincible, $"fate {actor.FateID} != ${allowedFateID}") // fate mob in fate we are NOT a part of can't be damaged at all
-                : MathF.Abs(actor.PosRot.Y - playerY) > 12 ? (AIHints.Enemy.PriorityInvincible, "delta Y") // FIXME: this should be deleted once I work out how raycasting should interact with target priority
-                : actor.PendingDead ? (AIHints.Enemy.PriorityPointless, "dying") // this mob is about to be dead, any attacks will likely ghost
-                : actor.AggroPlayer ? (0, "aggro table") // enemies in our enmity list can be attacked, regardless of who they are targeting (since they are keeping us in combat)
-                : actor.InCombat && _ws.Party.FindSlot(actor.TargetID) >= 0 ? (0, "attacking party") // we generally want to assist our party members (note that it includes allied npcs in duties)
-                : (priorityPassive, "passive"); // this enemy is either not pulled yet or fighting someone we don't care about - try not to aggro it by default
+            var priority = actor.FateID > 0 && actor.FateID != allowedFateID ? AIHints.Enemy.PriorityInvincible // fate mob in fate we are NOT a part of can't be damaged at all
+                : MathF.Abs(actor.PosRot.Y - playerY) > 12 ? AIHints.Enemy.PriorityInvincible // FIXME: this should be deleted once I work out how raycasting should interact with target priority
+                : actor.PendingDead ? AIHints.Enemy.PriorityPointless // this mob is about to be dead, any attacks will likely ghost
+                : actor.AggroPlayer ? 0 // enemies in our enmity list can be attacked, regardless of who they are targeting (since they are keeping us in combat)
+                : actor.InCombat && _ws.Party.FindSlot(actor.TargetID) >= 0 ? 0 // we generally want to assist our party members (note that it includes allied npcs in duties)
+                : priorityPassive; // this enemy is either not pulled yet or fighting someone we don't care about - try not to aggro it by default
 
             var enemy = hints.Enemies[index] = new(actor, priority, playerIsDefaultTank);
 

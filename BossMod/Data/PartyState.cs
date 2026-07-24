@@ -66,91 +66,104 @@ public sealed class PartyState
     public Actor[] WithoutSlot(bool includeDead = false, bool excludeAlliance = false, bool excludeNPCs = false)
     {
         var limit = excludeNPCs && excludeAlliance ? MaxPartySize : excludeNPCs ? MaxAllianceSize : MaxAllies;
-        var result = new Actor[limit];
-        var count = 0;
+        // These views are built throughout per-frame hint calculations; count first to avoid a maximum-size temporary array.
+        var count = CountActors(0, excludeAlliance ? MaxPartySize : limit, includeDead);
+        if (excludeAlliance && !excludeNPCs)
+        {
+            count += CountActors(MaxAllianceSize, limit, includeDead);
+        }
 
+        if (count == 0)
+        {
+            return [];
+        }
+
+        var result = new Actor[count];
+        var dst = 0;
         if (excludeAlliance)
         {
-            for (var i = 0; i < MaxPartySize; ++i)
-            {
-                var player = _actors[i];
-                if (player == null || !includeDead && player.IsDead)
-                {
-                    continue;
-                }
-                result[count++] = player;
-            }
+            dst = CopyActors(result, dst, 0, MaxPartySize, includeDead);
             if (!excludeNPCs)
             {
-                for (var i = MaxAllianceSize; i < limit; ++i)
-                {
-                    var player = _actors[i];
-                    if (player == null || !includeDead && player.IsDead)
-                    {
-                        continue;
-                    }
-                    result[count++] = player;
-                }
+                CopyActors(result, dst, MaxAllianceSize, limit, includeDead);
             }
         }
         else
         {
-            for (var i = 0; i < limit; ++i)
-            {
-                var player = _actors[i];
-                if (player == null || !includeDead && player.IsDead)
-                {
-                    continue;
-                }
-                result[count++] = player;
-            }
+            CopyActors(result, dst, 0, limit, includeDead);
         }
-        return result[..count];
+        return result;
     }
 
     public (int, Actor)[] WithSlot(bool includeDead = false, bool excludeAlliance = false, bool excludeNPCs = false)
     {
         var limit = excludeNPCs && excludeAlliance ? MaxPartySize : excludeNPCs ? MaxAllianceSize : MaxAllies;
-        var result = new (int, Actor)[limit];
-        var count = 0;
+        var count = CountActors(0, excludeAlliance ? MaxPartySize : limit, includeDead);
+        if (excludeAlliance && !excludeNPCs)
+        {
+            count += CountActors(MaxAllianceSize, limit, includeDead);
+        }
 
+        if (count == 0)
+        {
+            return [];
+        }
+
+        var result = new (int, Actor)[count];
+        var dst = 0;
         if (excludeAlliance)
         {
-            for (var i = 0; i < MaxPartySize; ++i)
-            {
-                var player = _actors[i];
-                if (player == null || !includeDead && player.IsDead)
-                {
-                    continue;
-                }
-                result[count++] = (i, player);
-            }
+            dst = CopyActorsWithSlots(result, dst, 0, MaxPartySize, includeDead);
             if (!excludeNPCs)
             {
-                for (var i = MaxAllianceSize; i < limit; ++i)
-                {
-                    var player = _actors[i];
-                    if (player == null || !includeDead && player.IsDead)
-                    {
-                        continue;
-                    }
-                    result[count++] = (i, player);
-                }
+                CopyActorsWithSlots(result, dst, MaxAllianceSize, limit, includeDead);
             }
         }
         else
         {
-            for (var i = 0; i < limit; ++i)
+            CopyActorsWithSlots(result, dst, 0, limit, includeDead);
+        }
+        return result;
+    }
+
+    private int CountActors(int begin, int end, bool includeDead)
+    {
+        var count = 0;
+        for (var i = begin; i < end; ++i)
+        {
+            var player = _actors[i];
+            if (player != null && (includeDead || !player.IsDead))
             {
-                var player = _actors[i];
-                if (player == null || !includeDead && player.IsDead)
-                {
-                    continue;
-                }
-                result[count++] = (i, player);
+                ++count;
             }
         }
-        return result[..count];
+        return count;
+    }
+
+    private int CopyActors(Actor[] result, int dst, int begin, int end, bool includeDead)
+    {
+        for (var i = begin; i < end; ++i)
+        {
+            var player = _actors[i];
+            if (player != null && (includeDead || !player.IsDead))
+            {
+                result[dst++] = player;
+            }
+        }
+        return dst;
+    }
+
+    private int CopyActorsWithSlots((int, Actor)[] result, int dst, int begin, int end, bool includeDead)
+    {
+        for (var i = begin; i < end; ++i)
+        {
+            var player = _actors[i];
+            if (player != null && (includeDead || !player.IsDead))
+            {
+                result[dst++] = (i, player);
+            }
+        }
+        return dst;
     }
 
     // find a slot index containing specified player (by instance ID); returns -1 if not found

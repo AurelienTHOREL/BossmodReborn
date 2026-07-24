@@ -500,7 +500,19 @@ internal sealed unsafe class PolygonBoundaryIndex2D : IDisposable
         return r < 0 ? 0 : r >= _rows ? _rows - 1 : r;
     }
 
+    // every public query wraps its core in GC.KeepAlive: the finalizer frees the unmanaged SoA
+    // buffers, and once the JIT has the raw pointers in registers this object can otherwise be
+    // collected and finalized mid-loop when the owning polygon lost its last root (LRU eviction /
+    // Polygon-field replacement under the pull-learning GC storm) - a use-after-free that kills
+    // the process with nothing in the log
     public bool Contains(in WDir p)
+    {
+        var result = ContainsCore(p);
+        GC.KeepAlive(this);
+        return result;
+    }
+
+    private bool ContainsCore(in WDir p)
     {
         var px = p.X;
         var py = p.Z;
@@ -607,6 +619,13 @@ internal sealed unsafe class PolygonBoundaryIndex2D : IDisposable
     }
 
     public float Raycast(in WDir o, in WDir d)
+    {
+        var result = RaycastCore(o, d);
+        GC.KeepAlive(this);
+        return result;
+    }
+
+    private float RaycastCore(in WDir o, in WDir d)
     {
         float ox = o.X, oz = o.Z;
         float dx = d.X, dz = d.Z;
@@ -816,6 +835,13 @@ internal sealed unsafe class PolygonBoundaryIndex2D : IDisposable
 
     public WDir ClosestPointOnBoundary(in WDir p)
     {
+        var result = ClosestPointOnBoundaryCore(p);
+        GC.KeepAlive(this);
+        return result;
+    }
+
+    private WDir ClosestPointOnBoundaryCore(in WDir p)
+    {
         float px = p.X, py = p.Z;
 
         var row0 = ClampRow(py);
@@ -927,6 +953,13 @@ internal sealed unsafe class PolygonBoundaryIndex2D : IDisposable
     }
 
     public WDir[] VisibilityFrom(in WDir origin, RelSimplifiedComplexPolygon polygon)
+    {
+        var result = VisibilityFromCore(origin, polygon);
+        GC.KeepAlive(this);
+        return result;
+    }
+
+    private WDir[] VisibilityFromCore(in WDir origin, RelSimplifiedComplexPolygon polygon)
     {
         var angs = CollectUniqueAngles(origin, polygon);
         var countA = angs.Count;

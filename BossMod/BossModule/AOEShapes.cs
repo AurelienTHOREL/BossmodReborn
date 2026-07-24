@@ -1,4 +1,6 @@
-﻿namespace BossMod;
+﻿using System.Threading;
+
+namespace BossMod;
 
 [SkipLocalsInit]
 public abstract class AOEShape(bool invertForbiddenZone)
@@ -258,8 +260,7 @@ public sealed class AOEShapeCustom : AOEShape
     private readonly IReadOnlyList<Shape> Shapes2;
     private readonly int hashkey;
     public RelSimplifiedComplexPolygon Polygon;
-    private SDPolygonWithHolesBase shapeDistance;
-    private bool isShapeDistanceInitialized;
+    private StrongBox<SDPolygonWithHolesBase>? shapeDistance; // boxed: struct writes are not atomic, and the instance can be shared across threads via modules' static readonly shape fields
     private readonly OperandType Operand;
     private readonly WPos Origin;
 
@@ -273,57 +274,65 @@ public sealed class AOEShapeCustom : AOEShape
         hashkey = CreateCacheKey(Shapes1, Shapes2, DifferenceShapes, Operand, Origin);
     }
 
+    // shared between the live framework thread and pull-learning's background replay thread
+    // (PullObserver.RunAnalysis executes real module code off-thread), so every access to the
+    // cache/recency pair must hold the lock; unsynchronized mutation corrupted the linked list and
+    // crashed or froze the game with nothing in the log
     private static readonly Dictionary<int, RelSimplifiedComplexPolygon> cache = [];
     private static readonly LinkedList<int> cacheOrder = [];
+    private static readonly Lock cacheLock = new();
 
     private void AddToCache(RelSimplifiedComplexPolygon value)
     {
-        if (cache.Count >= 50)
+        lock (cacheLock)
         {
-            var lruKey = cacheOrder.Last?.Value;
-            if (lruKey != null)
+            if (cache.Count >= 50)
             {
-                cache.Remove(lruKey.Value);
-                cacheOrder.RemoveLast();
+                var lruKey = cacheOrder.Last?.Value;
+                if (lruKey != null)
+                {
+                    cache.Remove(lruKey.Value);
+                    cacheOrder.RemoveLast();
+                }
             }
+            cache[hashkey] = value;
+            cacheOrder.Remove(hashkey);
+            cacheOrder.AddFirst(hashkey);
         }
-        cache[hashkey] = value;
-        cacheOrder.Remove(hashkey);
-        cacheOrder.AddFirst(hashkey);
     }
 
     public override string ToString() => $"Custom AOE shape: hashkey={hashkey}, ifz={InvertForbiddenZone}";
 
     public RelSimplifiedComplexPolygon GetCombinedPolygon(WPos origin)
     {
-        if (cache.TryGetValue(hashkey, out var cachedResult))
+        lock (cacheLock)
         {
-            cacheOrder.Remove(hashkey);
-            cacheOrder.AddFirst(hashkey);
-            return Polygon = cachedResult;
+            if (cache.TryGetValue(hashkey, out var cachedResult))
+            {
+                cacheOrder.Remove(hashkey);
+                cacheOrder.AddFirst(hashkey);
+                return Polygon = cachedResult;
+            }
         }
 
+        // clipper work runs outside the lock; two threads may build the same polygon concurrently,
+        // which is just redundant work - AddToCache resolves it last-write-wins. The result is built
+        // in a local and published to the shared Polygon field exactly once: intermediate
+        // assignments let a concurrent reader (the pull-learning replay thread shares this instance
+        // via modules' static readonly shape fields) observe a half-combined polygon
         var shapes1 = CreateOperandFromShapes(Shapes1, origin);
 
         var clipper = new PolygonClipper();
+        RelSimplifiedComplexPolygon result;
         if (Shapes2 == null)
         {
-            if (DifferenceShapes != null)
-            {
-                Polygon = clipper.Difference(shapes1, CreateOperandFromShapes(DifferenceShapes, origin));
-                AddToCache(Polygon);
-                return Polygon;
-            }
-            else
-            {
-                Polygon = clipper.Simplify(shapes1);
-                AddToCache(Polygon);
-                return Polygon;
-            }
+            result = DifferenceShapes != null
+                ? clipper.Difference(shapes1, CreateOperandFromShapes(DifferenceShapes, origin))
+                : clipper.Simplify(shapes1);
         }
         else
         {
-            Polygon = clipper.Simplify(shapes1);
+            result = clipper.Simplify(shapes1);
             if (Operand is OperandType.Intersection or OperandType.Xor)
             {
                 var count = Shapes2.Count;
@@ -331,26 +340,26 @@ public sealed class AOEShapeCustom : AOEShape
                 {
                     var shape = Shapes2[i];
                     var singleShapeOperand = CreateOperandFromShape(shape, origin);
-                    var operand = new PolygonClipper.Operand(Polygon);
+                    var operand = new PolygonClipper.Operand(result);
                     switch (Operand)
                     {
                         case OperandType.Intersection:
-                            Polygon = clipper.Intersect(operand, singleShapeOperand);
+                            result = clipper.Intersect(operand, singleShapeOperand);
                             break;
                         case OperandType.Xor:
-                            Polygon = clipper.Xor(operand, singleShapeOperand);
+                            result = clipper.Xor(operand, singleShapeOperand);
                             break;
                     }
                 }
             }
-            Polygon = DifferenceShapes != null ? clipper.Difference(new PolygonClipper.Operand(Polygon), CreateOperandFromShapes(DifferenceShapes, origin)) : Polygon;
+            result = DifferenceShapes != null ? clipper.Difference(new PolygonClipper.Operand(result), CreateOperandFromShapes(DifferenceShapes, origin)) : result;
             if (Operand == OperandType.Union)
             {
-                Polygon = clipper.Union(CreateOperandFromShapes(Shapes2, origin), new PolygonClipper.Operand(Polygon));
+                result = clipper.Union(CreateOperandFromShapes(Shapes2, origin), new PolygonClipper.Operand(result));
             }
-            AddToCache(Polygon);
-            return Polygon;
         }
+        AddToCache(result);
+        return Polygon = result;
     }
 
     private static PolygonClipper.Operand CreateOperandFromShape(Shape shape, WPos origin)
@@ -408,23 +417,23 @@ public sealed class AOEShapeCustom : AOEShape
     }
 
     public override ShapeDistance Distance(WPos origin, Angle rotation)
-    {
-        if (!isShapeDistanceInitialized)
-        {
-            shapeDistance = new SDPolygonWithHolesBase(origin, Polygon ?? GetCombinedPolygon(origin));
-            isShapeDistanceInitialized = true;
-        }
-        return InvertForbiddenZone ? new SDInvertedPolygonWithHoles(shapeDistance) : new SDPolygonWithHoles(shapeDistance);
-    }
+        => InvertForbiddenZone ? new SDInvertedPolygonWithHoles(GetShapeDistance(origin)) : new SDPolygonWithHoles(GetShapeDistance(origin));
 
     public override ShapeDistance InvertedDistance(WPos origin, Angle rotation)
+        => new SDInvertedPolygonWithHoles(GetShapeDistance(origin));
+
+    // same first-build-wins CAS idiom as RelSimplifiedComplexPolygon's lazy ray index: instances
+    // are shared via modules' static readonly shape fields, so the live and replay threads can
+    // race the first call
+    private SDPolygonWithHolesBase GetShapeDistance(WPos origin)
     {
-        if (!isShapeDistanceInitialized)
+        var sd = shapeDistance;
+        if (sd == null)
         {
-            shapeDistance = new SDPolygonWithHolesBase(origin, Polygon ?? GetCombinedPolygon(origin));
-            isShapeDistanceInitialized = true;
+            var built = new StrongBox<SDPolygonWithHolesBase>(new(origin, Polygon ?? GetCombinedPolygon(origin)));
+            sd = Interlocked.CompareExchange(ref shapeDistance, built, null) ?? built;
         }
-        return new SDInvertedPolygonWithHoles(shapeDistance);
+        return sd.Value;
     }
 
     public AOEShapeCustom Clone() => (AOEShapeCustom)MemberwiseClone();

@@ -12,8 +12,10 @@ namespace BossMod.Assignments;
 // Phase 2 adds an authoring/sharing UI mirroring the cooldown-planner database.
 public static class AssignmentManager
 {
-    // keyed by BossModule concrete type
-    private static readonly Dictionary<Type, StrategyPreset> _presets = [];
+    // keyed by BossModule concrete type; concurrent because PresetFor mutates on miss and is
+    // reached both by the live framework thread and by pull-learning's background replay
+    // (AssignedMechanic.AddAIHints runs inside module.CalculateAIHints on both)
+    private static readonly ConcurrentDictionary<Type, StrategyPreset> _presets = [];
 
     // on-disk preset store; created by Initialize() during plugin startup
     public static StrategyPresetDatabase? Database { get; private set; }
@@ -41,11 +43,7 @@ public static class AssignmentManager
     public static StrategyPreset PresetFor(BossModule module)
     {
         var t = module.GetType();
-        if (_presets.TryGetValue(t, out var p))
-            return p;
-        var empty = new StrategyPreset("Default", t);
-        _presets[t] = empty;
-        return empty;
+        return _presets.GetOrAdd(t, static key => new StrategyPreset("Default", key));
     }
 
     // best-effort load of a preset file; registers it against the named module type if resolvable.

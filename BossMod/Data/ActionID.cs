@@ -44,7 +44,9 @@ public readonly struct ActionID(uint raw)
     public static bool operator ==(ActionID left, ActionID right) => left.Raw == right.Raw;
     public static bool operator !=(ActionID left, ActionID right) => left.Raw != right.Raw;
     public override readonly string ToString() => $"{Type} {ID} '{Name()}'";
-    private static readonly Dictionary<uint, (float, string)> _spellCache = [];
+    // concurrent: read/written by both the framework thread and pull-learning's background replay
+    // thread (module code resolving action names/cast times runs on both)
+    private static readonly ConcurrentDictionary<uint, (float, string)> _spellCache = [];
 
     public readonly AID As<AID>() where AID : Enum => (AID)(object)ID;
 

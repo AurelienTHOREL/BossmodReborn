@@ -84,6 +84,16 @@ public abstract class BossModule : IDisposable
 
     // component management: at most one component of any given type can be active at any time
     public readonly List<BossComponent> Components = [];
+    private readonly BossComponent.TextHints _drawTextHints = [];
+    private readonly BossComponent.MovementHints _drawMovementHints = [];
+    private readonly BossComponent.GlobalHints _drawGlobalHints = [];
+    private ulong _drawTextHintsFrame = ulong.MaxValue;
+    private ulong _drawMovementHintsFrame = ulong.MaxValue;
+    private ulong _drawGlobalHintsFrame = ulong.MaxValue;
+    private int _drawTextHintsSlot = -1;
+    private int _drawMovementHintsSlot = -1;
+    private Actor? _drawTextHintsActor;
+    private Actor? _drawMovementHintsActor;
 
     public T? FindComponent<T>() where T : BossComponent
     {
@@ -262,7 +272,7 @@ public abstract class BossModule : IDisposable
             return;
         }
 
-        var pcHints = CalculateHintsForRaidMember(pcSlot, pc);
+        var pcHints = CalculateDrawHintsForRaidMember(pcSlot, pc);
         if (includeText)
         {
             if (WindowConfig.ShowMechanicTimers)
@@ -272,7 +282,7 @@ public abstract class BossModule : IDisposable
 
             if (WindowConfig.ShowGlobalHints)
             {
-                DrawGlobalHints(CalculateGlobalHints());
+                DrawGlobalHints(CalculateDrawGlobalHints());
             }
 
             if (WindowConfig.ShowPlayerHints)
@@ -367,6 +377,24 @@ public abstract class BossModule : IDisposable
         return hints;
     }
 
+    private BossComponent.TextHints CalculateDrawHintsForRaidMember(int slot, Actor actor)
+    {
+        var frame = WorldState.Frame.QPC;
+        if (_drawTextHintsFrame != frame || _drawTextHintsSlot != slot || _drawTextHintsActor != actor)
+        {
+            _drawTextHints.Clear();
+            var count = Components.Count;
+            for (var i = 0; i < count; ++i)
+            {
+                Components[i].AddHints(slot, actor, _drawTextHints);
+            }
+            _drawTextHintsFrame = frame;
+            _drawTextHintsSlot = slot;
+            _drawTextHintsActor = actor;
+        }
+        return _drawTextHints;
+    }
+
     public BossComponent.MovementHints CalculateMovementHintsForRaidMember(int slot, Actor actor)
     {
         BossComponent.MovementHints hints = [];
@@ -379,6 +407,24 @@ public abstract class BossModule : IDisposable
         return hints;
     }
 
+    internal BossComponent.MovementHints CalculateDrawMovementHintsForRaidMember(int slot, Actor actor)
+    {
+        var frame = WorldState.Frame.QPC;
+        if (_drawMovementHintsFrame != frame || _drawMovementHintsSlot != slot || _drawMovementHintsActor != actor)
+        {
+            _drawMovementHints.Clear();
+            var count = Components.Count;
+            for (var i = 0; i < count; ++i)
+            {
+                Components[i].AddMovementHints(slot, actor, _drawMovementHints);
+            }
+            _drawMovementHintsFrame = frame;
+            _drawMovementHintsSlot = slot;
+            _drawMovementHintsActor = actor;
+        }
+        return _drawMovementHints;
+    }
+
     public BossComponent.GlobalHints CalculateGlobalHints()
     {
         BossComponent.GlobalHints hints = [];
@@ -389,6 +435,22 @@ public abstract class BossModule : IDisposable
         }
 
         return hints;
+    }
+
+    private BossComponent.GlobalHints CalculateDrawGlobalHints()
+    {
+        var frame = WorldState.Frame.QPC;
+        if (_drawGlobalHintsFrame != frame)
+        {
+            _drawGlobalHints.Clear();
+            var count = Components.Count;
+            for (var i = 0; i < count; ++i)
+            {
+                Components[i].AddGlobalHints(_drawGlobalHints);
+            }
+            _drawGlobalHintsFrame = frame;
+        }
+        return _drawGlobalHints;
     }
 
     public void CalculateAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)

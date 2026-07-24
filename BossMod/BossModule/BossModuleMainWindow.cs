@@ -9,6 +9,9 @@ public sealed class BossModuleMainWindow : UIWindow
     private readonly BossModuleManager _mgr;
     private readonly ZoneModuleManager _zmm;
     private bool _shouldRecenter;
+    private object? _windowNameSource;
+    private bool _windowNameShowsZone;
+    private bool _windowNameInitialized;
 
     private const string _windowID = "###Boss module";
 
@@ -25,7 +28,14 @@ public sealed class BossModuleMainWindow : UIWindow
         var showZoneModule = ShowZoneModule();
         IsOpen = BossModuleManager.Config.Enable && (_mgr.LoadedModules.Count > 0 || showZoneModule);
         ShowCloseButton = _mgr.ActiveModule != null && !showZoneModule;
-        WindowName = (showZoneModule ? $"Zone module ({_zmm.ActiveModule?.GetType().Name})" : _mgr.ActiveModule != null ? $"Boss module ({_mgr.ActiveModule.GetType().Name})" : "Loaded boss modules") + _windowID;
+        object? windowNameSource = showZoneModule ? _zmm.ActiveModule : _mgr.ActiveModule;
+        if (!_windowNameInitialized || _windowNameShowsZone != showZoneModule || _windowNameSource != windowNameSource)
+        {
+            WindowName = (showZoneModule ? $"Zone module ({_zmm.ActiveModule?.GetType().Name})" : _mgr.ActiveModule != null ? $"Boss module ({_mgr.ActiveModule.GetType().Name})" : "Loaded boss modules") + _windowID;
+            _windowNameSource = windowNameSource;
+            _windowNameShowsZone = showZoneModule;
+            _windowNameInitialized = true;
+        }
         Flags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
         if (BossModuleManager.Config.TrishaMode)
         {
@@ -41,7 +51,7 @@ public sealed class BossModuleMainWindow : UIWindow
 
         if (BossModuleManager.Config.ShowWorldArrows && _mgr.ActiveModule != null && _mgr.WorldState.Party[PartyState.PlayerSlot] is var pc && pc != null)
         {
-            DrawMovementHints(_mgr.ActiveModule.CalculateMovementHintsForRaidMember(PartyState.PlayerSlot, pc), pc.PosRot.Y);
+            DrawMovementHints(_mgr.ActiveModule.CalculateDrawMovementHintsForRaidMember(PartyState.PlayerSlot, pc), pc.PosRot.Y);
         }
     }
 

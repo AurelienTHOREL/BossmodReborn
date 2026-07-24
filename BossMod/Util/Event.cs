@@ -1,4 +1,33 @@
-﻿namespace BossMod;
+﻿using System.Threading;
+
+namespace BossMod;
+
+// atomic delegate add/remove: subscriptions can come from off-thread (e.g. pull-learning's
+// background replay constructs/disposes a BossModuleManager, which subscribes to the static
+// BossModuleConfig.Modified event), and a plain '+='/'-=' racing another thread silently loses one
+// side's handler
+internal static class EventUtil
+{
+    public static void Add<T>(ref T? ev, T handler) where T : class, Delegate
+    {
+        T? cur;
+        do
+        {
+            cur = ev;
+        }
+        while (Interlocked.CompareExchange(ref ev, (T?)Delegate.Combine(cur, handler), cur) != cur);
+    }
+
+    public static void Remove<T>(ref T? ev, T handler) where T : class, Delegate
+    {
+        T? cur;
+        do
+        {
+            cur = ev;
+        }
+        while (Interlocked.CompareExchange(ref ev, (T?)Delegate.Remove(cur, handler), cur) != cur);
+    }
+}
 
 // event subscription is a simple disposable class that unsubscribes on dispose
 [SkipLocalsInit]
@@ -36,8 +65,8 @@ public sealed class Event
 
     public EventSubscription Subscribe(Action a)
     {
-        _ev += a;
-        return new(() => _ev -= a);
+        EventUtil.Add(ref _ev, a);
+        return new(() => EventUtil.Remove(ref _ev, a));
     }
     public EventSubscription ExecuteAndSubscribe(Action a)
     {
@@ -55,8 +84,8 @@ public sealed class Event<T1>
 
     public EventSubscription Subscribe(Action<T1> a)
     {
-        _ev += a;
-        return new(() => _ev -= a);
+        EventUtil.Add(ref _ev, a);
+        return new(() => EventUtil.Remove(ref _ev, a));
     }
     public EventSubscription ExecuteAndSubscribe(Action<T1> a, T1 a1)
     {
@@ -74,8 +103,8 @@ public sealed class Event<T1, T2>
 
     public EventSubscription Subscribe(Action<T1, T2> a)
     {
-        _ev += a;
-        return new(() => _ev -= a);
+        EventUtil.Add(ref _ev, a);
+        return new(() => EventUtil.Remove(ref _ev, a));
     }
     public EventSubscription ExecuteAndSubscribe(Action<T1, T2> a, T1 a1, T2 a2)
     {
@@ -93,8 +122,8 @@ public sealed class Event<T1, T2, T3>
 
     public EventSubscription Subscribe(Action<T1, T2, T3> a)
     {
-        _ev += a;
-        return new(() => _ev -= a);
+        EventUtil.Add(ref _ev, a);
+        return new(() => EventUtil.Remove(ref _ev, a));
     }
     public EventSubscription ExecuteAndSubscribe(Action<T1, T2, T3> a, T1 a1, T2 a2, T3 a3)
     {

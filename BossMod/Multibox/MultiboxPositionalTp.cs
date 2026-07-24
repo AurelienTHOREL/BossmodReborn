@@ -16,7 +16,6 @@ sealed class MultiboxPositionalTp(WorldState ws, AIHints hints, ActionManagerEx 
     private DateTime _cooldownUntil;
     private long _lastSeenFrameSequence;
     private DateTime _lastFrameSequenceChange;
-    private DateTime _lastGateLog; // DIAGNOSTIC: throttle gate-rejection logs to once/sec
 
     public void Reset()
     {
@@ -91,54 +90,33 @@ sealed class MultiboxPositionalTp(WorldState ws, AIHints hints, ActionManagerEx 
         // 1. Read the positional hint. Must be Flank or Rear, imminent, and we must be wrong.
         var rec = hints.RecommendedPositional;
         if (rec.Pos != Positional.Flank && rec.Pos != Positional.Rear)
-        {
-            LogGateReject($"Pos={rec.Pos} (need Flank/Rear)");
             return;
-        }
         if (!rec.Imminent)
-        {
-            LogGateReject($"not imminent (Pos={rec.Pos}, Correct={rec.Correct})");
             return;
-        }
         if (rec.Correct)
-        {
-            LogGateReject($"already correct (Pos={rec.Pos})");
             return;
-        }
 
         // 2. True North bypasses positional requirements — skip TP.
         if (player.FindStatus(ClassShared.SID.TrueNorth) != null)
-        {
-            LogGateReject("True North active");
             return;
-        }
 
         // 3. Need a targeted enemy with a meaningful hitbox. Use the autorotation's target
         //    (rec.Target) so this works against any enemy with positional bonuses — dummies,
         //    dungeon trash, raid bosses — not only encounters with a BMR boss module.
         var enemy = rec.Target;
         if (enemy == null || enemy.IsDead || enemy.HitboxRadius <= 0f)
-        {
-            LogGateReject($"no target (rec.Target={enemy?.Name ?? "null"}, hitbox={enemy?.HitboxRadius:F1})");
             return;
-        }
 
         // 4. GCD must be about to fire. Strategy: while we're inside this short window, TP every
         //    frame to the positional (handled in UpdateAtPositional). This ensures the snapshot
         //    lands at the correct angle regardless of client-side movement drift.
         var gcdRemaining = amex.GCD();
         if (gcdRemaining > 0.25f)
-        {
-            LogGateReject($"GCD too far ({gcdRemaining:F2}s remaining, need ≤0.25s)");
             return;
-        }
 
         // 5. Compute teleport destination; skip if unsafe.
         if (!TryComputeTarget(player, enemy, rec.Pos, out var target))
-        {
-            LogGateReject($"target unsafe for Pos={rec.Pos} (in ForbiddenZone or out of bounds)");
             return;
-        }
 
         // 6. Transition Idle → AtPositional. Snapshot main's position as home, record entry time.
         _homePos = new Vector3(state.MainX, state.MainY, state.MainZ);
@@ -149,17 +127,6 @@ sealed class MultiboxPositionalTp(WorldState ws, AIHints hints, ActionManagerEx 
         ClearStaleMovementHints();
 
         Service.Log($"[MultiboxSync] PositionalTP: enter holding Pos={rec.Pos} GCD={gcdRemaining:F2}s dest=({target.X:F2},{target.Y:F2},{target.Z:F2}) home=({_homePos.X:F2},{_homePos.Y:F2},{_homePos.Z:F2})");
-    }
-
-    // DIAGNOSTIC: log why the Idle trigger rejected this frame, throttled to 1Hz.
-    // Remove before merge.
-    private void LogGateReject(string reason)
-    {
-        var now = ws.CurrentTime;
-        if ((now - _lastGateLog).TotalSeconds < 1.0)
-            return;
-        _lastGateLog = now;
-        Service.Log($"[MultiboxSync] PositionalTP: gate reject — {reason}");
     }
 
     // After a teleport, the AI's per-frame goal/forced-movement/navi target were computed with
