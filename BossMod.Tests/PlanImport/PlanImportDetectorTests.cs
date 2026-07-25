@@ -102,4 +102,17 @@ public class PlanImportDetectorTests
         Assert.Equal(PlanImportKind.None, probe.Kind);
         Assert.Equal("not a plan document (expected a json object)", probe.Error);
     }
+
+    [Fact]
+    public void WrongTypedPullsUsedDoesNotThrow()
+    {
+        var probe = PlanImportDetector.Probe("""
+        { "schemaVersion": "mitplan-1", "module": "X.M10STheXtremes", "pullsUsed": "22",
+          "events": [ { "aid": 1 } ] }
+        """);
+
+        Assert.Equal(PlanImportKind.MitPlan, probe.Kind);
+        Assert.Null(probe.Error);
+        Assert.Equal("mitplan-1 / M10STheXtremes (0 pulls, 1 events)", probe.Summary);
+    }
 }

@@ -434,7 +434,9 @@ public static class PlanImportDetector
 
             var schema = StringProp(root, "schemaVersion");
             var module = StringProp(root, "module") ?? "";
-            var pulls = root.TryGetProperty("pullsUsed", out var jp) && jp.TryGetInt32(out var n) ? n : 0;
+            var pulls = root.TryGetProperty("pullsUsed", out var jp)
+                && jp.ValueKind == JsonValueKind.Number && jp.TryGetInt32(out var n)
+                ? n : 0;
 
             return schema switch
             {
