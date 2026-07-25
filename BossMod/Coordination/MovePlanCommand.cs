@@ -23,7 +23,8 @@ public static class MovePlanCommand
 
     // same import path for an already-parsed plan: the import window parses pasted text itself and
     // has already reported its own parse errors
-    public static void Execute(MovePlanFile file, CoordinationPlanDatabase? planDB, Action<string> print)
+    public static void Execute(MovePlanFile file, CoordinationPlanDatabase? planDB,
+        Action<string> print)
     {
         if (planDB == null)
         {
