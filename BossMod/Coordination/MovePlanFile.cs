@@ -30,6 +30,13 @@ public sealed record MovePlanFile(string Module, int PullsUsed, Dictionary<strin
             return null;
         }
 
+        return Parse(text, path, out error);
+    }
+
+    // `source` names the payload in error messages: the file path for Load, "pasted text" for the
+    // import window, which has no path to report.
+    public static MovePlanFile? Parse(string text, string source, out string? error)
+    {
         try
         {
             using var jdoc = JsonDocument.Parse(text);
@@ -38,7 +45,7 @@ public sealed record MovePlanFile(string Module, int PullsUsed, Dictionary<strin
             var schemaVersion = root.GetProperty("schemaVersion").GetString();
             if (schemaVersion != SchemaVersion)
             {
-                error = $"{path}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
+                error = $"{source}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
                 return null;
             }
 
@@ -53,7 +60,7 @@ public sealed record MovePlanFile(string Module, int PullsUsed, Dictionary<strin
 
             if (roles.Count == 0)
             {
-                error = $"{path}: moveplan has no roles";
+                error = $"{source}: moveplan has no roles";
                 return null;
             }
 
@@ -65,7 +72,7 @@ public sealed record MovePlanFile(string Module, int PullsUsed, Dictionary<strin
         }
         catch (Exception ex)
         {
-            error = $"{path}: failed to parse moveplan json: {ex.Message}";
+            error = $"{source}: failed to parse moveplan json: {ex.Message}";
             return null;
         }
     }

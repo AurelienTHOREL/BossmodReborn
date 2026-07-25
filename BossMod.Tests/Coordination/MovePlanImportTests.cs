@@ -156,6 +156,37 @@ public class MovePlanImportTests
         Assert.NotNull(error);
     }
 
+    [Fact]
+    public void ParsesFromStringWithSourceLabel()
+    {
+        var file = MovePlanFile.Parse(ValidDoc, "pasted text", out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(file);
+        Assert.NotEmpty(file!.Roles);
+    }
+
+    [Fact]
+    public void ParseLabelsSchemaMismatchWithSource()
+    {
+        var doc = ValidDoc.Replace("moveplan-1", "moveplan-9", StringComparison.Ordinal);
+
+        var file = MovePlanFile.Parse(doc, "pasted text", out var error);
+
+        Assert.Null(file);
+        Assert.Equal("pasted text: unsupported schemaVersion 'moveplan-9', expected 'moveplan-1'", error);
+    }
+
+    [Fact]
+    public void ParseLabelsMalformedJsonWithSource()
+    {
+        var file = MovePlanFile.Parse("{ not valid json", "pasted text", out var error);
+
+        Assert.Null(file);
+        Assert.NotNull(error);
+        Assert.StartsWith("pasted text: failed to parse moveplan json:", error);
+    }
+
     // --- Importer -----------------------------------------------------------------------------
 
     private static MovePlanEntry MakeEntry(uint stateId, string name = "Mechanic",
