@@ -160,7 +160,8 @@ public class MitPlanFileTests
         var plan = MitPlanFile.Parse(doc, "pasted text", out var error);
 
         Assert.Null(plan);
-        Assert.Equal("pasted text: unsupported schemaVersion 'mitplan-9', expected 'mitplan-1'", error);
+        Assert.Equal(
+            "pasted text: unsupported schemaVersion 'mitplan-9', expected 'mitplan-1'", error);
     }
 
     [Fact]

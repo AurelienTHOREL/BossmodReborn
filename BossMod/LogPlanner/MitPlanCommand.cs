@@ -27,7 +27,7 @@ public static class MitPlanCommand
     public static void Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
         IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)
     {
-        var moduleType = Type.GetType(file.Module);
+        var moduleType = ResolveModule(file.Module);
         var info = moduleType != null ? BossModuleRegistry.FindByType(moduleType) : null;
         if (info == null)
         {
@@ -108,6 +108,20 @@ public static class MitPlanCommand
         var unmatchedJobs = file.Events.SelectMany(e => e.Tools).Select(t => t.Job).Distinct();
         foreach (var job in unmatchedJobs)
             print($"mitplan: unmatched job '{job}'");
+    }
+
+    // Type.GetType throws (not returns null) on a malformed assembly-qualified name, and the
+    // module string comes from a hand-editable json field
+    private static Type? ResolveModule(string module)
+    {
+        try
+        {
+            return Type.GetType(module);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // Uses LogPlanGenerator.StandardModulesFor's default-selection logic (first non-utility

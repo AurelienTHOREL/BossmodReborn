@@ -32,7 +32,7 @@ public static class MovePlanCommand
             return;
         }
 
-        var moduleType = Type.GetType(file.Module);
+        var moduleType = ResolveModule(file.Module);
         var info = moduleType != null ? BossModuleRegistry.FindByType(moduleType) : null;
         if (info == null)
         {
@@ -79,5 +79,19 @@ public static class MovePlanCommand
             print($"[BMR] moveplan: replaced {imported.ReplacedCount} prior moveplan entries");
         foreach (var warning in imported.Warnings)
             print($"moveplan: {warning}");
+    }
+
+    // Type.GetType throws (not returns null) on a malformed assembly-qualified name, and the
+    // module string comes from a hand-editable json field
+    private static Type? ResolveModule(string module)
+    {
+        try
+        {
+            return Type.GetType(module);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }

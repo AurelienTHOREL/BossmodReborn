@@ -4,7 +4,8 @@ namespace BossMod.PlanImport;
 
 public enum PlanImportKind { None, MitPlan, MovePlan }
 
-// Kind == None <=> Error != null.
+// Kind == None <=> Error != null, for every instance produced by Probe (the only intended
+// construction path) - default(PlanImportProbe) is exempt: it has Kind == None and Error == null.
 public readonly record struct PlanImportProbe(PlanImportKind Kind, string Module, string Summary,
     string? Error);
 

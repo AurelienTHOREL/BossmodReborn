@@ -45,7 +45,8 @@ public sealed record MovePlanFile(string Module, int PullsUsed, Dictionary<strin
             var schemaVersion = root.GetProperty("schemaVersion").GetString();
             if (schemaVersion != SchemaVersion)
             {
-                error = $"{source}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
+                error = $"{source}: unsupported schemaVersion '{schemaVersion}', " +
+                    $"expected '{SchemaVersion}'";
                 return null;
             }
 

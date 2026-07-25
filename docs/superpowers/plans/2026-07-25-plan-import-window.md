@@ -62,7 +62,8 @@ Add to `BossMod.Tests/LogPlanner/MitPlanFileTests.cs`, after the existing `Empty
         var plan = MitPlanFile.Parse(doc, "pasted text", out var error);
 
         Assert.Null(plan);
-        Assert.Equal("pasted text: unsupported schemaVersion 'mitplan-9', expected 'mitplan-1'", error);
+        Assert.Equal(
+            "pasted text: unsupported schemaVersion 'mitplan-9', expected 'mitplan-1'", error);
     }
 
     [Fact]
@@ -99,7 +100,8 @@ Add to `BossMod.Tests/Coordination/MovePlanImportTests.cs`, after the existing `
         var file = MovePlanFile.Parse(doc, "pasted text", out var error);
 
         Assert.Null(file);
-        Assert.Equal("pasted text: unsupported schemaVersion 'moveplan-9', expected 'moveplan-1'", error);
+        Assert.Equal(
+            "pasted text: unsupported schemaVersion 'moveplan-9', expected 'moveplan-1'", error);
     }
 
     [Fact]
@@ -152,7 +154,8 @@ In `BossMod/LogPlanner/MitPlanFile.cs`, replace the whole `Load` method (lines 1
             var schemaVersion = root.GetProperty("schemaVersion").GetString();
             if (schemaVersion != SchemaVersion)
             {
-                error = $"{source}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
+                error = $"{source}: unsupported schemaVersion '{schemaVersion}', " +
+                    $"expected '{SchemaVersion}'";
                 return null;
             }
 
@@ -218,7 +221,8 @@ In `BossMod/Coordination/MovePlanFile.cs`, replace the whole `Load` method (line
             var schemaVersion = root.GetProperty("schemaVersion").GetString();
             if (schemaVersion != SchemaVersion)
             {
-                error = $"{source}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
+                error = $"{source}: unsupported schemaVersion '{schemaVersion}', " +
+                    $"expected '{SchemaVersion}'";
                 return null;
             }
 
@@ -624,7 +628,9 @@ public sealed class UIPlanImportWindow : UIWindow
     // which stutters the game visibly. Past this size the editor becomes a read-only summary; the
     // payload still imports.
     private const int LargeTextThreshold = 64 * 1024;
-    private const int MaxTextLength = 8 * 1024 * 1024;
+    // Dalamud's ref-string InputTextMultiline overload rents a buffer of this size on every draw;
+    // the editor is never drawn above LargeTextThreshold, so the cap only needs to cover that.
+    private const int MaxTextLength = LargeTextThreshold + 1;
     private const int MaxLogLines = 200;
 
     private static readonly Vector4 ColorRed = new(1f, 0.35f, 0.35f, 1f);

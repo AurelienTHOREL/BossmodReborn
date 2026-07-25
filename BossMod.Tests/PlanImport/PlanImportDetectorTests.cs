@@ -115,4 +115,26 @@ public class PlanImportDetectorTests
         Assert.Null(probe.Error);
         Assert.Equal("mitplan-1 / M10STheXtremes (0 pulls, 1 events)", probe.Summary);
     }
+
+    [Fact]
+    public void WrongTypedSchemaVersionIsNotAPlan()
+    {
+        var probe = PlanImportDetector.Probe("""{ "schemaVersion": 1 }""");
+
+        Assert.Equal(PlanImportKind.None, probe.Kind);
+        Assert.Equal("not a plan document (no schemaVersion)", probe.Error);
+    }
+
+    [Fact]
+    public void MissingModuleStillDetectsMitPlan()
+    {
+        var probe = PlanImportDetector.Probe("""
+        { "schemaVersion": "mitplan-1", "pullsUsed": 22,
+          "events": [ { "aid": 1 }, { "aid": 2 }, { "aid": 3 } ] }
+        """);
+
+        Assert.Equal(PlanImportKind.MitPlan, probe.Kind);
+        Assert.Null(probe.Error);
+        Assert.Equal("mitplan-1 /  (22 pulls, 3 events)", probe.Summary);
+    }
 }

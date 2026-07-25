@@ -174,7 +174,8 @@ public class MovePlanImportTests
         var file = MovePlanFile.Parse(doc, "pasted text", out var error);
 
         Assert.Null(file);
-        Assert.Equal("pasted text: unsupported schemaVersion 'moveplan-9', expected 'moveplan-1'", error);
+        Assert.Equal(
+            "pasted text: unsupported schemaVersion 'moveplan-9', expected 'moveplan-1'", error);
     }
 
     [Fact]

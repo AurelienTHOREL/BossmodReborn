@@ -17,7 +17,9 @@ public sealed class UIPlanImportWindow : UIWindow
     // which stutters the game visibly. Past this size the editor becomes a read-only summary; the
     // payload still imports.
     private const int LargeTextThreshold = 64 * 1024;
-    private const int MaxTextLength = 8 * 1024 * 1024;
+    // Dalamud's ref-string InputTextMultiline overload rents a buffer of this size on every draw;
+    // the editor is never drawn above LargeTextThreshold, so the cap only needs to cover that.
+    private const int MaxTextLength = LargeTextThreshold + 1;
     private const int MaxLogLines = 200;
 
     private static readonly Vector4 ColorRed = new(1f, 0.35f, 0.35f, 1f);
@@ -33,6 +35,7 @@ public sealed class UIPlanImportWindow : UIWindow
 
     private string _text = "";
     private PlanImportProbe _probe;
+    private bool _imported;
     private readonly List<string> _log = [];
 
     public UIPlanImportWindow(PlanDatabase planDB, WorldState ws,
@@ -95,15 +98,18 @@ public sealed class UIPlanImportWindow : UIWindow
             ImGui.TextColored(ColorRed, _probe.Error);
         else
             ImGui.TextColored(ColorGreen, $"detected: {_probe.Summary}");
+        ImGui.TextColored(ColorGray, "or /bmr mitplan <path> to import a file on this machine");
     }
 
     private void DrawImportButton()
     {
-        using (ImRaii.Disabled(_probe.Kind == PlanImportKind.None))
+        using (ImRaii.Disabled(_probe.Kind == PlanImportKind.None || _imported))
         {
             if (ImGui.Button("Import"))
                 Import();
         }
+        if (_imported)
+            ImGui.TextColored(ColorGray, "imported - paste again to re-import");
     }
 
     private void DrawLog()
@@ -124,26 +130,40 @@ public sealed class UIPlanImportWindow : UIWindow
     {
         _text = text;
         _probe = PlanImportDetector.Probe(text);
+        _imported = false;
     }
 
     private void Import()
     {
-        switch (_probe.Kind)
+        try
         {
-            case PlanImportKind.MitPlan:
-                var mit = MitPlanFile.Parse(_text, "pasted text", out var mitError);
-                if (mit == null)
-                    AddLog($"[BMR] mitplan: {mitError}");
-                else
-                    MitPlanCommand.Execute(mit, _planDB, _ws, _pushWriter, AddLog);
-                break;
-            case PlanImportKind.MovePlan:
-                var move = MovePlanFile.Parse(_text, "pasted text", out var moveError);
-                if (move == null)
-                    AddLog($"[BMR] moveplan: {moveError}");
-                else
-                    MovePlanCommand.Execute(move, _coordDB(), AddLog);
-                break;
+            switch (_probe.Kind)
+            {
+                case PlanImportKind.MitPlan:
+                    var mit = MitPlanFile.Parse(_text, "pasted text", out var mitError);
+                    if (mit == null)
+                        AddLog($"[BMR] mitplan: {mitError}");
+                    else
+                    {
+                        MitPlanCommand.Execute(mit, _planDB, _ws, _pushWriter, AddLog);
+                        _imported = true;
+                    }
+                    break;
+                case PlanImportKind.MovePlan:
+                    var move = MovePlanFile.Parse(_text, "pasted text", out var moveError);
+                    if (move == null)
+                        AddLog($"[BMR] moveplan: {moveError}");
+                    else
+                    {
+                        MovePlanCommand.Execute(move, _coordDB(), AddLog);
+                        _imported = true;
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            AddLog($"[BMR] plan import: {ex.Message}");
         }
     }
 

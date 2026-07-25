@@ -44,7 +44,8 @@ public sealed record MitPlanFile(string Module, float Threshold, int PullsUsed, 
             var schemaVersion = root.GetProperty("schemaVersion").GetString();
             if (schemaVersion != SchemaVersion)
             {
-                error = $"{source}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
+                error = $"{source}: unsupported schemaVersion '{schemaVersion}', " +
+                    $"expected '{SchemaVersion}'";
                 return null;
             }
 
