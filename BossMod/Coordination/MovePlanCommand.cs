@@ -18,6 +18,13 @@ public static class MovePlanCommand
             return;
         }
 
+        Execute(file, planDB, print);
+    }
+
+    // same import path for an already-parsed plan: the import window parses pasted text itself and
+    // has already reported its own parse errors
+    public static void Execute(MovePlanFile file, CoordinationPlanDatabase? planDB, Action<string> print)
+    {
         if (planDB == null)
         {
             print("[BMR] moveplan: coordination plan database not initialized");

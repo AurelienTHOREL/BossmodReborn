@@ -19,6 +19,14 @@ public static class MitPlanCommand
             return;
         }
 
+        Execute(file, planDB, ws, pushWriter, print);
+    }
+
+    // same import path for an already-parsed plan: the import window parses pasted text itself and
+    // has already reported its own parse errors
+    public static void Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
+        IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)
+    {
         var moduleType = Type.GetType(file.Module);
         var info = moduleType != null ? BossModuleRegistry.FindByType(moduleType) : null;
         if (info == null)
