@@ -23,8 +23,9 @@ public static class MitPlanCommand
     }
 
     // same import path for an already-parsed plan: the import window parses pasted text itself and
-    // has already reported its own parse errors
-    public static void Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
+    // has already reported its own parse errors. Returns whether any plan was actually stored, so
+    // callers (the import window) can distinguish a real import from a reported failure.
+    public static bool Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
         IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)
     {
         var moduleType = ResolveModule(file.Module);
@@ -32,7 +33,7 @@ public static class MitPlanCommand
         if (info == null)
         {
             print($"[BMR] mitplan: unknown or unregistered module '{file.Module}'");
-            return;
+            return false;
         }
 
         var standardModules = BuildStandardModules();
@@ -42,7 +43,7 @@ public static class MitPlanCommand
         {
             print("[BMR] mitplan: 0 plans imported (no mappable jobs found in the file)");
             ReportUnimportableFile(file, print);
-            return;
+            return false;
         }
 
         HashSet<string> printedWarnings = [];
@@ -70,6 +71,8 @@ public static class MitPlanCommand
 
         if (storable.Count > 0)
             PushBatch(planDB, ws, pushWriter, print, info.ModuleType, storable);
+
+        return storable.Count > 0;
     }
 
     private static void PushBatch(PlanDatabase planDB, WorldState ws,

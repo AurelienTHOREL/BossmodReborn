@@ -57,9 +57,9 @@ string, caller, and test is unaffected.
 file and then act on it. Each gains an overload taking the already-parsed file:
 
 ```csharp
-public static void Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
+public static bool Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
     IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)
-public static void Execute(MovePlanFile file, CoordinationPlanDatabase? planDB, Action<string> print)
+public static bool Execute(MovePlanFile file, CoordinationPlanDatabase? planDB, Action<string> print)
 ```
 
 The path overloads become thin wrappers that load, report a load failure, and delegate. Everything

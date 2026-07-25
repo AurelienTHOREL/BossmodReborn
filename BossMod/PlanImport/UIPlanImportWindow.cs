@@ -145,8 +145,7 @@ public sealed class UIPlanImportWindow : UIWindow
                         AddLog($"[BMR] mitplan: {mitError}");
                     else
                     {
-                        MitPlanCommand.Execute(mit, _planDB, _ws, _pushWriter, AddLog);
-                        _imported = true;
+                        _imported = MitPlanCommand.Execute(mit, _planDB, _ws, _pushWriter, AddLog);
                     }
                     break;
                 case PlanImportKind.MovePlan:
@@ -155,8 +154,7 @@ public sealed class UIPlanImportWindow : UIWindow
                         AddLog($"[BMR] moveplan: {moveError}");
                     else
                     {
-                        MovePlanCommand.Execute(move, _coordDB(), AddLog);
-                        _imported = true;
+                        _imported = MovePlanCommand.Execute(move, _coordDB(), AddLog);
                     }
                     break;
             }

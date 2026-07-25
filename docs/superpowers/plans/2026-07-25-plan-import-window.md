@@ -518,8 +518,8 @@ git commit -m "feat: detect plan type from a pasted json payload"
 **Interfaces:**
 - Consumes: `MitPlanFile`, `MovePlanFile` (Task 1).
 - Produces:
-  - `static void MitPlanCommand.Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws, IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)`
-  - `static void MovePlanCommand.Execute(MovePlanFile file, CoordinationPlanDatabase? planDB, Action<string> print)`
+  - `static bool MitPlanCommand.Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws, IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)`
+  - `static bool MovePlanCommand.Execute(MovePlanFile file, CoordinationPlanDatabase? planDB, Action<string> print)`
 
 No new tests: this is a pure extraction with no new behavior, and the existing `MitPlanFileTests`/`MovePlanImportTests` plus a clean build are the check. The window in Task 4 is the first caller.
 
@@ -542,8 +542,9 @@ In `BossMod/LogPlanner/MitPlanCommand.cs`, replace lines 12-20 (the `Execute` si
     }
 
     // same import path for an already-parsed plan: the import window parses pasted text itself and
-    // has already reported its own parse errors
-    public static void Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
+    // has already reported its own parse errors. Returns whether any plan was actually stored, so
+    // callers (the import window) can distinguish a real import from a reported failure.
+    public static bool Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
         IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)
     {
 ```
@@ -568,8 +569,9 @@ In `BossMod/Coordination/MovePlanCommand.cs`, replace lines 12-20 (the `Execute`
     }
 
     // same import path for an already-parsed plan: the import window parses pasted text itself and
-    // has already reported its own parse errors
-    public static void Execute(MovePlanFile file, CoordinationPlanDatabase? planDB,
+    // has already reported its own parse errors. Returns whether the stored plan actually changed,
+    // so callers (the import window) can distinguish a real import from a reported failure.
+    public static bool Execute(MovePlanFile file, CoordinationPlanDatabase? planDB,
         Action<string> print)
     {
 ```
@@ -748,14 +750,14 @@ public sealed class UIPlanImportWindow : UIWindow
                 if (mit == null)
                     AddLog($"[BMR] mitplan: {mitError}");
                 else
-                    MitPlanCommand.Execute(mit, _planDB, _ws, _pushWriter, AddLog);
+                    _imported = MitPlanCommand.Execute(mit, _planDB, _ws, _pushWriter, AddLog);
                 break;
             case PlanImportKind.MovePlan:
                 var move = MovePlanFile.Parse(_text, "pasted text", out var moveError);
                 if (move == null)
                     AddLog($"[BMR] moveplan: {moveError}");
                 else
-                    MovePlanCommand.Execute(move, _coordDB(), AddLog);
+                    _imported = MovePlanCommand.Execute(move, _coordDB(), AddLog);
                 break;
         }
     }
