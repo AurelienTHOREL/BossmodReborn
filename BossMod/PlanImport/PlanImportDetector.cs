@@ -34,10 +34,12 @@ public static class PlanImportDetector
             return schema switch
             {
                 "mitplan-1" => new(PlanImportKind.MitPlan, module,
-                    $"mitplan-1 / {ShortModule(module)} ({pulls} pulls, {ArrayLength(root, "events")} events)",
+                    $"mitplan-1 / {ShortModule(module)} ({pulls} pulls, " +
+                    $"{ArrayLength(root, "events")} events)",
                     null),
                 "moveplan-1" => new(PlanImportKind.MovePlan, module,
-                    $"moveplan-1 / {ShortModule(module)} ({pulls} pulls, {ObjectCount(root, "roles")} roles)",
+                    $"moveplan-1 / {ShortModule(module)} ({pulls} pulls, " +
+                    $"{ObjectCount(root, "roles")} roles)",
                     null),
                 null => Failure("not a plan document (no schemaVersion)"),
                 _ => Failure($"unsupported schemaVersion '{schema}'"),
