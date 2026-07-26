@@ -213,6 +213,130 @@ def _ingest_pulls(tmp_path: Path, monkeypatch, pulls: list[dict]) -> Path:
     return data
 
 
+def _pull_with_two_tight_states(index: int) -> dict:
+    """`_pull_with_all_states` plus a second tight, emittable cluster at state 80."""
+    pull = _pull_with_all_states(index)
+    pull["timeline"].append(_timeline_entry(80, "Tethers", 90.0, 10.0))
+    pull["tracks"][0]["samples"].append(_sample(95.0, 80, 700.0 + _STATE32_DELTAS[index], 700.0))
+    return pull
+
+
+def test_moveplan_exclude_replay_drops_matching_pulls(tmp_path, monkeypatch, capsys):
+    pulls = [_pull_with_all_states(i) for i in range(5)]
+    data = _ingest_pulls(tmp_path, monkeypatch, pulls)
+    jout = tmp_path / "plan.json"
+
+    code = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--out",
+            str(tmp_path / "plan.md"),
+            "--json-out",
+            str(jout),
+            "--exclude-replay",
+            "log03",
+            "--exclude-replay",
+            "log04",
+        ]
+    )
+    assert code == 0
+
+    payload = json.loads(jout.read_text())
+    assert payload["pullsUsed"] == 3
+    (entry,) = [e for e in payload["roles"]["MT"] if e["stateId"] == 32]
+    assert entry["samples"] == 3
+    assert "excluded 2 pulls by --exclude-replay" in capsys.readouterr().err
+
+
+def test_moveplan_exclude_replay_matching_nothing_keeps_every_pull(tmp_path, monkeypatch):
+    pulls = [_pull_with_all_states(i) for i in range(5)]
+    data = _ingest_pulls(tmp_path, monkeypatch, pulls)
+    jout = tmp_path / "plan.json"
+
+    code = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--out",
+            str(tmp_path / "plan.md"),
+            "--json-out",
+            str(jout),
+            "--exclude-replay",
+            "no-such-log",
+        ]
+    )
+    assert code == 0
+    assert json.loads(jout.read_text())["pullsUsed"] == 5
+
+
+def test_moveplan_exclude_replay_matching_everything_fails(tmp_path, monkeypatch, capsys):
+    pulls = [_pull_with_all_states(i) for i in range(5)]
+    data = _ingest_pulls(tmp_path, monkeypatch, pulls)
+
+    code = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--exclude-replay",
+            "log",
+        ]
+    )
+    assert code == 1
+    assert "no own-source pulls" in capsys.readouterr().err
+
+
+def test_moveplan_exclude_state_drops_only_that_state(tmp_path, monkeypatch):
+    pulls = [_pull_with_two_tight_states(i) for i in range(5)]
+    data = _ingest_pulls(tmp_path, monkeypatch, pulls)
+    jout = tmp_path / "plan.json"
+    mout = tmp_path / "plan.md"
+
+    baseline = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--out",
+            str(mout),
+            "--json-out",
+            str(jout),
+        ]
+    )
+    assert baseline == 0
+    assert {e["stateId"] for e in json.loads(jout.read_text())["roles"]["MT"]} == {32, 80}
+
+    code = main(
+        [
+            "moveplan",
+            "--data-dir",
+            str(data),
+            "--module",
+            "M09S",
+            "--out",
+            str(mout),
+            "--json-out",
+            str(jout),
+            "--exclude-state",
+            "32",
+        ]
+    )
+    assert code == 0
+    assert {e["stateId"] for e in json.loads(jout.read_text())["roles"]["MT"]} == {80}
+    assert "excluded by --exclude-state" in mout.read_text()
+
+
 def test_moveplan_emits_json_with_medians_and_drops_the_rest(tmp_path, monkeypatch):
     pulls = [_pull_with_all_states(i) for i in range(5)]
     data = _ingest_pulls(tmp_path, monkeypatch, pulls)

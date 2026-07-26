@@ -117,6 +117,16 @@ def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
         return 1
     pulls = [load_pull(p) for p in store.pulls_for_module(module)]
 
+    if args.exclude_replay:
+        kept = [
+            p
+            for p in pulls
+            if not any(pattern in p["meta"]["replayPath"] for pattern in args.exclude_replay)
+        ]
+        if len(kept) != len(pulls):
+            print(f"excluded {len(pulls) - len(kept)} pulls by --exclude-replay", file=sys.stderr)
+        pulls = kept
+
     if args.fflogs_group is not None:
         source_pulls = [
             p
@@ -156,8 +166,11 @@ def _run_moveplan(args: argparse.Namespace, store: PullStore) -> int:
     waypoints = build_waypoints(successful_samples(standard_pulls, max_staleness=staleness))
     emitted: list[Waypoint] = []
     dropped: list[tuple[Waypoint, str]] = []
+    excluded_states = set(args.exclude_state or ())
     for wp in waypoints:
-        if wp.role not in CANONICAL_LABELS:
+        if wp.state_id in excluded_states:
+            dropped.append((wp, "excluded by --exclude-state"))
+        elif wp.role not in CANONICAL_LABELS:
             dropped.append((wp, f"overflow role {wp.role} — no plan lane"))
         elif wp.confidence < args.min_confidence:
             dropped.append((wp, f"low confidence {wp.confidence:.2f}"))
@@ -292,6 +305,22 @@ def main(argv: list[str] | None = None) -> int:
         "--fflogs-group",
         default=None,
         help="learn from this fflogs group's tracked pulls instead of own-source pulls",
+    )
+    moveplan.add_argument(
+        "--exclude-replay",
+        action="append",
+        default=None,
+        metavar="SUBSTR",
+        help="drop pulls whose replay path contains this substring (repeatable)",
+    )
+    moveplan.add_argument(
+        "--exclude-state",
+        action="append",
+        type=int,
+        default=None,
+        metavar="ID",
+        help="drop waypoints for this state id, e.g. a mechanic a module strategy owns "
+        "(repeatable)",
     )
 
     ff = sub.add_parser("fflogs", help="ingest top-ranked fflogs kills for a module")
