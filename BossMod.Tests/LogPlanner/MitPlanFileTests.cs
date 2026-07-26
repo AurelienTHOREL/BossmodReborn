@@ -140,6 +140,40 @@ public class MitPlanFileTests
         Assert.NotNull(error);
     }
 
+    [Fact]
+    public void ParsesFromStringWithSourceLabel()
+    {
+        var plan = MitPlanFile.Parse(ValidDoc, "pasted text", out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(plan);
+        Assert.Equal("TestModule", plan!.Module);
+        Assert.Equal(2, plan.Events.Count);
+        Assert.Equal(1, plan.DeficitCount);
+    }
+
+    [Fact]
+    public void ParseLabelsSchemaMismatchWithSource()
+    {
+        var doc = ValidDoc.Replace("mitplan-1", "mitplan-9", StringComparison.Ordinal);
+
+        var plan = MitPlanFile.Parse(doc, "pasted text", out var error);
+
+        Assert.Null(plan);
+        Assert.Equal(
+            "pasted text: unsupported schemaVersion 'mitplan-9', expected 'mitplan-1'", error);
+    }
+
+    [Fact]
+    public void ParseLabelsMalformedJsonWithSource()
+    {
+        var plan = MitPlanFile.Parse("{ not valid json", "pasted text", out var error);
+
+        Assert.Null(plan);
+        Assert.NotNull(error);
+        Assert.StartsWith("pasted text: failed to parse mitplan json:", error);
+    }
+
     private static string WriteTemp(string content)
     {
         var path = Path.Combine(Path.GetTempPath(), $"mitplan-{Guid.NewGuid():N}.json");

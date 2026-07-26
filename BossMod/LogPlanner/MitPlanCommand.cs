@@ -19,12 +19,21 @@ public static class MitPlanCommand
             return;
         }
 
-        var moduleType = Type.GetType(file.Module);
+        Execute(file, planDB, ws, pushWriter, print);
+    }
+
+    // same import path for an already-parsed plan: the import window parses pasted text itself and
+    // has already reported its own parse errors. Returns whether any plan was actually stored, so
+    // callers (the import window) can distinguish a real import from a reported failure.
+    public static bool Execute(MitPlanFile file, PlanDatabase planDB, WorldState ws,
+        IMultiboxCdPlanSyncWriter? pushWriter, Action<string> print)
+    {
+        var moduleType = ResolveModule(file.Module);
         var info = moduleType != null ? BossModuleRegistry.FindByType(moduleType) : null;
         if (info == null)
         {
             print($"[BMR] mitplan: unknown or unregistered module '{file.Module}'");
-            return;
+            return false;
         }
 
         var standardModules = BuildStandardModules();
@@ -34,7 +43,7 @@ public static class MitPlanCommand
         {
             print("[BMR] mitplan: 0 plans imported (no mappable jobs found in the file)");
             ReportUnimportableFile(file, print);
-            return;
+            return false;
         }
 
         HashSet<string> printedWarnings = [];
@@ -62,6 +71,8 @@ public static class MitPlanCommand
 
         if (storable.Count > 0)
             PushBatch(planDB, ws, pushWriter, print, info.ModuleType, storable);
+
+        return storable.Count > 0;
     }
 
     private static void PushBatch(PlanDatabase planDB, WorldState ws,
@@ -100,6 +111,20 @@ public static class MitPlanCommand
         var unmatchedJobs = file.Events.SelectMany(e => e.Tools).Select(t => t.Job).Distinct();
         foreach (var job in unmatchedJobs)
             print($"mitplan: unmatched job '{job}'");
+    }
+
+    // Type.GetType throws (not returns null) on a malformed assembly-qualified name, and the
+    // module string comes from a hand-editable json field
+    private static Type? ResolveModule(string module)
+    {
+        try
+        {
+            return Type.GetType(module);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // Uses LogPlanGenerator.StandardModulesFor's default-selection logic (first non-utility

@@ -18,18 +18,27 @@ public static class MovePlanCommand
             return;
         }
 
+        Execute(file, planDB, print);
+    }
+
+    // same import path for an already-parsed plan: the import window parses pasted text itself and
+    // has already reported its own parse errors. Returns whether the stored plan actually changed,
+    // so callers (the import window) can distinguish a real import from a reported failure.
+    public static bool Execute(MovePlanFile file, CoordinationPlanDatabase? planDB,
+        Action<string> print)
+    {
         if (planDB == null)
         {
             print("[BMR] moveplan: coordination plan database not initialized");
-            return;
+            return false;
         }
 
-        var moduleType = Type.GetType(file.Module);
+        var moduleType = ResolveModule(file.Module);
         var info = moduleType != null ? BossModuleRegistry.FindByType(moduleType) : null;
         if (info == null)
         {
             print($"[BMR] moveplan: unknown or unregistered module '{file.Module}'");
-            return;
+            return false;
         }
 
         var list = planDB.GetPlans(info.ModuleType);
@@ -40,7 +49,7 @@ public static class MovePlanCommand
         {
             print($"[BMR] moveplan: no coordination plan selected for '{file.Module}' - "
                 + "open /bmr coord and select or create one first");
-            return;
+            return false;
         }
 
         var imported = MovePlanImporter.Import(file, plan);
@@ -56,13 +65,13 @@ public static class MovePlanCommand
             print("[BMR] moveplan: nothing importable - stored plan left unchanged");
             foreach (var warning in imported.Warnings)
                 print($"moveplan: {warning}");
-            return;
+            return false;
         }
 
         if (!planDB.TryModifyPlan(plan, imported.Plan))
         {
             print("[BMR] moveplan: failed to save coordination plan (see log)");
-            return;
+            return false;
         }
 
         foreach (var (role, count) in imported.ImportedByRole)
@@ -71,5 +80,21 @@ public static class MovePlanCommand
             print($"[BMR] moveplan: replaced {imported.ReplacedCount} prior moveplan entries");
         foreach (var warning in imported.Warnings)
             print($"moveplan: {warning}");
+
+        return true;
+    }
+
+    // Type.GetType throws (not returns null) on a malformed assembly-qualified name, and the
+    // module string comes from a hand-editable json field
+    private static Type? ResolveModule(string module)
+    {
+        try
+        {
+            return Type.GetType(module);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }

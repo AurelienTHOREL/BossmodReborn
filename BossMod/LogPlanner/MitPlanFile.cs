@@ -29,6 +29,13 @@ public sealed record MitPlanFile(string Module, float Threshold, int PullsUsed, 
             return null;
         }
 
+        return Parse(text, path, out error);
+    }
+
+    // `source` names the payload in error messages: the file path for Load, "pasted text" for the
+    // import window, which has no path to report.
+    public static MitPlanFile? Parse(string text, string source, out string? error)
+    {
         try
         {
             using var jdoc = JsonDocument.Parse(text);
@@ -37,7 +44,8 @@ public sealed record MitPlanFile(string Module, float Threshold, int PullsUsed, 
             var schemaVersion = root.GetProperty("schemaVersion").GetString();
             if (schemaVersion != SchemaVersion)
             {
-                error = $"{path}: unsupported schemaVersion '{schemaVersion}', expected '{SchemaVersion}'";
+                error = $"{source}: unsupported schemaVersion '{schemaVersion}', " +
+                    $"expected '{SchemaVersion}'";
                 return null;
             }
 
@@ -47,7 +55,7 @@ public sealed record MitPlanFile(string Module, float Threshold, int PullsUsed, 
 
             if (events.Count == 0)
             {
-                error = $"{path}: mitplan has no events";
+                error = $"{source}: mitplan has no events";
                 return null;
             }
 
@@ -64,7 +72,7 @@ public sealed record MitPlanFile(string Module, float Threshold, int PullsUsed, 
         }
         catch (Exception ex)
         {
-            error = $"{path}: failed to parse mitplan json: {ex.Message}";
+            error = $"{source}: failed to parse mitplan json: {ex.Message}";
             return null;
         }
     }

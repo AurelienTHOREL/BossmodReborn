@@ -428,7 +428,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         if (messageData.Length < 2)
         {
-            Service.ChatGui.Print("[BMR] mitplan: usage: /bmr mitplan <path to json>");
+            OpenPlanImportWindow();
             return;
         }
         LogPlanner.MitPlanCommand.Execute(string.Join(" ", messageData[1..]), _rotationDB.Plans, _ws,
@@ -439,12 +439,18 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         if (messageData.Length < 2)
         {
-            Service.ChatGui.Print("[BMR] moveplan: usage: /bmr moveplan <path to json>");
+            OpenPlanImportWindow();
             return;
         }
         Coordination.MovePlanCommand.Execute(string.Join(" ", messageData[1..]),
             Coordination.CoordinationManager.Database, msg => Service.ChatGui.Print(msg));
     }
+
+    // detached window: UIWindow's ctor focuses an already-open "Plan import" instead of opening a
+    // second one, so repeating the command is harmless
+    private void OpenPlanImportWindow()
+        => _ = new PlanImport.UIPlanImportWindow(_rotationDB.Plans, _ws, _mboxCdPlanWriter,
+            static () => Coordination.CoordinationManager.Database);
 
     // best-effort batchId extraction from a batch payload that failed LogPlanBatchSync.Apply
     // (e.g. schema-drifted JSON) - lets main's ack table report "error" against the right batchId
