@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from pullplanner.movement.segments import Sample, role_labels, successful_samples
+from pullplanner.movement.segments import Sample, role_labels, slot_ranks, successful_samples
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pull_small.json"
 
@@ -12,10 +12,10 @@ def load_fixture() -> dict:
     return json.loads(FIXTURE.read_text())
 
 
-def comp_member(actor_id: int, role: str, slot: int) -> dict:
+def comp_member(actor_id: int, role: str, slot: int, name: str | None = None) -> dict:
     return {
         "id": actor_id,
-        "name": f"P{slot}",
+        "name": name if name is not None else f"P{slot}",
         "class": "WAR",
         "role": role,
         "level": 100,
@@ -63,6 +63,98 @@ def test_role_labels_overflow_beyond_two_per_group():
 def test_role_labels_unrecognized_role_raises():
     with pytest.raises(ValueError):
         role_labels([comp_member(1, "Support", 0)])
+
+
+def named_comp(slots: dict[str, int]) -> list[dict]:
+    """Comp from name -> slot, with roles fixed per name (1 melee, 3 ranged/caster)."""
+    roles = {
+        "Ginko": "Tank",
+        "Arthur": "Tank",
+        "Mies": "Healer",
+        "Rune": "Healer",
+        "Descin": "Melee",
+        "Ayaka": "Ranged",
+        "Jimmi": "Caster",
+        "Miyu": "Caster",
+    }
+    return [
+        comp_member(actor_id, roles[name], slot, name=name)
+        for actor_id, (name, slot) in enumerate(sorted(slots.items(), key=lambda kv: kv[1]), 1)
+    ]
+
+
+BASE_SLOTS = {
+    "Ginko": 0,
+    "Arthur": 1,
+    "Mies": 2,
+    "Rune": 3,
+    "Descin": 4,
+    "Ayaka": 5,
+    "Jimmi": 6,
+    "Miyu": 7,
+}
+
+
+def labels_by_name(comp: list[dict], labels: dict[int, str]) -> dict[str, str]:
+    names = {m["id"]: m["name"] for m in comp}
+    return {names[actor_id]: label for actor_id, label in labels.items()}
+
+
+def test_slot_ranks_uses_median_slot_per_player():
+    swapped = {**BASE_SLOTS, "Ginko": 1, "Arthur": 0}
+    pulls = [
+        {"meta": {"comp": named_comp(BASE_SLOTS)}},
+        {"meta": {"comp": named_comp(BASE_SLOTS)}},
+        {"meta": {"comp": named_comp(swapped)}},
+    ]
+    ranks = slot_ranks(pulls)
+    assert ranks["Ginko"] == 0
+    assert ranks["Arthur"] == 1
+
+
+def test_role_labels_stable_when_slot_values_shuffle_between_pulls():
+    swapped = {**BASE_SLOTS, "Ginko": 1, "Arthur": 0}
+    pulls = [
+        {"meta": {"comp": named_comp(BASE_SLOTS)}},
+        {"meta": {"comp": named_comp(BASE_SLOTS)}},
+        {"meta": {"comp": named_comp(swapped)}},
+    ]
+    ranks = slot_ranks(pulls)
+    base = named_comp(BASE_SLOTS)
+    other = named_comp(swapped)
+    assert labels_by_name(base, role_labels(base, ranks))["Ginko"] == "MT"
+    assert labels_by_name(other, role_labels(other, ranks))["Ginko"] == "MT"
+    assert labels_by_name(other, role_labels(other, ranks))["Arthur"] == "OT"
+
+
+def test_role_labels_third_ranged_fills_empty_melee_lane():
+    comp = named_comp(BASE_SLOTS)
+    by_name = labels_by_name(comp, role_labels(comp, slot_ranks([{"meta": {"comp": comp}}])))
+    assert by_name["Descin"] == "M1"
+    assert by_name["Ayaka"] == "R1"
+    assert by_name["Jimmi"] == "R2"
+    assert by_name["Miyu"] == "M2"
+    assert "R3" not in by_name.values()
+
+
+def test_role_labels_substitute_inherits_replaced_players_lane():
+    sub_slots = {k: v for k, v in BASE_SLOTS.items() if k != "Rune"}
+    pulls = [{"meta": {"comp": named_comp(BASE_SLOTS)}}] * 3
+    ranks = slot_ranks(pulls)
+    comp = [
+        *(m for m in named_comp(sub_slots)),
+        comp_member(99, "Healer", 3, name="Ignis"),
+    ]
+    by_name = labels_by_name(comp, role_labels(comp, ranks))
+    assert by_name["Mies"] == "H1"
+    assert by_name["Ignis"] == "H2"
+
+
+def test_role_labels_falls_back_to_prefix_when_pool_is_full():
+    comp = [*STANDARD_COMP, comp_member(9, "Tank", 8), comp_member(10, "Tank", 9)]
+    labels = role_labels(comp, slot_ranks([{"meta": {"comp": comp}}]))
+    assert labels[9] == "T3"
+    assert labels[10] == "T4"
 
 
 def track(actor_id: int, player: bool, samples: list[dict], oid: int = 0) -> dict:
