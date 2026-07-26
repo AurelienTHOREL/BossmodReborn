@@ -77,17 +77,22 @@ def ingest_replay_dir(
     out_dir: Path,
     store: PullStore,
     run_extractor: Callable[[Path, Path], ExtractRun] | None = None,
+    force: bool = False,
 ) -> IngestResult:
     """Extract and index every new/changed .log under replay_dir; one bad log never stops the batch.
 
     A log is marked processed only when its run was fully clean — crashes, failed encounters,
     and invalid outputs leave it unmarked so the next run retries it (spec: retry failures).
+
+    force re-extracts logs the store already considers current. Changing the extractor doesn't
+    touch log mtimes, so without it the only way to pick up a new schema is deleting the db —
+    which also drops fflogs pulls, whose json files ingest never re-indexes.
     """
     extract = run_extractor or run_replaydump
     logs_processed = pulls_ok = pulls_failed = skipped = 0
 
     for log in sorted(replay_dir.rglob("*.log")):
-        if not store.log_needs_processing(log):
+        if not force and not store.log_needs_processing(log):
             skipped += 1
             continue
 

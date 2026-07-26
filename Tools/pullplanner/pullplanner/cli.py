@@ -268,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
     ingest = sub.add_parser("ingest", help="extract + index new replays")
     ingest.add_argument("--replay-dir", type=Path, required=True)
     ingest.add_argument("--data-dir", type=Path, required=True)
+    ingest.add_argument(
+        "--force",
+        action="store_true",
+        help="re-extract logs the store already considers current (use after an extractor change)",
+    )
 
     report = sub.add_parser("report", help="per-state damage report for a module")
     report.add_argument("--data-dir", type=Path, required=True)
@@ -353,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                 pulls_dir,
                 store,
                 run_extractor=bmr.run_replaydump,
+                force=args.force,
             )
             print(
                 f"{result.logs_processed} logs processed ({result.skipped_logs} unchanged), "

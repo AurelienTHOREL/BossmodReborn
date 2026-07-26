@@ -52,6 +52,17 @@ def test_ingest_skips_unchanged_clean_logs_on_rerun(tmp_path):
         assert again == IngestResult(logs_processed=0, pulls_ok=0, pulls_failed=0, skipped_logs=2)
 
 
+def test_force_reprocesses_unchanged_logs(tmp_path):
+    """An extractor change doesn't touch log mtimes, so --force is the only way to re-extract
+    without deleting the db (which would orphan fflogs pulls indexed from cached API data)."""
+    replays, out, store = setup_dirs(tmp_path, 2)
+    with store:
+        ingest_replay_dir(replays, out, store, run_extractor=fake_extractor_ok)
+        again = ingest_replay_dir(replays, out, store, run_extractor=fake_extractor_ok, force=True)
+        assert again == IngestResult(logs_processed=2, pulls_ok=2, pulls_failed=0, skipped_logs=0)
+        assert len(store.pulls_for_module(MODULE)) == 2
+
+
 def test_failed_log_is_retried_on_rerun(tmp_path):
     replays, out, store = setup_dirs(tmp_path, 1)
     with store:

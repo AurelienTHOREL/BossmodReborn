@@ -44,6 +44,7 @@ def test_load_pull_round_trips_icons(tmp_path):
         "targetId": 268435457,
     }
 
+
 def test_load_pull_rejects_schema_v2_payload(tmp_path):
     """Icons drive shape-dependent mechanics; a stale v2 pull must fail loudly, not mine zero."""
     stale = json.loads(FIXTURE.read_text())
@@ -54,6 +55,7 @@ def test_load_pull_rejects_schema_v2_payload(tmp_path):
     with pytest.raises(PullValidationError):
         load_pull(p)
 
+
 def test_load_pull_rejects_missing_icons(tmp_path):
     broken = json.loads(FIXTURE.read_text())
     del broken["icons"]
@@ -61,6 +63,7 @@ def test_load_pull_rejects_missing_icons(tmp_path):
     p.write_text(json.dumps(broken))
     with pytest.raises(PullValidationError, match="icons"):
         load_pull(p)
+
 
 def test_load_pull_rejects_invalid_json(tmp_path):
     p = tmp_path / "broken.json"
