@@ -49,13 +49,18 @@ public sealed record DamageEvent(float T, uint StateId, uint Aid, ulong SourceId
 
 public sealed record DeathEntry(ulong Id, float T, uint StateId, float[] Pos, uint? KillingAid);
 
+// Head markers. TargetId is the actor the icon is attached to (log versions >= 22); for older
+// logs the source is also the target, so TargetId falls back to SourceId.
+public sealed record IconEntry(float T, uint StateId, uint IconId, ulong SourceId, ulong TargetId);
+
 public sealed record PullData(
     PullMeta Meta,
     IReadOnlyList<StateEntry> Timeline,
     IReadOnlyList<ActorTrack> Tracks,
     IReadOnlyList<CastEntry> Casts,
     IReadOnlyList<DamageEvent> DamageEvents,
-    IReadOnlyList<DeathEntry> Deaths)
+    IReadOnlyList<DeathEntry> Deaths,
+    IReadOnlyList<IconEntry> Icons)
 {
     public static readonly JsonSerializerOptions JsonOptions = new()
     {

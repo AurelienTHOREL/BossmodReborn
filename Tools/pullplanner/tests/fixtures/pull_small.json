@@ -1,6 +1,6 @@
 {
   "meta": {
-    "schemaVersion": "2", "source": "bmr", "replayPath": "/replays/synth.log", "encounterIndex": 0,
+    "schemaVersion": "3", "source": "bmr", "replayPath": "/replays/synth.log", "encounterIndex": 0,
     "oid": 17984, "moduleType": "BossMod.Modules.Dawntrail.Savage.M09SVampFatale.M09SVampFatale",
     "zoneId": 1234, "gameVersion": "2026.07.01.0000.0000", "extractorSha": "abc1234",
     "duration": 100.0, "outcome": "wipe", "wipeStateId": 32, "countdownOnPull": 15.9,
@@ -33,5 +33,8 @@
   ],
   "deaths": [
     {"id": 268435457, "t": 36.0, "stateId": 32, "pos": [100.0, 0.0, 96.0], "killingAid": 40002}
+  ],
+  "icons": [
+    {"t": 22.0, "stateId": 32, "iconId": 716, "sourceId": 268435457, "targetId": 268435457}
   ]
 }

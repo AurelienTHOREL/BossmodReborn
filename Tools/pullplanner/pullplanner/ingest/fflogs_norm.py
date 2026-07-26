@@ -331,7 +331,7 @@ def normalize_fight(
     ]
 
     meta = {
-        "schemaVersion": "2",
+        "schemaVersion": "3",
         "source": "fflogs",
         "replayPath": f"fflogs://{fight['code']}/{fight['fight']}",
         "encounterIndex": 0,
@@ -357,5 +357,6 @@ def normalize_fight(
         "casts": casts,
         "damageEvents": damage_events,
         "deaths": deaths,
+        "icons": [],  # the fflogs event stream carries no head-marker events
     }
     return NormalizeResult(pull, anchor.confidence, None)

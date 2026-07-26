@@ -46,7 +46,7 @@ _STATE64_ISOLATED = {2: (450.0, 450.0), 3: (500.0, 500.0), 4: (550.0, 550.0)}
 
 def _meta(replay_path: str) -> dict:
     return {
-        "schemaVersion": "2",
+        "schemaVersion": "3",
         "source": "bmr",
         "replayPath": replay_path,
         "encounterIndex": 0,
@@ -103,6 +103,7 @@ def _pull_with_all_states(index: int) -> dict:
         "casts": [],
         "damageEvents": [],
         "deaths": [],
+        "icons": [],
     }
 
 
@@ -134,6 +135,7 @@ def _pull_with_nonstandard_comp(index: int) -> dict:
         "casts": [],
         "damageEvents": [],
         "deaths": [],
+        "icons": [],
     }
 
 
@@ -178,6 +180,7 @@ def _fflogs_pull(group: str, index: int, x: float, z: float, sample_t: float = 3
         "casts": [],
         "damageEvents": [],
         "deaths": [],
+        "icons": [],
     }
 
 

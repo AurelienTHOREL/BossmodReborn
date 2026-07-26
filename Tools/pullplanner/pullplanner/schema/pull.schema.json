@@ -3,7 +3,7 @@
   "$id": "pull.schema.json",
   "title": "BMR extracted pull",
   "type": "object",
-  "required": ["meta", "timeline", "tracks", "casts", "damageEvents", "deaths"],
+  "required": ["meta", "timeline", "tracks", "casts", "damageEvents", "deaths", "icons"],
   "additionalProperties": false,
   "$defs": {
     "vec3": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
@@ -18,7 +18,7 @@
       "type": "object",
       "required": ["schemaVersion", "source", "replayPath", "encounterIndex", "oid", "zoneId", "gameVersion", "extractorSha", "duration", "outcome", "countdownOnPull", "comp", "waymarks"],
       "properties": {
-        "schemaVersion": {"const": "2"},
+        "schemaVersion": {"const": "3"},
         "source": {"enum": ["bmr", "fflogs"]},
         "replayPath": {"type": "string"},
         "encounterIndex": {"type": "integer", "minimum": 0},
@@ -126,6 +126,14 @@
         "type": "object",
         "required": ["id", "t", "stateId", "pos"],
         "properties": {"id": {"type": "integer"}, "t": {"type": "number"}, "stateId": {"type": "integer"}, "pos": {"$ref": "#/$defs/vec3"}, "killingAid": {"type": ["integer", "null"]}}
+      }
+    },
+    "icons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t", "stateId", "iconId", "sourceId", "targetId"],
+        "properties": {"t": {"type": "number"}, "stateId": {"type": "integer"}, "iconId": {"type": "integer"}, "sourceId": {"type": "integer"}, "targetId": {"type": "integer"}}
       }
     }
   }

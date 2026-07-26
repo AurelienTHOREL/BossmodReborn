@@ -9,7 +9,7 @@ namespace ReplayDump;
 
 public sealed partial class PullExtractor(Replay replay)
 {
-    private const string SchemaVersion = "2";
+    private const string SchemaVersion = "3";
     private const float TrackSampleInterval = 0.25f;
 
     public PullData Extract(int encounterIndex)
@@ -22,7 +22,8 @@ public sealed partial class PullExtractor(Replay replay)
             BuildTracks(enc, timeline),
             BuildCasts(enc, timeline),
             BuildDamageEvents(enc, timeline),
-            BuildDeaths(enc, timeline));
+            BuildDeaths(enc, timeline),
+            BuildIcons(enc, timeline));
     }
 
     private static float Rel(DateTime t, Replay.Encounter enc) => (float)(t - enc.Time.Start).TotalSeconds;
@@ -356,6 +357,26 @@ public sealed partial class PullExtractor(Replay replay)
                 var pr = p.PosRotAt(kv.Key);
                 result.Add(new(p.InstanceID, t, StateAt(timeline, t), [pr.X, pr.Y, pr.Z], FindKillingBlow(enc, p, kv.Key)));
             }
+        }
+        result.Sort((x, y) => x.T.CompareTo(y.T));
+        return result;
+    }
+
+    // Head markers drive role/shape assignment in several modules (e.g. DMU P2 Forsaken, where a
+    // player's tower is decided by their cone/spread/stack icon), so positioning can't be read
+    // without them.
+    private List<IconEntry> BuildIcons(Replay.Encounter enc, IReadOnlyList<StateEntry> timeline)
+    {
+        var result = new List<IconEntry>();
+        foreach (var icon in replay.EncounterIcons(enc))
+        {
+            if (!enc.Time.Contains(icon.Timestamp))
+            {
+                continue;
+            }
+
+            var t = Rel(icon.Timestamp, enc);
+            result.Add(new(t, StateAt(timeline, t), icon.ID, icon.Source.InstanceID, (icon.Target ?? icon.Source).InstanceID));
         }
         result.Sort((x, y) => x.T.CompareTo(y.T));
         return result;
