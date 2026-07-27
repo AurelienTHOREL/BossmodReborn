@@ -7,3 +7,5 @@ logs/
 **/.idea/**
 
 .serena/
+
+.DS_Store

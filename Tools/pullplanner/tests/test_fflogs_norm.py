@@ -70,7 +70,7 @@ def fight(
                 "amount": 90000,
                 "absorbed": 5000,
                 "unmitigatedAmount": 120000,
-                "maxHitPoints": 168000,
+                "targetResources": {"hitPoints": 150000, "maxHitPoints": 168000},
             },
             {
                 "timestamp": 21000,
@@ -108,7 +108,9 @@ def test_normalize_uses_unmitigated_and_falls_back():
     assert targets[1]["taken"] == 120000  # unmitigatedAmount wins
     assert targets[1]["statuses"] == []  # reversal identity
     assert targets[2]["taken"] == 80000  # amount + absorbed fallback
-    assert targets[1]["maxHp"] == 168000
+    assert targets[1]["maxHp"] == 168000  # from targetResources, where the API puts it
+    assert targets[1]["curHp"] == 150000
+    assert targets[2]["maxHp"] == 0  # no resources on the row
 
 
 def test_damage_anchored_to_latest_enemy_cast_state():

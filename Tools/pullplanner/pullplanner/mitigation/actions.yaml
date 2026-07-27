@@ -1,43 +1,127 @@
 # Mitigation action table — hand-maintained DATA, not code truth.
-# mit_phys/mit_mag are fractions (0.10 = 10%) per damage type; most tools are uniform,
-# but Feint/Addle-style tools differ and magic-only tools have mit_phys 0.
+#
+# Values are level-100 (FFXIV 7.x) and were cross-checked against two sources:
+#   - github.com/rmoskwa/ffxiv-timeline-app @ src/data/mit-library (percentages, scopes, groups)
+#   - the game's own Action/ActionTransient/Status sheets (action ids, status ids, recasts)
+# Action ids and status ids additionally match BossMod/ActionQueue/*.cs where declared there.
+#
+# Field notes:
+#   mit_phys/mit_mag  fractions (0.10 = 10%) per damage type. Most tools are uniform; Feint,
+#                     Addle, Dark Mind, Dark Missionary, Heart of Light and Fey Illumination
+#                     differ, and magic-only tools have mit_phys 0.
+#   shield_max_hp_pct fraction of the target's max HP the barrier absorbs (0.25 = 25%).
+#   shield_potency    barrier sized from cure potency instead. The game uses one kind or the
+#                     other, never both, so a row may set at most one of these two. Converted at
+#                     solver._HP_PER_POTENCY, which is gear-dependent and the roughest number in
+#                     the model — treat potency-barrier rows as less trustworthy than the rest.
+#   max_hp_buff_pct   fraction by which the tool raises max HP (0.20 = +20%). Not mitigation in
+#                     game, but exactly equivalent here, since survivability is measured against
+#                     threshold * max_hp: +20% HP is worth 1 - 1/1.2 = 16.7%. profile.py divides
+#                     the buff back out of observed max_hp so it is never counted twice.
+#                     All three default to 0 when the key is absent.
+#   status_id         the status that lands ON THE DAMAGED PARTY MEMBER, because profile.py
+#                     un-mitigates observed damage by matching statuses on the hit target.
+#                     Where the caster and the recipient get different ids (Temperance 1872 vs
+#                     1873, Passage of Arms 1175 vs "Arms Up" 1176) the recipient id is used.
+#                     The debuff tools (Reprisal/Feint/Addle/Dismantle) land on the BOSS, so
+#                     profile.py cannot see them on a target — a known un-mitigation gap.
+#   non_stacking_group  the game forbids these from stacking; the solver takes at most one per
+#                     event. Without it a 2-tank comp double-counts Reprisal.
+#   cooldown          recast at level 100 WITH traits. Troubadour/Tactician/Shield Samba read
+#                     120s in the raw Action sheet; Enhanced Troubadour/Tactician/Shield Samba
+#                     (L88 traits) cut them to 90s.
+#
+# Deliberately absent, and why:
+#   - Invulns (Hallowed Ground, Holmgang, Living Dead, Superbolide): mit 1.0 is out of range and
+#     "survive to a threshold" is the wrong model for them.
+#   - Pre-trait forms superseded at level 100: Sentinel (->Guardian, L92), Vengeance
+#     (->Damnation, L92), Shadow Wall (->Shadowed Vigil, L92), Nebula (->Great Nebula, L92),
+#     Heart of Stone (->Heart of Corundum, L82), Third Eye (->Tengentsu, L82). Public mit tables
+#     list both forms because they support sub-100 levels; this table is level-100 only.
+#   - GCD shields (Adloquium, Succor, Eukrasian Prognosis, Accession...): cast on the global
+#     cooldown as part of the healing plan, not assignable cooldowns the solver can schedule.
+#   - Haima and Panhaima refresh their barrier from 5 stacks; only one stack can apply to a
+#     single hit, so they carry the per-stack potency.
+#
 # Grow this table from your own replays: `uv run pullplanner mitplan --module X --audit`
 # lists observed party mitigation casts that are missing here.
-# Hazard: solver.py derives tank_slots from scope in (self, target), since every current
-# self/target-scope row here is a tank personal cooldown. Adding a non-tank self/target-scope
-# row (e.g. a healer personal) will break that derivation — it needs a real role field first.
 actions:
   # role-shared
-  - {aid: 7535, name: Reprisal, job: ALL_TANKS, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 60, status_id: 1193}
-  - {aid: 7549, name: Feint, job: ALL_MELEE, scope: party, mit_phys: 0.10, mit_mag: 0.05, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1195}
-  - {aid: 7560, name: Addle, job: ALL_CASTERS, scope: party, mit_phys: 0.05, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1203}
-  - {aid: 7531, name: Rampart, job: ALL_TANKS, scope: self, mit_phys: 0.20, mit_mag: 0.20, shield_potency: 0, duration: 20, cooldown: 90, status_id: 1191}
-  # tank party mits
-  - {aid: 3540, name: DivineVeil, job: PLD, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 400, duration: 30, cooldown: 90, status_id: 727}
-  - {aid: 7385, name: PassageOfArms, job: PLD, scope: party, mit_phys: 0.15, mit_mag: 0.15, shield_potency: 0, duration: 18, cooldown: 120, status_id: 1176}
-  - {aid: 7388, name: ShakeItOff, job: WAR, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 500, duration: 30, cooldown: 90, status_id: 1457}
-  - {aid: 16471, name: DarkMissionary, job: DRK, scope: party, mit_phys: 0.05, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1894}
-  - {aid: 16160, name: HeartOfLight, job: GNB, scope: party, mit_phys: 0.05, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1839}
-  # healer party mits
-  - {aid: 16536, name: Temperance, job: WHM, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 20, cooldown: 120, status_id: 1872}
-  - {aid: 188, name: SacredSoil, job: SCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 299}
-  - {aid: 24298, name: Kerachole, job: SGE, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 100, duration: 15, cooldown: 30, status_id: 2618}
-  - {aid: 24311, name: Holos, job: SGE, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 300, duration: 20, cooldown: 120, status_id: 3003}
-  - {aid: 24305, name: Panhaima, job: SGE, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 200, duration: 15, cooldown: 120, status_id: 2613}
-  - {aid: 16538, name: FeyIllumination, job: SCH, scope: party, mit_phys: 0.0, mit_mag: 0.05, shield_potency: 0, duration: 20, cooldown: 120, status_id: 317}
-  - {aid: 25868, name: Expedient, job: SCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 20, cooldown: 120, status_id: 2712}
-  # ranged party mits
-  - {aid: 16889, name: Tactician, job: MCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1951}
-  - {aid: 8892, name: Troubadour, job: BRD, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1934}
-  - {aid: 16012, name: ShieldSamba, job: DNC, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 15, cooldown: 90, status_id: 1826}
-  - {aid: 25857, name: MagickBarrier, job: RDM, scope: party, mit_phys: 0.0, mit_mag: 0.10, shield_potency: 0, duration: 10, cooldown: 120, status_id: 2707}
-  - {aid: 2887, name: Dismantle, job: MCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 10, cooldown: 120, status_id: 860}
-  # tank personals (self/target scope; solver derives tank_slots from these — tanks only!)
-  # Intervention mit is the 10% base; Oblation cooldown is per-charge (2 charges).
-  # Deliberately absent: TheBlackestNight (shield is 25% max HP, not expressible as potency),
-  # HallowedGround/invulns (mit 1.0 out of range), Bulwark (block-only).
-  - {aid: 7382, name: Intervention, job: PLD, scope: target, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 8, cooldown: 10, status_id: 1174}
-  - {aid: 36920, name: Guardian, job: PLD, scope: self, mit_phys: 0.40, mit_mag: 0.40, shield_potency: 0, duration: 15, cooldown: 120, status_id: 3829}
-  - {aid: 3634, name: DarkMind, job: DRK, scope: self, mit_phys: 0.10, mit_mag: 0.20, shield_potency: 0, duration: 10, cooldown: 60, status_id: 746}
-  - {aid: 25754, name: Oblation, job: DRK, scope: target, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 0, duration: 10, cooldown: 60, status_id: 2682}
-  - {aid: 36927, name: ShadowedVigil, job: DRK, scope: self, mit_phys: 0.40, mit_mag: 0.40, shield_potency: 0, duration: 15, cooldown: 120, status_id: 3835}
+  - {aid: 7535, name: Reprisal, job: ALL_TANKS, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 15, cooldown: 60, status_id: 1193, non_stacking_group: reprisal}
+  - {aid: 7549, name: Feint, job: ALL_MELEE, scope: party, mit_phys: 0.10, mit_mag: 0.05, duration: 15, cooldown: 90, status_id: 1195, non_stacking_group: feint}
+  - {aid: 7560, name: Addle, job: ALL_CASTERS, scope: party, mit_phys: 0.05, mit_mag: 0.10, duration: 15, cooldown: 90, status_id: 1203, non_stacking_group: addle}
+  - {aid: 7531, name: Rampart, job: ALL_TANKS, scope: self, mit_phys: 0.20, mit_mag: 0.20, duration: 20, cooldown: 90, status_id: 1191}
+  # PLD
+  - {aid: 3540, name: DivineVeil, job: PLD, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.10, duration: 30, cooldown: 90, status_id: 727}
+  # Passage of Arms is directional (cone behind the PLD) and breaks on movement; 18s is the
+  # nominal duration, the solver does not model the hold.
+  - {aid: 7385, name: PassageOfArms, job: PLD, scope: party, mit_phys: 0.15, mit_mag: 0.15, duration: 18, cooldown: 120, status_id: 1176}
+  - {aid: 25746, name: HolySheltron, job: PLD, scope: self, mit_phys: 0.15, mit_mag: 0.15, duration: 8, cooldown: 5, status_id: 2674}
+  - {aid: 7382, name: Intervention, job: PLD, scope: target, mit_phys: 0.10, mit_mag: 0.10, duration: 8, cooldown: 10, status_id: 1174}
+  - {aid: 36920, name: Guardian, job: PLD, scope: self, mit_phys: 0.40, mit_mag: 0.40, shield_potency: 1000, duration: 15, cooldown: 120, status_id: 3829}
+  # Bulwark is 100% block rate, and the game data carries no percentage. Both public mit tables
+  # model it as a flat 20%; block only ever applies to physical damage, so it is 20% phys / 0 mag
+  # here rather than their uniform 20%. Unblockable physical hits still overstate it slightly.
+  - {aid: 22, name: Bulwark, job: PLD, scope: self, mit_phys: 0.20, mit_mag: 0.0, duration: 10, cooldown: 90, status_id: 77}
+  # WAR — Shake It Off is 15% +2pp per effect it dispels; the floor is used.
+  - {aid: 7388, name: ShakeItOff, job: WAR, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.15, duration: 30, cooldown: 90, status_id: 1457}
+  - {aid: 36923, name: Damnation, job: WAR, scope: self, mit_phys: 0.40, mit_mag: 0.40, duration: 15, cooldown: 120, status_id: 3832}
+  - {aid: 25751, name: Bloodwhetting, job: WAR, scope: self, mit_phys: 0.10, mit_mag: 0.10, duration: 8, cooldown: 25, status_id: 2678}
+  # Nascent Flash shares Bloodwhetting's recast in game; that link is not modeled.
+  - {aid: 16464, name: NascentFlash, job: WAR, scope: target, mit_phys: 0.10, mit_mag: 0.10, duration: 8, cooldown: 25, status_id: 2062}
+  - {aid: 40, name: ThrillOfBattle, job: WAR, scope: self, mit_phys: 0.0, mit_mag: 0.0, max_hp_buff_pct: 0.20, duration: 10, cooldown: 90, status_id: 87}
+  # DRK
+  - {aid: 16471, name: DarkMissionary, job: DRK, scope: party, mit_phys: 0.05, mit_mag: 0.10, duration: 15, cooldown: 90, status_id: 1894}
+  - {aid: 3634, name: DarkMind, job: DRK, scope: self, mit_phys: 0.10, mit_mag: 0.20, duration: 10, cooldown: 60, status_id: 746}
+  # Oblation cooldown is per-charge (2 charges); the solver models one charge.
+  - {aid: 25754, name: Oblation, job: DRK, scope: target, mit_phys: 0.10, mit_mag: 0.10, duration: 10, cooldown: 60, status_id: 2682}
+  - {aid: 36927, name: ShadowedVigil, job: DRK, scope: self, mit_phys: 0.40, mit_mag: 0.40, duration: 15, cooldown: 120, status_id: 3835}
+  - {aid: 7393, name: TheBlackestNight, job: DRK, scope: target, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.25, duration: 7, cooldown: 15, status_id: 1178}
+  # GNB
+  - {aid: 16160, name: HeartOfLight, job: GNB, scope: party, mit_phys: 0.05, mit_mag: 0.10, duration: 15, cooldown: 90, status_id: 1839}
+  - {aid: 16140, name: Camouflage, job: GNB, scope: self, mit_phys: 0.10, mit_mag: 0.10, duration: 20, cooldown: 90, status_id: 1832}
+  - {aid: 36935, name: GreatNebula, job: GNB, scope: self, mit_phys: 0.40, mit_mag: 0.40, max_hp_buff_pct: 0.20, duration: 15, cooldown: 120, status_id: 3838}
+  - {aid: 25758, name: HeartOfCorundum, job: GNB, scope: target, mit_phys: 0.15, mit_mag: 0.15, duration: 8, cooldown: 25, status_id: 2683}
+  # WHM
+  - {aid: 16536, name: Temperance, job: WHM, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 20, cooldown: 120, status_id: 1873}
+  - {aid: 7433, name: PlenaryIndulgence, job: WHM, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 10, cooldown: 60, status_id: 1219}
+  - {aid: 25861, name: Aquaveil, job: WHM, scope: target, mit_phys: 0.15, mit_mag: 0.15, duration: 8, cooldown: 60, status_id: 2708}
+  # Divine Benison cooldown is per-charge (2 charges).
+  - {aid: 7432, name: DivineBenison, job: WHM, scope: target, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 500, duration: 15, cooldown: 30, status_id: 1218}
+  # Divine Caress needs Divine Grace (Temperance); 120s is Temperance's recast, not its own 1s.
+  - {aid: 37011, name: DivineCaress, job: WHM, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 400, duration: 10, cooldown: 120, status_id: 3903}
+  # SCH
+  - {aid: 188, name: SacredSoil, job: SCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 15, cooldown: 30, status_id: 299}
+  - {aid: 16538, name: FeyIllumination, job: SCH, scope: party, mit_phys: 0.0, mit_mag: 0.05, duration: 20, cooldown: 120, status_id: 317}
+  # Expedient grants two statuses: Expedience (2712, movement) and Desperate Measures (2711,
+  # the mitigation). 2711 is the one to match.
+  - {aid: 25868, name: Expedient, job: SCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 20, cooldown: 120, status_id: 2711}
+  - {aid: 25867, name: Protraction, job: SCH, scope: target, mit_phys: 0.0, mit_mag: 0.0, max_hp_buff_pct: 0.10, duration: 10, cooldown: 60, status_id: 2710}
+  # AST
+  - {aid: 3613, name: CollectiveUnconscious, job: AST, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 10, cooldown: 60, status_id: 849}
+  - {aid: 25873, name: Exaltation, job: AST, scope: target, mit_phys: 0.10, mit_mag: 0.10, duration: 8, cooldown: 60, status_id: 2717}
+  # Sun Sign needs Suntouched (Neutral Sect); 120s is Neutral Sect's recast, not Sun Sign's 1s.
+  - {aid: 37031, name: SunSign, job: AST, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 15, cooldown: 120, status_id: 3896}
+  # SGE
+  - {aid: 24298, name: Kerachole, job: SGE, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 15, cooldown: 30, status_id: 2618, non_stacking_group: chole}
+  # Holos' barrier equals the HP it restores (300 potency); the 10% mit runs 20s, barrier 30s.
+  - {aid: 24310, name: Holos, job: SGE, scope: party, mit_phys: 0.10, mit_mag: 0.10, shield_potency: 300, duration: 20, cooldown: 120, status_id: 3003}
+  - {aid: 24311, name: Panhaima, job: SGE, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 200, duration: 15, cooldown: 120, status_id: 2613}
+  - {aid: 24305, name: Haima, job: SGE, scope: target, mit_phys: 0.0, mit_mag: 0.0, shield_potency: 300, duration: 15, cooldown: 120, status_id: 2612}
+  - {aid: 24303, name: Taurochole, job: SGE, scope: target, mit_phys: 0.10, mit_mag: 0.10, duration: 15, cooldown: 45, status_id: 2619, non_stacking_group: chole}
+  # physical ranged party mits — mutually exclusive, 15% since 7.0, 90s recast with L88 traits
+  - {aid: 16889, name: Tactician, job: MCH, scope: party, mit_phys: 0.15, mit_mag: 0.15, duration: 15, cooldown: 90, status_id: 1951, non_stacking_group: phys_range_mit}
+  - {aid: 7405, name: Troubadour, job: BRD, scope: party, mit_phys: 0.15, mit_mag: 0.15, duration: 15, cooldown: 90, status_id: 1934, non_stacking_group: phys_range_mit}
+  - {aid: 16012, name: ShieldSamba, job: DNC, scope: party, mit_phys: 0.15, mit_mag: 0.15, duration: 15, cooldown: 90, status_id: 1826, non_stacking_group: phys_range_mit}
+  - {aid: 2887, name: Dismantle, job: MCH, scope: party, mit_phys: 0.10, mit_mag: 0.10, duration: 10, cooldown: 120, status_id: 860}
+  - {aid: 25857, name: MagickBarrier, job: RDM, scope: party, mit_phys: 0.0, mit_mag: 0.10, duration: 10, cooldown: 120, status_id: 2707}
+  - {aid: 34686, name: TemperaGrassa, job: PCT, scope: party, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.10, duration: 10, cooldown: 120, status_id: 3687}
+  # DPS personals (self scope — they only help when the owner is the one being hit)
+  - {aid: 7394, name: RiddleOfEarth, job: MNK, scope: self, mit_phys: 0.20, mit_mag: 0.20, duration: 10, cooldown: 120, status_id: 1179}
+  - {aid: 36962, name: Tengentsu, job: SAM, scope: self, mit_phys: 0.10, mit_mag: 0.10, duration: 4, cooldown: 15, status_id: 3853}
+  - {aid: 2241, name: ShadeShift, job: NIN, scope: self, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.20, duration: 20, cooldown: 120, status_id: 488}
+  - {aid: 24404, name: ArcaneCrest, job: RPR, scope: self, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.10, duration: 5, cooldown: 30, status_id: 2596}
+  - {aid: 157, name: Manaward, job: BLM, scope: self, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.30, duration: 20, cooldown: 120, status_id: 168}
+  # Radiant Aegis cooldown is per-charge (2 charges).
+  - {aid: 25799, name: RadiantAegis, job: SMN, scope: self, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.20, duration: 30, cooldown: 60, status_id: 2702}
+  - {aid: 34685, name: TemperaCoat, job: PCT, scope: self, mit_phys: 0.0, mit_mag: 0.0, shield_max_hp_pct: 0.20, duration: 10, cooldown: 120, status_id: 3686}

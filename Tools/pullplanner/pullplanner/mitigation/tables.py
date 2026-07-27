@@ -16,11 +16,14 @@ _REQUIRED_KEYS = frozenset(
         "scope",
         "mit_phys",
         "mit_mag",
-        "shield_potency",
         "duration",
         "cooldown",
         "status_id",
     }
+)
+# Effects most rows do not have; absent means zero, which keeps the common row short.
+_OPTIONAL_KEYS = frozenset(
+    {"shield_max_hp_pct", "shield_potency", "max_hp_buff_pct", "non_stacking_group"}
 )
 _SCOPES = frozenset({"party", "self", "target"})
 
@@ -37,10 +40,23 @@ class MitAction:
     scope: str
     mit_phys: float
     mit_mag: float
-    shield_potency: int
     duration: float
     cooldown: float
     status_id: int
+    # Barrier as a fraction of the target's max HP (The Blackest Night, Manaward, Shake It Off).
+    shield_max_hp_pct: float = 0.0
+    # Barrier derived from cure potency instead (Divine Benison, Haima, Guardian). A genuinely
+    # different game mechanic from the above, not an alternate spelling of it — a few tools have
+    # neither, and none have both.
+    shield_potency: int = 0
+    # Fraction by which the tool raises max HP (Thrill of Battle, Protraction, Great Nebula).
+    # Not mitigation in game, but exactly equivalent here because survivability is measured
+    # against threshold * max_hp; see solver._pair_bp and profile._base_max_hp.
+    max_hp_buff_pct: float = 0.0
+    # Tools the game forbids from stacking with each other (Reprisal from two tanks,
+    # Troubadour/Tactician/Shield Samba, Kerachole/Taurochole). The solver picks at most
+    # one member of a group per event; None means the tool stacks with everything.
+    non_stacking_group: str | None = None
 
     def mit_for(self, dmg_type: str) -> float:
         """Mitigation fraction against a damage type; unknown/mixed ('special') takes the
@@ -81,6 +97,10 @@ def load_tables(path: Path | None = None) -> MitTables:
         missing = _REQUIRED_KEYS - row.keys()
         if missing:
             raise TableValidationError(f"{src.name}: entry '{label}' missing {sorted(missing)}")
+        unknown = row.keys() - _REQUIRED_KEYS - _OPTIONAL_KEYS
+        if unknown:
+            raise TableValidationError(f"{src.name}: entry '{label}' has unknown {sorted(unknown)}")
+        group = row.get("non_stacking_group")
         action = MitAction(
             aid=int(row["aid"]),
             name=str(row["name"]),
@@ -88,23 +108,44 @@ def load_tables(path: Path | None = None) -> MitTables:
             scope=str(row["scope"]),
             mit_phys=float(row["mit_phys"]),
             mit_mag=float(row["mit_mag"]),
-            shield_potency=int(row["shield_potency"]),
             duration=float(row["duration"]),
             cooldown=float(row["cooldown"]),
             status_id=int(row["status_id"]),
+            shield_max_hp_pct=float(row.get("shield_max_hp_pct", 0.0)),
+            shield_potency=int(row.get("shield_potency", 0)),
+            max_hp_buff_pct=float(row.get("max_hp_buff_pct", 0.0)),
+            non_stacking_group=None if group is None else str(group),
         )
         if action.scope not in _SCOPES:
             raise TableValidationError(f"{src.name}: '{label}' has invalid scope '{action.scope}'")
-        for field_name, mit in (("mit_phys", action.mit_phys), ("mit_mag", action.mit_mag)):
-            if not 0.0 <= mit < 1.0:
+        ranged = (
+            ("mit_phys", action.mit_phys),
+            ("mit_mag", action.mit_mag),
+            ("shield_max_hp_pct", action.shield_max_hp_pct),
+            ("max_hp_buff_pct", action.max_hp_buff_pct),
+        )
+        for field_name, value in ranged:
+            if not 0.0 <= value < 1.0:
                 raise TableValidationError(
-                    f"{src.name}: '{label}' {field_name} out of range: {mit}"
+                    f"{src.name}: '{label}' {field_name} out of range: {value}"
                 )
         if action.cooldown <= 0 or action.duration <= 0:
             raise TableValidationError(f"{src.name}: '{label}' needs positive duration/cooldown")
         if action.shield_potency < 0:
             raise TableValidationError(f"{src.name}: '{label}' negative shield_potency")
-        if action.mit_phys == 0.0 and action.mit_mag == 0.0 and action.shield_potency == 0:
+        if action.shield_max_hp_pct > 0.0 and action.shield_potency > 0:
+            raise TableValidationError(
+                f"{src.name}: '{label}' declares both barrier kinds; pick the one the game uses"
+            )
+        if not any(
+            (
+                action.mit_phys,
+                action.mit_mag,
+                action.shield_max_hp_pct,
+                action.shield_potency,
+                action.max_hp_buff_pct,
+            )
+        ):
             raise TableValidationError(f"{src.name}: '{label}' mitigates nothing")
         actions.append(action)
 

@@ -315,3 +315,47 @@ def test_state_enter_none_when_absent_from_timeline():
     events = build_profile([pull], load_tables())
     ev = next(e for e in events if e.aid == 40008)
     assert ev.state_enter is None
+
+
+def test_target_jobs_records_who_the_mechanic_lands_on():
+    """A buster hitting only slot 0 must not advertise slot 1's job to the solver."""
+    pull = comp_with_eight(synthetic_pull([event(30.0, 33, 40021, [target(100, 150000, [])])]))
+    ev = next(e for e in build_profile([pull], load_tables()) if e.aid == 40021)
+    assert ev.kind == "tankbuster"
+    assert ev.target_jobs == frozenset({"WAR"})
+
+
+def test_target_jobs_needs_a_majority_of_pulls():
+    """Jobs seen in a minority of pulls are dropped; a consistent one survives."""
+    # slot 0 (WAR) eats it in all three pulls; slot 2 (SCH) is clipped in only one
+    both = [target(100, 150000, []), target(102, 150000, [])]
+    only_tank = [target(100, 150000, [])]
+    pulls = [
+        comp_with_eight(synthetic_pull([event(30.0, 33, 40022, targets)]))
+        for targets in (only_tank, only_tank, both)
+    ]
+    ev = next(e for e in build_profile(pulls, load_tables()) if e.aid == 40022)
+    assert ev.target_jobs == frozenset({"WAR"})
+
+    # when the same job is hit in half the pulls or more it is kept
+    pulls = [
+        comp_with_eight(synthetic_pull([event(30.0, 33, 40023, targets)]))
+        for targets in (only_tank, both)
+    ]
+    ev = next(e for e in build_profile(pulls, load_tables()) if e.aid == 40023)
+    assert ev.target_jobs == frozenset({"WAR", "SCH"})
+
+
+def test_max_hp_buff_divided_out_of_observed_max_hp():
+    """Thrill of Battle (+20%) inflates the maxHp the replay records. The solver credits it as
+    mitigation when it plans it, so the profile's baseline must be the unbuffed value."""
+    thrill = [{"id": 87, "sourceId": 100, "extra": 0}]
+    plain = comp_with_eight(synthetic_pull([event(30.0, 33, 40031, [target(100, 90000, [])])]))
+    buffed = comp_with_eight(
+        synthetic_pull([event(30.0, 33, 40032, [target(100, 90000, thrill, role_hp=201600)])])
+    )
+    base = next(e for e in build_profile([plain], load_tables()) if e.aid == 40031)
+    under_thrill = next(e for e in build_profile([buffed], load_tables()) if e.aid == 40032)
+    # 168000 * 1.2 = 201600 observed, normalised back to the same 168000 baseline
+    assert base.max_hp == 168000
+    assert abs(under_thrill.max_hp - 168000) < 1.0

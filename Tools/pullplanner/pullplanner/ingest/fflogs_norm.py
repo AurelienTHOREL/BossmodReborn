@@ -270,7 +270,10 @@ def normalize_fight(
             continue
         t = (row["timestamp"] - start) / 1000.0
         sid = _anchored_state_at(anchored, row["timestamp"])
-        max_hp = row.get("maxHitPoints", 0) or 0
+        # includeResources puts the victim's HP under targetResources, never at the row's top level
+        resources = row.get("targetResources") or {}
+        max_hp = resources.get("maxHitPoints", 0) or 0
+        cur_hp = resources.get("hitPoints", max_hp) or max_hp
         state_events.setdefault(sid, []).append(t)
         damage_events.append(
             {
@@ -290,7 +293,7 @@ def normalize_fight(
                         "heading": 0.0,
                         "taken": int(taken),
                         "absorbed": 0,
-                        "curHp": int(max_hp),
+                        "curHp": int(cur_hp),
                         "maxHp": int(max_hp),
                         "shield": 0,
                         "statuses": [],

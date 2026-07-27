@@ -884,6 +884,169 @@ public class GenericBaitProximity(BossModule module, bool alwaysDrawOtherBaits =
         }
     }
 
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        if (!EnableHints)
+        {
+            return;
+        }
+
+        var baits = CollectionsMarshal.AsSpan(ActiveBaits);
+        var len = baits.Length;
+        for (var i = 0; i < len; ++i)
+        {
+            ref var bait = ref baits[i];
+            if (bait.IsStack)
+            {
+                continue; // handled in AddStackHints, which pulls players into the shared AOE instead of away from it
+            }
+
+            var targets = GetTargets(bait);
+            var tarLen = targets.Length;
+            var isBaiting = false;
+            for (var j = 0; j < tarLen; ++j)
+            {
+                if (targets[j] == actor)
+                {
+                    isBaiting = true;
+                    break;
+                }
+            }
+
+            if (isBaiting)
+            {
+                AddBaiterHints(actor, ref bait, hints);
+                if (bait.DamageType != AIHints.PredictedDamageType.None)
+                {
+                    BitMask mask = default;
+                    mask.Set(slot);
+                    hints.AddPredictedDamage(mask, bait.Activation, bait.DamageType);
+                }
+            }
+            else
+            {
+                // avoid AOEs baited toward other players
+                for (var j = 0; j < tarLen; ++j)
+                {
+                    var target = targets[j];
+                    hints.AddForbiddenZone(bait.Shape, BaitOrigin(ref bait, target), BaitRotation(ref bait, target), bait.Activation);
+                }
+            }
+        }
+
+        AddStackHints(slot, actor, hints);
+    }
+
+    // when the player is baiting, steer them so the AOE doesn't clip other players
+    private void AddBaiterHints(Actor actor, ref Bait bait, AIHints hints)
+    {
+        var emitter = bait.Position + bait.Offset;
+        var raid = Raid.WithoutSlot();
+        var len = raid.Length;
+        for (var i = 0; i < len; ++i)
+        {
+            var a = raid[i];
+            if (a == actor)
+            {
+                continue;
+            }
+            switch (bait.Shape)
+            {
+                case AOEShapeDonut:
+                case AOEShapeCircle:
+                    hints.AddForbiddenZone(bait.Shape, a.Position, default, bait.Activation);
+                    break;
+                case AOEShapeCone cone:
+                    hints.AddForbiddenZone(new SDCone(emitter, 100f, Angle.FromDirection(a.Position - emitter), cone.HalfAngle), bait.Activation);
+                    break;
+                case AOEShapeRect rect:
+                    hints.AddForbiddenZone(new SDCone(emitter, 100f, Angle.FromDirection(a.Position - emitter), Angle.Asin(rect.HalfWidth / (a.Position - emitter).Length())), bait.Activation);
+                    break;
+            }
+        }
+    }
+
+    // steers players into shared stack AOEs (ported from GenericStackSpread, but works for any shape via InvertedDistance so cone-shaped stacks are handled too)
+    private void AddStackHints(int slot, Actor actor, AIHints hints)
+    {
+        var baits = CollectionsMarshal.AsSpan(ActiveBaits);
+        var len = baits.Length;
+
+        var actorAnchors = false; // an anchor is the bait target the stack forms on; it stays put and lets others converge
+        for (var i = 0; i < len && !actorAnchors; ++i)
+        {
+            ref var bait = ref baits[i];
+            if (bait.IsStack)
+            {
+                actorAnchors = IsBaitTarget(ref bait, actor);
+            }
+        }
+
+        var raid = Raid.WithoutSlot();
+        var raidLen = raid.Length;
+        List<ShapeDistance> goInto = [];
+        var goIntoActivation = DateTime.MaxValue;
+
+        for (var i = 0; i < len; ++i)
+        {
+            ref var bait = ref baits[i];
+            if (!bait.IsStack)
+            {
+                continue;
+            }
+
+            var targets = GetTargets(bait);
+            var tarLen = targets.Length;
+            var forbidden = bait.ForbiddenPlayers[slot];
+            var max = bait.MaxStack;
+            for (var j = 0; j < tarLen; ++j)
+            {
+                var anchor = targets[j];
+                if (anchor == actor)
+                {
+                    continue; // actor anchors this stack: stay put so others can converge
+                }
+
+                var origin = BaitOrigin(ref bait, anchor);
+                var rot = BaitRotation(ref bait, anchor);
+                var act = bait.Activation;
+
+                var actorInside = bait.Shape.Check(actor.Position, origin, rot);
+                var numInside = 0;
+                for (var k = 0; k < raidLen; ++k)
+                {
+                    if (bait.Shape.Check(raid[k].Position, origin, rot))
+                    {
+                        ++numInside;
+                    }
+                }
+
+                if (!actorAnchors && !forbidden && (!actorInside && numInside < max || actorInside && numInside <= max))
+                {
+                    goInto.Add(bait.Shape.InvertedDistance(origin, rot));
+                    if (act < goIntoActivation)
+                    {
+                        goIntoActivation = act;
+                    }
+                }
+                else
+                {
+                    hints.AddForbiddenZone(bait.Shape, origin, rot, act); // stack is full, player is forbidden, or player anchors another stack
+                }
+            }
+        }
+
+        var count = goInto.Count;
+        if (count == 1)
+        {
+            hints.AddForbiddenZone(goInto[0], goIntoActivation);
+        }
+        else if (count > 1)
+        {
+            hints.AddForbiddenZone(new SDIntersection([.. goInto]), goIntoActivation); // forbidden only when outside every stack, so the player is pulled into the nearest one
+        }
+    }
+
     public override void DrawArenaBackground(int pcSlot, Actor pc)
     {
         if (OnlyShowOutlines || IgnoreOtherBaits)

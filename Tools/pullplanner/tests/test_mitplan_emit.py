@@ -28,7 +28,7 @@ def make_result(feasible: bool = True, state_enter: float | None = 10.0) -> Solv
         scope="party",
         mit_phys=0.10,
         mit_mag=0.10,
-        shield_potency=0,
+        shield_max_hp_pct=0.0,
         duration=15,
         cooldown=60,
         status_id=1193,
