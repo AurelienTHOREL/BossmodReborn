@@ -106,7 +106,7 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
                 return;
             }
 
-            if (dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Kroxy_Rinon_Melee_Flex)
+            if (dmuConfig.P2Forsaken is DMUConfig.P2ForsakenStrategy.Kroxy_Rinon_Melee_Flex or DMUConfig.P2ForsakenStrategy.B_Static)
             {
                 if (lastKnownTowerMidPoint != null)
                 {

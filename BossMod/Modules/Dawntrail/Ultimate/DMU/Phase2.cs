@@ -88,6 +88,9 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
         public TowerRole role = TowerRole.Unknown;
     }
 
+    // Reused across Update() calls; only ever read back through the count AssignByPriority fills.
+    private readonly PartyRolesConfig.Assignment[] takerBuffer = new PartyRolesConfig.Assignment[8];
+
     public readonly PairInfo[] pairs = [
         new(PartyRolesConfig.Assignment.MT, PartyRolesConfig.Assignment.H1, true),
         new(PartyRolesConfig.Assignment.OT, PartyRolesConfig.Assignment.H2, true),
@@ -426,6 +429,45 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
                         }
                     }
                 }
+            }
+        }
+
+        if (dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.B_Static)
+        {
+            AssignByPriority(slots);
+        }
+    }
+
+    // Priority order is PartyRolesConfig.Assignment's own: MT, OT, H1, H2, M1, M2, R1, R2. The two
+    // highest-priority takers soak SW and the rest SE, with no shape branching at all. Unlike the
+    // other strategies this doesn't keep a pair together, so both towers can fall to one role —
+    // two healers on SW is a normal outcome here, not a misassignment.
+    private void AssignByPriority(int[] slots)
+    {
+        var count = 0;
+        foreach (var pair in pairs)
+        {
+            if (pair.role != TowerRole.Taker)
+            {
+                continue;
+            }
+
+            takerBuffer[count++] = pair.player1Assignment;
+            takerBuffer[count++] = pair.player2Assignment;
+        }
+
+        Array.Sort(takerBuffer, 0, count);
+
+        for (var i = 0; i < count; ++i)
+        {
+            var slot = slots[(int)takerBuffer[i]];
+            if (i < 2)
+            {
+                swSoakers.Set(slot);
+            }
+            else
+            {
+                seSoakers.Set(slot);
             }
         }
     }

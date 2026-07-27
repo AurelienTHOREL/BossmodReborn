@@ -42,6 +42,9 @@ public sealed class DMUConfig : ConfigNode
 
         [PropertyDisplay("NA Kroxy-Rinon (341 Melee Flex)")]
         Kroxy_Rinon_Melee_Flex,
+
+        [PropertyDisplay("B static (role priority MT>OT>H1>H2>M1>M2>R1>R2, top two soak SW)")]
+        B_Static,
     }
 
     [PropertyDisplay("P2 Forsaken strategy")]
