@@ -193,7 +193,8 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
             }
 
             if (pair.role == TowerRole.Taker && (dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_Markerless ||
-                                                 dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_DN_ZENITH_Markers))
+                                                 dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.Meow_DN_ZENITH_Markers ||
+                                                 dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.B_Strat_V2))
             {
                 // First set of towers (tower set odd)
                 if (currentTowerSet % 2 != 0)
@@ -398,6 +399,10 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
                 // Second set of towers (tower set even)
                 if (currentTowerSet % 2 == 0)
                 {
+                    // B_Strat_V2 keeps meow's even-set split but swaps who takes which side when a
+                    // pair shares a shape: tank over healer, melee over ranged.
+                    var v2 = dmuConfig.P2Forsaken == DMUConfig.P2ForsakenStrategy.B_Strat_V2;
+
                     if (pair.isSupport)
                     {
                         // They have different shapes - both go to the same tower which is west tower
@@ -405,6 +410,11 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
                         {
                             swSoakers.Set(slotPlayer1);
                             swSoakers.Set(slotPlayer2);
+                        }
+                        else if (v2)
+                        { // tank goes to SW tower, healer goes to SE tower - player1 is tank, player2 is healer
+                            swSoakers.Set(slotPlayer1);
+                            seSoakers.Set(slotPlayer2);
                         }
                         else
                         { // healer goes to SW tower, tank goes to SE tower - player2 is healer, player1 is tank
@@ -420,6 +430,12 @@ sealed class ForsakenShapes(BossModule module) : BossComponent(module)
                             // They have different shapes - both go to the same tower which is east tower
                             seSoakers.Set(slotPlayer1);
                             seSoakers.Set(slotPlayer2);
+                        }
+                        else if (v2)
+                        {
+                            // melee goes to SE tower, range goes to SW tower - player1 is melee, player2 is range
+                            seSoakers.Set(slotPlayer1);
+                            swSoakers.Set(slotPlayer2);
                         }
                         else
                         {

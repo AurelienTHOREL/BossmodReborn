@@ -45,6 +45,9 @@ public sealed class DMUConfig : ConfigNode
 
         [PropertyDisplay("B static (role priority MT>OT>H1>H2>M1>M2>R1>R2, top two soak SW)")]
         B_Static,
+
+        [PropertyDisplay("B strat v2 (EU meow markerless; even-set tiebreak swapped, north cleave bait at max melee)")]
+        B_Strat_V2,
     }
 
     [PropertyDisplay("P2 Forsaken strategy")]

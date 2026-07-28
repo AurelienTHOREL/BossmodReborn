@@ -94,7 +94,8 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
         // Final set displays safe spots differently compared to every other tower set
         if (shapes.currentTowerSet == 9)
         {
-            if (dmuConfig.P2Forsaken is DMUConfig.P2ForsakenStrategy.Meow_Markerless or DMUConfig.P2ForsakenStrategy.Meow_DN_ZENITH_Markers)
+            if (dmuConfig.P2Forsaken is DMUConfig.P2ForsakenStrategy.Meow_Markerless or DMUConfig.P2ForsakenStrategy.Meow_DN_ZENITH_Markers
+                or DMUConfig.P2ForsakenStrategy.B_Strat_V2)
             {
                 var waymark = WorldState.Waymarks.GetFieldMark((int)Waymark.A);
                 if (waymark == null)
@@ -110,7 +111,7 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
             {
                 if (lastKnownTowerMidPoint != null)
                 {
-                    BaitSafeSpot(lastKnownTowerMidPoint.Value);
+                    BaitSafeSpot(lastKnownTowerMidPoint.Value, pc);
                 }
             }
 
@@ -131,10 +132,10 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
             return;
         }
 
-        BaitSafeSpot(midpoint);
+        BaitSafeSpot(midpoint, pc);
     }
 
-    private void BaitSafeSpot(WPos midPoint)
+    private void BaitSafeSpot(WPos midPoint, Actor pc)
     {
         var newSouth = (midPoint - Arena.Center).Normalized();
         if (currentBait == BaitType.Close)
@@ -143,7 +144,21 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
         }
         else if (currentBait == BaitType.Far)
         {
-            Arena.AddCircle(midPoint - newSouth * 13.0f, 1.0f, Colors.Safe, 2.0f);
+            Arena.AddCircle(FarBaitSpot(midPoint, newSouth, pc), 1.0f, Colors.Safe, 2.0f);
         }
+    }
+
+    // The far bait sits north of the towers. B_Strat_V2 anchors it at max melee from the boss on
+    // that same bearing instead of a flat 13y back from the tower midpoint, which lands ~5y short
+    // of the boss and drops the baiter out of uptime.
+    private WPos FarBaitSpot(WPos midPoint, WDir newSouth, Actor pc)
+    {
+        var boss = (Module as DMU)?.BossP2();
+        if (dmuConfig.P2Forsaken != DMUConfig.P2ForsakenStrategy.B_Strat_V2 || boss == null)
+        {
+            return midPoint - newSouth * 13.0f;
+        }
+
+        return boss.Position - newSouth * (boss.HitboxRadius + pc.HitboxRadius + 2.75f);
     }
 }
