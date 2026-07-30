@@ -32,6 +32,7 @@ public sealed class RotationModuleManager : IDisposable
     public int PlayerSlot; // TODO: reconsider, we rely on too many things in clientstate...
     public readonly AIHints Hints;
     public PlanExecution? Planner;
+    public bool PlannerPlanActive => Planner?.Plan != null;
 
     // raised whenever the active plan (and therefore the set of upcoming planned actions) changes; used by external IPC users (RSR) to know when to re-poll
     public event Action? PlannedActionsChanged;
