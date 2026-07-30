@@ -46,6 +46,19 @@ public sealed class RelSimplifiedComplexPolygon(List<RelPolygonWithHoles> parts)
         return RayIndex().Contains(p);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] // useful for knockbacks that have the player as origin to block all angles that intersect the polygon (doesn't matter if outside or inside polygon)
+    public void AddForbiddenDirections(Actor actor, WPos center, AIHints hints, DateTime activation, float forbiddenDist, float safetyMargin = 1f)
+    {
+        var idx = _rayIndex;
+        if (idx == null)
+        {
+            var built = PolygonBoundaryIndex2D.Build(this);
+            var original = Interlocked.CompareExchange(ref _rayIndex, built, null);
+            idx = original ?? built;
+        }
+        idx.AddForbiddenDirections(actor, center, this, hints, activation, forbiddenDist + safetyMargin);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float Raycast(in WDir originOffset, in WDir dir)
     {
@@ -100,11 +113,10 @@ public sealed class RelSimplifiedComplexPolygon(List<RelPolygonWithHoles> parts)
         {
             var part = Parts[i];
             allPaths.Add(ToPath64(part.Exterior));
-            var holes = part.Holes;
-            var len = holes.Length;
-            for (var j = 0; j < len; ++j)
+            var countH = part.HoleStarts.Count;
+            for (var j = 0; j < countH; ++j)
             {
-                allPaths.Add(ToPath64(part.Interior(holes[j])));
+                allPaths.Add(ToPath64(part.Interior(j)));
             }
         }
 

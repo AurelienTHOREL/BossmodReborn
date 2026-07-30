@@ -1,4 +1,4 @@
-﻿namespace BossMod.Dawntrail.Ultimate.DMU;
+namespace BossMod.Dawntrail.Ultimate.DMU;
 
 // Used for displaying the casts after they have locked in
 sealed class AllThingsEndingCasts(BossModule module) : Components.SimpleAOEGroups(module, [(uint)AID.AllThingsEnding, (uint)AID.AllThingsEnding1], new AOEShapeCone(100f, 90f.Degrees()));
@@ -103,7 +103,7 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
                     return;
                 }
 
-                Arena.AddCircle(waymark.Value.ToWPos(), 1.0f, Colors.Safe, 2.0f);
+                Arena.ZoneCircleOutline(waymark.Value.ToWPos(), 1.0f, Colors.Safe, 2.0f);
                 return;
             }
 
@@ -140,11 +140,11 @@ sealed class AllThingsEnding(BossModule module) : Components.GenericBaitAway(mod
         var newSouth = (midPoint - Arena.Center).Normalized();
         if (currentBait == BaitType.Close)
         {
-            Arena.AddCircle(midPoint + newSouth * 2.0f, 1.0f, Colors.Safe, 2.0f);
+            Arena.ZoneCircleOutline(midPoint + newSouth * 2.0f, 1.0f, Colors.Safe, 2.0f);
         }
         else if (currentBait == BaitType.Far)
         {
-            Arena.AddCircle(FarBaitSpot(midPoint, newSouth, pc), 1.0f, Colors.Safe, 2.0f);
+            Arena.ZoneCircleOutline(midPoint - newSouth * 13.0f, 1.0f, Colors.Safe, 2.0f);
         }
     }
 
