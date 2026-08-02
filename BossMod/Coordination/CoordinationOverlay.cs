@@ -77,7 +77,7 @@ public static class CoordinationOverlay
             if (exec.ActiveMovement(role) is { } move && CoordinationResolve.ResolvePosition(move.Value, module, actor.Position) is { } pos)
             {
                 // visual clamp only: tight acceptance radii (default 0.01) would draw an invisible dot
-                module.Arena.AddCircle(pos, Math.Max(0.5f, move.Value.Radius), color, isSelf ? 2f : 1f);
+                module.Arena.ZoneCircleOutlineUnclipped(pos, Math.Max(0.5f, move.Value.Radius), color, isSelf ? 2f : 1f);
                 module.Arena.AddLine(actor.Position, pos, color);
                 if (!isSelf || move.Value.Option != CoordinationDirective.GoTo)
                     module.Arena.TextWorld(pos, isSelf ? move.Value.Option.ToString() : role.ToString(), color, 12f);
@@ -106,7 +106,7 @@ public static class CoordinationOverlay
             if (exec.PreviewMovementAt(role, t) is { } move && CoordinationResolve.ResolvePosition(move, module, near) is { } pos)
             {
                 var r = Math.Max(0.5f, move.Radius); // visual clamp for tight acceptance radii
-                module.Arena.AddCircle(pos, r, Colors.Safe);
+                module.Arena.ZoneCircleOutlineUnclipped(pos, r, Colors.Safe);
                 module.Arena.TextWorld(pos, role.ToString(), Colors.Safe, 12f);
                 DrawWorldMarker(module, pc, pos, r, Colors.Safe);
             }
@@ -121,7 +121,7 @@ public static class CoordinationOverlay
 
         if (exec.PreviewBossAt(t) is { } bossVal && CoordinationResolve.ResolveHoldAt(bossVal, module, module.Center) is { } bossGeo)
         {
-            module.Arena.AddCircle(bossGeo.BossDest, bossGeo.Tolerance, Colors.Safe);
+            module.Arena.ZoneCircleOutlineUnclipped(bossGeo.BossDest, bossGeo.Tolerance, Colors.Safe);
             module.Arena.AddLine(bossGeo.BossDest, bossGeo.BossDest + bossGeo.Facing.ToDirection() * 3f, Colors.Safe);
             module.Arena.TextWorld(bossGeo.BossDest, "Boss", Colors.Safe, 12f);
             DrawWorldMarker(module, pc, bossGeo.BossDest, bossGeo.Tolerance, Colors.Safe);
@@ -141,7 +141,7 @@ public static class CoordinationOverlay
         if (v.Option.IsMovement() && CoordinationResolve.ResolvePosition(v, module, pc.Position) is { } pos)
         {
             var r = Math.Max(1f, v.Radius);
-            module.Arena.AddCircle(pos, r, color, 2f);
+            module.Arena.ZoneCircleOutlineUnclipped(pos, r, color, 2f);
             module.Arena.AddLine(pos - new WDir(r, 0f), pos + new WDir(r, 0f), color);
             module.Arena.AddLine(pos - new WDir(0f, r), pos + new WDir(0f, r), color);
             module.Arena.TextWorld(pos, v.Option.ToString(), color, 12f);
@@ -154,7 +154,7 @@ public static class CoordinationOverlay
         }
         else if (v.Option.IsBoss() && CoordinationResolve.ResolveHoldAt(v, module, pc.Position) is { } bg)
         {
-            module.Arena.AddCircle(bg.BossDest, bg.Tolerance, color, 2f);
+            module.Arena.ZoneCircleOutlineUnclipped(bg.BossDest, bg.Tolerance, color, 2f);
             module.Arena.AddLine(bg.BossDest, bg.BossDest + bg.Facing.ToDirection() * 3f, color);
             module.Arena.TextWorld(bg.BossDest, "Boss", color, 12f);
             DrawWorldMarker(module, pc, bg.BossDest, bg.Tolerance, color);
@@ -178,11 +178,11 @@ public static class CoordinationOverlay
             return;
 
         var color = g.InPosition ? Colors.Safe : Colors.Danger;
-        module.Arena.AddCircle(g.BossDest, g.Tolerance, color, 2f);
+        module.Arena.ZoneCircleOutlineUnclipped(g.BossDest, g.Tolerance, color, 2f);
         module.Arena.AddLine(boss.Position, g.BossDest, color);
         module.Arena.AddLine(g.BossDest, g.BossDest + g.Facing.ToDirection() * 3f, color);
         module.Arena.TextWorld(g.BossDest, "Boss", color, 12f);
-        module.Arena.AddCircle(g.TankSpot, 1f, Colors.Safe);
+        module.Arena.ZoneCircleOutlineUnclipped(g.TankSpot, 1f, Colors.Safe);
     }
 
     private static void DrawZoneOutline(BossModule module, CoordinationResolve.ZoneGeometry g, uint color)
@@ -192,15 +192,15 @@ public static class CoordinationOverlay
             case ZoneShape.Circle:
             case ZoneShape.Donut:
                 if (g.RMin > 0)
-                    module.Arena.AddCircle(g.Anchor, g.RMin, color);
+                    module.Arena.ZoneCircleOutlineUnclipped(g.Anchor, g.RMin, color);
                 if (g.RMax < CoordinationResolve.DefaultZoneOuter)
-                    module.Arena.AddCircle(g.Anchor, g.RMax, color);
+                    module.Arena.ZoneCircleOutlineUnclipped(g.Anchor, g.RMax, color);
                 break;
             case ZoneShape.Rect:
                 module.Arena.AddRect(g.Anchor, g.CenterDir.ToDirection(), g.RectLenFront, g.RectLenBack, g.RectHalfWidth, color);
                 break;
-            default: // Cone, DonutSector
-                module.Arena.AddDonutCone(g.Anchor, g.RMin, Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter), g.CenterDir, g.HalfWidth, color);
+            default: // Cone, DonutSector - no unclipped variant exists, so this outline is clipped to the arena border
+                module.Arena.ZoneConeOutline(g.Anchor, g.RMin, Math.Min(g.RMax, CoordinationResolve.DefaultZoneOuter), g.CenterDir, g.HalfWidth, color);
                 break;
         }
     }

@@ -30,7 +30,7 @@ public abstract class AssignedMechanic(BossModule module, IMechanicResolver reso
         var preset = AssignmentManager.PresetFor(Module);
         var plan = Resolver.Resolve(pcSlot, pc, assignment, preset);
         if (plan.TargetPos is { } pos)
-            Arena.AddCircle(pos, 0.7f, Colors.Safe, 2f);
+            Arena.ZoneCircleOutlineUnclipped(pos, 0.7f, Colors.Safe, 2f);
     }
 
     public override void AddMovementHints(int slot, Actor actor, MovementHints movementHints)
