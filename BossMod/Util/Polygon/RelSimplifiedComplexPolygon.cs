@@ -8,7 +8,7 @@ namespace BossMod;
 public sealed class RelSimplifiedComplexPolygon(List<RelPolygonWithHoles> parts)
 {
     public readonly List<RelPolygonWithHoles> Parts = parts;
-    private PolygonBoundaryIndex2D? _rayIndex;
+    private PolygonBoundaryIndex2D? _polyIndex;
 
     public RelSimplifiedComplexPolygon() : this(new List<RelPolygonWithHoles>()) { }
 
@@ -39,65 +39,85 @@ public sealed class RelSimplifiedComplexPolygon(List<RelPolygonWithHoles> parts)
         return new(transformedParts);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal PolygonBoundaryIndex2D GetPolygonIndex(RelSimplifiedComplexPolygon polygon)
+    {
+        var idx = _polyIndex;
+        if (idx == null)
+        {
+            var built = PolygonBoundaryIndex2D.Build(polygon);
+            var original = Interlocked.CompareExchange(ref _polyIndex, built, null);
+            idx = original ?? built;
+        }
+        return idx;
+    }
+
     // point-in-polygon test; point is defined as offset from shape center
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(in WDir p)
     {
-        return RayIndex().Contains(p);
+        var idx = GetPolygonIndex(this);
+        return idx.Contains(p);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)] // useful for knockbacks that have the player as origin to block all angles that intersect the polygon (doesn't matter if outside or inside polygon)
-    public void AddForbiddenDirections(Actor actor, WPos center, AIHints hints, DateTime activation, float forbiddenDist, float safetyMargin = 1f)
+    public void AddForbiddenDirections(in WDir centerOffset, Angle offset, AIHints hints, DateTime activation, float forbiddenDist, float safetyMargin = 1f)
     {
-        var idx = _rayIndex;
-        if (idx == null)
-        {
-            var built = PolygonBoundaryIndex2D.Build(this);
-            var original = Interlocked.CompareExchange(ref _rayIndex, built, null);
-            idx = original ?? built;
-        }
-        idx.AddForbiddenDirections(actor, center, this, hints, activation, forbiddenDist + safetyMargin);
+        var idx = GetPolygonIndex(this);
+        idx.AddForbiddenDirections(centerOffset, offset, this, hints, activation, forbiddenDist + safetyMargin);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float Raycast(in WDir originOffset, in WDir dir)
     {
-        return RayIndex().Raycast(originOffset, dir);
+        var idx = GetPolygonIndex(this);
+        return idx.Raycast(originOffset, dir);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public PolygonShapeRelation PolygonCircleIntersection(in WDir originOffset, float radius)
+    {
+        var idx = GetPolygonIndex(this);
+        return idx.ClassifyCircle(originOffset, radius);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public PolygonShapeRelation PolygonDonutIntersection(in WDir originOffset, float innerRadius, float outerRadius)
+    {
+        var idx = GetPolygonIndex(this);
+        return idx.ClassifyDonut(originOffset, innerRadius, outerRadius);
+    }
+
+    public PolygonShapeRelation PolygonRectIntersection(in WDir originOffset, in WDir direction, float halfWidth, float halfLength)
+    {
+        var idx = GetPolygonIndex(this);
+        return idx.ClassifyRectangle(originOffset, direction, halfWidth, halfLength);
+    }
+
+    public PolygonShapeRelation PolygonDirectionalRectIntersection(in WDir originOffset, in WDir direction, float lenFront, float lenBack, float halfWidth)
+    {
+        var idx = GetPolygonIndex(this);
+        return idx.ClassifyDirectionalRectangle(originOffset, direction, lenFront, lenBack, halfWidth);
+    }
+
+    public PolygonShapeRelation PolygonCapsuleIntersection(in WDir originOffset, in WDir direction, float length, float radius)
+    {
+        var idx = GetPolygonIndex(this);
+        return idx.ClassifyDirectionalCapsule(originOffset, direction, length, radius);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public WDir ClosestPointOnBoundary(in WDir offset)
     {
-        return RayIndex().ClosestPointOnBoundary(offset);
+        var idx = GetPolygonIndex(this);
+        return idx.ClosestPointOnBoundary(offset);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public WDir[] Visibility(in WDir origin)
     {
-        return RayIndex().VisibilityFrom(origin, this);
-    }
-
-    // first-build-wins lazy init shared by all queries; the CAS loser's index never escaped, so it
-    // is disposed deterministically instead of waiting for its finalizer to free the native block
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private PolygonBoundaryIndex2D RayIndex()
-    {
-        var idx = _rayIndex;
-        if (idx == null)
-        {
-            var built = PolygonBoundaryIndex2D.Build(this);
-            var original = Interlocked.CompareExchange(ref _rayIndex, built, null);
-            if (original != null)
-            {
-                built.Dispose();
-                idx = original;
-            }
-            else
-            {
-                idx = built;
-            }
-        }
-        return idx;
+        var idx = GetPolygonIndex(this);
+        return idx.VisibilityFrom(origin, this);
     }
 
     // positive offsets inflate, negative shrink polygon, use join JoinType Round to simulate a Minkowski Sum with a circle
