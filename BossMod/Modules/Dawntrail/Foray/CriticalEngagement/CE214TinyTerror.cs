@@ -77,23 +77,23 @@ sealed class TinyThunderIII(BossModule module) : Components.RaidwideCast(module,
 
 sealed class TinyQuake(BossModule module) : Components.GenericAOEs(module)
 {
-    private readonly List<AOEInstance> storedAOEs = [];
+    private readonly List<AOEInstance> aoes = [];
 
     public override void OnCastStarted(Actor caster, ActorCastInfo spell)
     {
         if (spell.Action.ID == (uint)AID.TinyQuakeIIIInner)
         {
-            storedAOEs.Add(new(new AOEShapeCircle(10.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID, risky: false));
+            aoes.Add(new(new AOEShapeCircle(10.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID, risky: false));
         }
 
         if (spell.Action.ID == (uint)AID.TinyQuakeIIIMiddle)
         {
-            storedAOEs.Add(new(new AOEShapeDonut(10.0f, 20.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID, risky: false));
+            aoes.Add(new(new AOEShapeDonut(10.0f, 20.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID, risky: false));
         }
 
         if (spell.Action.ID == (uint)AID.TinyQuakeIIIOuter)
         {
-            storedAOEs.Add(new(new AOEShapeDonut(20.0f, 30.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID, risky: false));
+            aoes.Add(new(new AOEShapeDonut(20.0f, 30.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID, risky: false));
         }
     }
 
@@ -101,10 +101,10 @@ sealed class TinyQuake(BossModule module) : Components.GenericAOEs(module)
     {
         if (spell.Action.ID is (uint)AID.TinyQuakeIIIInner or (uint)AID.TinyQuakeIIIMiddle or (uint)AID.TinyQuakeIIIOuter)
         {
-            storedAOEs.Sort((a, b) => a.Activation.CompareTo(b.Activation));
-            if (storedAOEs.Count > 0)
+            aoes.Sort((a, b) => a.Activation.CompareTo(b.Activation));
+            if (aoes.Count > 0)
             {
-                storedAOEs.RemoveAll(aoe => aoe.ActorID == caster.InstanceID);
+                aoes.RemoveAll(aoe => aoe.ActorID == caster.InstanceID);
             }
         }
     }
@@ -112,32 +112,32 @@ sealed class TinyQuake(BossModule module) : Components.GenericAOEs(module)
     public override ReadOnlySpan<AOEInstance> ActiveAOEs(int slot, Actor actor)
     {
         int show = 0;
-        var aoes = storedAOEs.OrderBy(a => a.Activation).Take(2).ToList();
-        foreach (ref var aoe in CollectionsMarshal.AsSpan(aoes))
+        var incomingAOEs = aoes.OrderBy(a => a.Activation).Take(2).ToList();
+        foreach (ref var aoe in CollectionsMarshal.AsSpan(incomingAOEs))
         {
             aoe.Color = show == 0 ? Colors.Danger : Colors.AOE;
             aoe.Risky = show == 0;
             show++;
         }
 
-        return CollectionsMarshal.AsSpan(aoes);
+        return CollectionsMarshal.AsSpan(incomingAOEs);
     }
 }
 
 sealed class DiminutiveDualcast(BossModule module) : Components.GenericAOEs(module)
 {
-    private readonly List<AOEInstance> storedAOEs = [];
+    private readonly List<AOEInstance> aoes = [];
 
     public override void OnCastStarted(Actor caster, ActorCastInfo spell)
     {
         if (spell.Action.ID == (uint)AID.TinyBlizzardIII)
         {
-            storedAOEs.Add(new(new AOEShapeCone(40.0f, 30.0f.Degrees()), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID));
+            aoes.Add(new(new AOEShapeCone(40.0f, 30.0f.Degrees()), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID));
         }
 
         if (spell.Action.ID == (uint)AID.TinyFireIII)
         {
-            storedAOEs.Add(new(new AOEShapeCircle(14.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID));
+            aoes.Add(new(new AOEShapeCircle(14.0f), caster.Position, caster.Rotation, Module.CastFinishAt(spell), actorID: caster.InstanceID));
         }
     }
 
@@ -145,19 +145,19 @@ sealed class DiminutiveDualcast(BossModule module) : Components.GenericAOEs(modu
     {
         if (spell.Action.ID is (uint)AID.TinyBlizzardIII or (uint)AID.TinyFireIII)
         {
-            if (storedAOEs.Count > 0)
+            if (aoes.Count > 0)
             {
-                storedAOEs.RemoveAll(aoe => aoe.ActorID == caster.InstanceID);
+                aoes.RemoveAll(aoe => aoe.ActorID == caster.InstanceID);
             }
         }
     }
 
     public override ReadOnlySpan<AOEInstance> ActiveAOEs(int slot, Actor actor)
     {
-        var aoes = storedAOEs.OrderBy(a => a.Activation).Take(4).ToList();
-        var waveTimer = aoes.MinBy(a => a.Activation).Activation.AddSeconds(0.2f);
+        var incomingAOEs = aoes.OrderBy(a => a.Activation).Take(4).ToList();
+        var waveTimer = incomingAOEs.MinBy(a => a.Activation).Activation.AddSeconds(0.2f);
 
-        foreach (ref var aoe in CollectionsMarshal.AsSpan(aoes))
+        foreach (ref var aoe in CollectionsMarshal.AsSpan(incomingAOEs))
         {
             if (aoe.Activation <= waveTimer)
             {
@@ -166,7 +166,7 @@ sealed class DiminutiveDualcast(BossModule module) : Components.GenericAOEs(modu
             }
         }
 
-        return CollectionsMarshal.AsSpan(aoes);
+        return CollectionsMarshal.AsSpan(incomingAOEs);
     }
 }
 
@@ -217,7 +217,7 @@ sealed class Comet(BossModule module) : BossComponent(module)
     private class ArcaneSphere(Actor actor)
     {
         public Actor arcaneSphere = actor;
-        public int tethers = 0;
+        public int mages = 0;
     }
 
     public override void OnActorCreated(Actor actor)
@@ -240,20 +240,24 @@ sealed class Comet(BossModule module) : BossComponent(module)
         }
     }
 
-    public override void OnTethered(Actor source, in ActorTetherInfo tether)
+    public override void Update()
     {
-        if (tether.ID == (uint)TetherID.ArcaneSphereTether)
+        if (arcaneSpheres.Count == 0)
         {
-            var target = WorldState.Actors.Find(tether.Target);
-            if (target == null)
-            {
-                return;
-            }
+            return;
+        }
 
-            var sphere = arcaneSpheres.Find(a => a.arcaneSphere.InstanceID == target.InstanceID);
-            if (sphere != null)
+        foreach (var actor in WorldState.Actors)
+        {
+            if (actor.OID == (uint)OID.TinyApprentice)
             {
-                sphere.tethers++;
+                var index = arcaneSpheres.FindIndex(sphere => actor.Position.AlmostEqual(sphere.arcaneSphere.Position, 4.0f));
+                if (index < 0)
+                {
+                    return;
+                }
+
+                arcaneSpheres[index].mages++;
             }
         }
     }
@@ -265,7 +269,7 @@ sealed class Comet(BossModule module) : BossComponent(module)
             return;
         }
 
-        var firstArcaneSphere = arcaneSpheres.MaxBy(a => a.tethers);
+        var firstArcaneSphere = arcaneSpheres.MaxBy(a => a.mages);
         if (firstArcaneSphere != null)
         {
             Arena.ZoneCircleOutline(firstArcaneSphere.arcaneSphere.Position, 2.0f, Colors.Safe, 2.0f);
@@ -288,7 +292,7 @@ sealed class FlareHolyMerge(BossModule module) : BossComponent(module)
     private static readonly AOEShapeCircle flareShape = new(18.0f);
     private const float holyKnockBackDistance = 15.0f;
 
-    private readonly record struct MergeCombination(WPos Origin, float Distance, bool IsFlare);
+    private readonly record struct MergeCombination(WPos Origin, float Distance, bool IsFlare, DateTime Activation);
     private readonly List<MergeCombination> mergeCombinations = [];
 
     public override void OnTethered(Actor source, in ActorTetherInfo tether)
@@ -300,7 +304,18 @@ sealed class FlareHolyMerge(BossModule module) : BossComponent(module)
             {
                 var midPoint = WPos.Lerp(source.Position, sphere.Position, 0.5f);
                 var distance = (source.Position - sphere.Position).Length();
-                mergeCombinations.Add(new(midPoint, distance, source.OID == (uint)OID.FlareSphere));
+                mergeCombinations.Add(new(midPoint, distance, source.OID == (uint)OID.FlareSphere, default));
+            }
+        }
+
+        if (mergeCombinations.Count == 4)
+        {
+            DateTime activationStart = WorldState.FutureTime(9.1f);
+            mergeCombinations.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+
+            for (int i = 0; i < mergeCombinations.Count; i++)
+            {
+                mergeCombinations[i] = mergeCombinations[i] with { Activation = activationStart + TimeSpan.FromSeconds(3.0f * i) };
             }
         }
     }
@@ -384,6 +399,48 @@ sealed class FlareHolyMerge(BossModule module) : BossComponent(module)
             }
         }
     }
+
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        if (mergeCombinations.Count == 0)
+        {
+            return;
+        }
+
+        var nextCombinations = mergeCombinations.OrderBy(c => c.Distance).Take(2).ToList();
+        var knockbackSetup = false;
+
+        for (int i = 0; i < nextCombinations.Count; i++)
+        {
+            var combination = nextCombinations[i];
+            if (combination.IsFlare)
+            {
+                hints.AddForbiddenZone(flareShape, combination.Origin, activation: combination.Activation);
+            }
+
+            // Safeguard so we don't try and solve both knockbacks at the same time, only happens if it knockback into knockback
+            if (knockbackSetup)
+            {
+                return;
+            }
+
+            if (!combination.IsFlare)
+            {
+                var activation = combination.Activation;
+                var circles = new (WPos Origin, float Radius)[2];
+                for (var k = 0; k < 2 && nextCombinations.Count == 2; ++k)
+                {
+                    if (nextCombinations[k].IsFlare)
+                    {
+                        circles[k] = (nextCombinations[k].Origin, flareShape.Radius);
+                    }
+                }
+
+                hints.AddForbiddenZone(new SDKnockbackInAABBSquareAwayFromOriginPlusAOECirclesMixedRadii(Arena.Center, combination.Origin, 20f, 19f, circles, 2), activation);
+                knockbackSetup = true;
+            }
+        }
+    }
 }
 
 sealed class SphereGrowable(BossModule module) : BossComponent(module)
@@ -394,6 +451,8 @@ sealed class SphereGrowable(BossModule module) : BossComponent(module)
     private Actor? orb = null;
     private int startIndex = -1;
     private int direction = 0;
+    private WPos startPosition = default;
+    private DateTime activation = default;
 
     public override void OnActorCreated(Actor actor)
     {
@@ -420,6 +479,7 @@ sealed class SphereGrowable(BossModule module) : BossComponent(module)
         if (actor.OID is (uint)OID.FlareSphereGrow or (uint)OID.HolySphereGrow)
         {
             orb = actor;
+            activation = WorldState.FutureTime(15.6);
         }
     }
 
@@ -430,6 +490,8 @@ sealed class SphereGrowable(BossModule module) : BossComponent(module)
             orb = null;
             startIndex = -1;
             direction = 0;
+            activation = default;
+            startPosition = default;
         }
     }
 
@@ -493,6 +555,26 @@ sealed class SphereGrowable(BossModule module) : BossComponent(module)
         }
     }
 
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        var target = SolveExplosionMage();
+
+        if (target == null || orb == null)
+        {
+            return;
+        }
+
+        if (orb.OID == (uint)OID.FlareSphereGrow)
+        {
+            hints.AddForbiddenZone(flareShape, target.Position, activation: activation);
+        }
+
+        if (orb.OID == (uint)OID.HolySphereGrow)
+        {
+            hints.AddForbiddenZone(new SDKnockbackInCircleAwayFromOrigin(Arena.Center, target.Position, holyKnockBackDistance, 19.0f), activation);
+        }
+    }
+
     private Actor? SolveExplosionMage()
     {
         if (mages.Count == 0 || orb == null)
@@ -509,19 +591,42 @@ sealed class SphereGrowable(BossModule module) : BossComponent(module)
             }
 
             startIndex = startAOE;
+            startPosition = orb.Position;
         }
 
         if (direction == 0)
         {
-            var currentIndex = mages.FindIndex(a => a.Position.AlmostEqual(orb.Position, 0.5f));
-            if (currentIndex >= 0 && currentIndex != startIndex)
-            {
-                direction = (currentIndex - startIndex + 4) % 4 == 1 ? 1 : -1;
-            }
-            else
+            var distanceMoved = orb.Position - startPosition;
+            if (distanceMoved.Length() < 3.0f)
             {
                 return null;
             }
+
+            int bestIndex = -1;
+            float bestDot = float.MinValue;
+
+            for (int i = 0; i < mages.Count; i++)
+            {
+                if (i == startIndex)
+                {
+                    continue;
+                }
+
+                var mageDistance = (mages[i].Position - startPosition).Normalized();
+                var dot = mageDistance.Dot(distanceMoved);
+                if (dot > bestDot)
+                {
+                    bestDot = dot;
+                    bestIndex = i;
+                }
+            }
+
+            if (bestIndex < 0)
+            {
+                return null;
+            }
+
+            direction = (bestIndex - startIndex + 4) % 4 == 1 ? 1 : -1;
         }
 
         return mages[(startIndex + 4 - direction) % 4];
@@ -545,7 +650,7 @@ sealed class CE214TinyTerrorStates : StateMachineBuilder
 }
 
 [ModuleInfo(BossModuleInfo.Maturity.WIP,
-    StatesType = typeof(CE214TinyTerror),
+    StatesType = typeof(CE214TinyTerrorStates),
     ConfigType = null, // replace null with typeof(TinyMageConfig) if applicable
     ObjectIDType = typeof(OID),
     ActionIDType = typeof(AID),
