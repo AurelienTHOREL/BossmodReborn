@@ -19,4 +19,3 @@
     PlanLevel = 0)]
 [SkipLocalsInit]
 public sealed class TwoHeadedAevis(WorldState ws, Actor primary) : BossModule(ws, primary, new(-900f, 700f), new ArenaBoundsSquare(20f));
-
