@@ -178,7 +178,9 @@ public sealed class ConfigUI : IDisposable
         ( "r", "Opens the replay menu." ),
         ( "r on/off", "Starts/stops recording a replay." ),
         ( "gc", "Triggers the garbage collection." ),
-        ( "cfg", "Lists all configs." ),
+        ( "radar", "toggles radar display" ),
+        ( "radar on/off", "Sets radar display to on or off." ),
+        ( "cfg", "Lists all configs." )
         ( "toggleanticheat", "Toggles the animation lock anticheat." ),
         ( "coord", "Opens the coordination plan editor for the active boss module." ),
         ( "tl", "Opens the fight timeline window for the active or last recorded boss module." ),
