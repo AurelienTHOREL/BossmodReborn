@@ -8,8 +8,6 @@ public enum OID : uint
     Pallkeeper = 0x4D90, // R2.300, x4
     PallkeeperVFX = 0x1EC02A, // R0.500, x4, EventObj type - Used to display the cast type hints vfx in-game
 
-    _Gen_Actor1ea1a1 = 0x1EA1A1, // R2.000, x2, EventObj type
-    _Gen_Actor1ec029 = 0x1EC029, // R0.500, x1, EventObj type
     RouletteRing2 = 0x1EC02C, // R0.500, x0 (spawn during fight), EventObj type
     RouletteRing1 = 0x1EC02B, // R0.500, x0 (spawn during fight), EventObj type
 }
@@ -295,13 +293,13 @@ sealed class CE204AppallingBehaviorStates : StateMachineBuilder
     Contributors = "Gynorhino",
     Expansion = BossModuleInfo.Expansion.Dawntrail,
     Category = BossModuleInfo.Category.Foray,
-    GroupType = BossModuleInfo.GroupType.CFC,
+    GroupType = BossModuleInfo.GroupType.CriticalEngagement,
     GroupID = 1093u,
-    NameID = 14714u,
-    SortOrder = 1,
+    NameID = 59u,
+    SortOrder = 11,
     PlanLevel = 0)]
 [SkipLocalsInit]
-public sealed class CE204AppallingBehavior(WorldState ws, Actor primary) : BossModule(ws, primary, new(807.000f, -562.000f), new ArenaBoundsCircle(20f))
+public sealed class CE204AppallingBehavior(WorldState ws, Actor primary) : BossModule(ws, primary, new(807f, -562f), new ArenaBoundsCircle(20f))
 {
     protected override bool CheckPull() => base.CheckPull() && Raid.Player()!.Position.InCircle(Arena.Center, 20f);
 }

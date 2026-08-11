@@ -142,9 +142,10 @@ sealed class Steelsbreath(BossModule module) : Components.GenericKnockback(modul
         {
             // 10.7s between 1st status and resolve, status 1.4s between each, resolve 2.5s between each
             var count = _knockbacks.Count;
-            var act = WorldState.FutureTime(10.7d + 2.5d * count);
+            var act = WorldState.FutureTime(10.7d + 1.3d * count);
             _knockbacks.Add(new(actor.Position, 24f, act));
         }
+        base.OnStatusGain(actor, ref status);
     }
 
     public override void OnCastFinished(Actor caster, ActorCastInfo spell)
@@ -191,10 +192,13 @@ sealed class Steelsbreath(BossModule module) : Components.GenericKnockback(modul
     Contributors = "gynorhino",
     Expansion = BossModuleInfo.Expansion.Dawntrail,
     Category = BossModuleInfo.Category.Foray,
-    GroupType = BossModuleInfo.GroupType.CFC,
+    GroupType = BossModuleInfo.GroupType.TheForkedTowerMagic,
     GroupID = 1093u,
     NameID = 14820u,
-    SortOrder = 1,
+    SortOrder = 2,
     PlanLevel = 0)]
 [SkipLocalsInit]
-public sealed class SwordDancer(WorldState ws, Actor primary) : BossModule(ws, primary, new(600f, 704f), new ArenaBoundsCircle(24f));
+public sealed class SwordDancer(WorldState ws, Actor primary) : BossModule(ws, primary, new(600f, 704f), new ArenaBoundsCircle(24f))
+{
+    protected override bool CheckPull() => base.CheckPull() && Raid.Player()!.Position.InCircle(Arena.Center, 24f);
+}
