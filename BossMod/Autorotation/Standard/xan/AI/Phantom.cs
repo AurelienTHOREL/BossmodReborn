@@ -258,7 +258,7 @@ public sealed class PhantomAI(RotationModuleManager manager, Actor player) : AIB
         if (!strategy.Gladiator.IsEnabled())
             return;
 
-        if (Hints.PredictedDamage.Any(p => p.Players[0] && p.Activation < World.FutureTime(4)) || EnemiesAutoingMe.Any())
+        if (Hints.PredictedDamage.Any(p => p.Players[0] && p.Activation < World.FutureTime(4)) || NumEnemiesAutoingMe > 0)
             UseAction(PhantomID.Defend, Player, ActionQueue.Priority.High);
 
         if (primaryTarget?.IsAlly == false)
@@ -333,9 +333,9 @@ public sealed class PhantomAI(RotationModuleManager manager, Actor player) : AIB
 
         var bestTarget = primaryTarget?.IsAlly == false ? primaryTarget : null;
         var bestCount = bestTarget == null ? 0 : Hints.NumPriorityTargetsInAOECircle(bestTarget.Position, 5);
-        foreach (var tar in Hints.PriorityTargets.Where(x => Player.DistanceToHitbox(x.Actor) <= 30))
+        foreach (var tar in Hints.PriorityTargets)
         {
-            if (tar.Actor == bestTarget)
+            if (tar.Actor == bestTarget || Player.DistanceToHitbox(tar.Actor) > 30)
                 continue;
 
             var cnt = Hints.NumPriorityTargetsInAOECircle(tar.Actor.Position, 5);

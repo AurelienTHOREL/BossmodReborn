@@ -294,6 +294,22 @@ public abstract class AkechiTools<AID, TraitID>(RotationModuleManager manager, A
             .Where(x => conditions(x) && HasLOS(x.Actor) && Player.DistanceToHitbox(x.Actor) <= range)
             .OrderBy(x => x.Actor.PendingHPRatio).FirstOrDefault();
 
+        // PriorityTargets is a span, so it can't be queried with LINQ
+        Enemy? RetrievePriorityTarget(Func<Enemy, bool> conditions)
+        {
+            var targets = Hints.PriorityTargets;
+            var len = targets.Length;
+            for (var i = 0; i < len; ++i)
+            {
+                var t = targets[i];
+                if (HasLOS(t.Actor) && Player.DistanceToHitbox(t.Actor) <= range && conditions(t))
+                {
+                    return t;
+                }
+            }
+            return null;
+        }
+
         bool Adds(Actor actor)
         {
             //kill these asap
@@ -328,8 +344,8 @@ public abstract class AkechiTools<AID, TraitID>(RotationModuleManager manager, A
 
         //MCH: prioritize Wildfire debuffed targets
         var wfTarget = Player.Class == Class.MCH && Player.FindStatus(MCH.SID.WildfirePlayerPvP) != null
-            ? Hints.PriorityTargets.FirstOrDefault(x => HasLOS(x.Actor) && Player.DistanceToHitbox(x.Actor) <= range && x.Actor.FindStatus(MCH.SID.WildfireTargetPvP) != null) : null;
-        var bigIce = Hints.PriorityTargets.FirstOrDefault(x => HasLOS(x.Actor) && Player.DistanceToHitbox(x.Actor) <= range && x.Actor.OID == 0x15E7);
+            ? RetrievePriorityTarget(x => x.Actor.FindStatus(MCH.SID.WildfireTargetPvP) != null) : null;
+        var bigIce = RetrievePriorityTarget(static x => x.Actor.OID == 0x15E7);
 
         //Focus Target's target - if any enemies are targeting our focus target, prioritize them if the option is enabled; useful in duo-queue scenarios
         var focusTarget = Service.TargetManager.FocusTarget;

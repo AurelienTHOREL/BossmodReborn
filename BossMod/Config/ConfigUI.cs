@@ -180,7 +180,7 @@ public sealed class ConfigUI : IDisposable
         ( "gc", "Triggers the garbage collection." ),
         ( "radar", "toggles radar display" ),
         ( "radar on/off", "Sets radar display to on or off." ),
-        ( "cfg", "Lists all configs." )
+        ( "cfg", "Lists all configs." ),
         ( "toggleanticheat", "Toggles the animation lock anticheat." ),
         ( "coord", "Opens the coordination plan editor for the active boss module." ),
         ( "tl", "Opens the fight timeline window for the active or last recorded boss module." ),

@@ -506,12 +506,6 @@ public sealed class AOEShapeCustom : AOEShape
     }
 
     public override ShapeDistance InvertedDistance(WPos origin, Angle rotation)
-        => new SDInvertedPolygonWithHoles(GetShapeDistance(origin));
-
-    // same first-build-wins CAS idiom as RelSimplifiedComplexPolygon's lazy ray index: instances
-    // are shared via modules' static readonly shape fields, so the live and replay threads can
-    // race the first call
-    private SDPolygonWithHolesBase GetShapeDistance(WPos origin)
     {
         return new SDInvertedPolygonWithHoles(shapeDistance);
     }

@@ -9,9 +9,10 @@ namespace BossMod.Tests;
 
 // The pull-learning background analysis (PullObserver.RunAnalysis) replays boss module code on a
 // worker thread while the live game keeps running the same module code on the framework thread.
-// Both paths funnel through AOEShapeCustom's static polygon LRU cache, so it must tolerate
-// concurrent access; before it was synchronized, the corrupted Dictionary/LinkedList either threw
-// or livelocked the game's main thread with nothing in the log.
+// Both paths build and query AOEShapeCustom instances concurrently, so construction and the
+// Check/Distance paths must stay free of shared mutable state; the static polygon LRU cache this
+// originally guarded (a corrupted Dictionary/LinkedList that threw or livelocked the game's main
+// thread with nothing in the log) has since been removed from AOEShapeCustom.
 public class AOEShapeCustomThreadSafetyTests
 {
     [Fact]
@@ -26,10 +27,10 @@ public class AOEShapeCustomThreadSafetyTests
             {
                 for (var i = 0; i < Iterations; ++i)
                 {
-                    // >50 distinct cache keys force LRU eviction churn; repeated keys exercise the
-                    // hit path, which also mutates the recency list on every call
+                    // varying radii keep every worker building a distinct polygon, so no thread can
+                    // accidentally reuse another's work
                     var radius = 1f + i % 60;
-                    var shape = new AOEShapeCustom([new Circle(new(100f, 100f), radius)]);
+                    var shape = new AOEShapeCustom(new WPos(100f, 100f), [new Circle(new(100f, 100f), radius)]);
                     shape.Check(new(100f, 100f), new WPos(100f, 100f), default);
                     shape.Distance(new(100f, 100f), default);
                 }

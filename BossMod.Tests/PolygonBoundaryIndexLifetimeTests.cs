@@ -9,9 +9,9 @@ using Xunit;
 namespace BossMod.Tests;
 
 // PolygonBoundaryIndex2D keeps its edge data in unmanaged memory freed by a finalizer. The
-// pull-learning background analysis creates heavy GC pressure and churns AOEShapeCustom's 50-entry
-// polygon LRU cache, so a polygon (and its lazily built ray index) can lose its last strong root
-// while another thread is still inside Contains/Raycast over the raw SoA pointers. Without
+// pull-learning background analysis creates heavy GC pressure and constantly discards short-lived
+// AOEShapeCustom instances, so a polygon (and its lazily built ray index) can lose its last strong
+// root while another thread is still inside Contains/Raycast over the raw SoA pointers. Without
 // GC.KeepAlive pinning the index for the duration of each call, the JIT may drop the reference
 // mid-loop, the finalizer frees the native block, and the running SIMD loop reads freed memory -
 // an access violation that kills the process with nothing in any log (the silent post-wipe CTD).
@@ -46,12 +46,13 @@ public class PolygonBoundaryIndexLifetimeTests
             {
                 for (var i = 0; i < Iterations; ++i)
                 {
-                    // >50 distinct keys force LRU eviction, so each iteration's polygon (and its
-                    // native-backed ray index) becomes garbage almost immediately after use;
-                    // donut-with-holes shapes produce enough edges to keep Contains in its SIMD
-                    // loop long enough for the GC thread to interleave
+                    // every iteration builds a fresh shape, so each polygon (and its native-backed
+                    // ray index) becomes garbage almost immediately after use; donut-with-holes
+                    // shapes produce enough edges to keep Contains in its SIMD loop long enough for
+                    // the GC thread to interleave
                     var radius = 5f + (worker * Iterations + i) % 70;
                     var shape = new AOEShapeCustom(
+                        new WPos(100f, 100f),
                         [new Circle(new(100f, 100f), radius)],
                         [new Circle(new(100f, 100f), radius * 0.5f)]);
                     for (var j = 0; j < 8; ++j)
