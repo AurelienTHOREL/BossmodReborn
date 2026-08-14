@@ -1,4 +1,4 @@
-﻿using BossMod.RPR;
+using BossMod.RPR;
 using FFXIVClientStructs.FFXIV.Client.Game.Gauge;
 using static BossMod.AIHints;
 
@@ -602,4 +602,16 @@ public sealed class RPR(RotationModuleManager manager, Actor player) : Attackxan
             ? float.MaxValue
             : StatusDetails(target?.Actor, SID.DeathsDesign, Player.InstanceID, 30).Left;
 
+    private float? MinIfEnoughElements(IEnumerable<float> collection, int minElements)
+    {
+        var min = float.MaxValue;
+        var elements = 0;
+        foreach (var flt in collection)
+        {
+            ++elements;
+            min = Math.Min(flt, min);
+        }
+
+        return elements >= minElements ? min : null;
+    }
 }
