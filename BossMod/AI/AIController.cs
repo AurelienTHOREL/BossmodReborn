@@ -1,4 +1,4 @@
-﻿using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Conditions;
 
 namespace BossMod.AI;
 
@@ -14,6 +14,8 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
     public bool UseTeleport; // teleport mode active this frame: TeleportTo replaces walk input entirely
     public bool ForceTeleport; // danger deadline reached: teleport now even mid-cast
     public bool HoldTeleport; // standing in a pending-but-not-imminent zone: stand still, don't TP yet
+    public bool ForceCancelCastOtherAI;
+    public bool ForceCancelCastMechanicAI;
 
     private readonly ActionManagerEx _amex = amex;
     private readonly MovementOverride _movement = movement;
@@ -31,6 +33,8 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
         UseTeleport = false;
         ForceTeleport = false;
         HoldTeleport = false;
+        ForceCancelCastOtherAI = false;
+        ForceCancelCastMechanicAI = false;
     }
 
     public void SetFocusTarget(Actor? actor)
@@ -77,7 +81,8 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
         }
         else
         {
-            hints.ForceCancelCast |= ForceCancelCast && castInProgress;
+            hints.ForceCancelCastMechanic |= ForceCancelCastMechanicAI && castInProgress;
+            hints.ForceCancelCastOther |= ForceCancelCastOtherAI && castInProgress;
         }
 
         if (hints.ForcedMovement == null && desiredPosition != null)

@@ -365,7 +365,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
             // gaze or pyretic imminent, drop any movement - we should have moved to safe zone already...
             ctrl.NaviTargetPos = null;
             ctrl.NaviTargetVertical = null;
-            ctrl.ForceCancelCast = true;
+            ctrl.ForceCancelCastMechanicAI = true;
         }
         else if (!ctrl.UseTeleport && misdirectionAngle != default && _naviDecision.Destination is WPos destination)
         {
@@ -440,6 +440,7 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
             {
                 ctrl.AllowInterruptingCastByMovement = player.CastInfo != null && _naviDecision.LeewaySeconds <= player.CastInfo.RemainingTime - 0.5d;
             }
+            ctrl.ForceCancelCastOtherAI = false;
 
             //var cameraFacing = _ctrl.CameraFacing;
             //var dot = cameraFacing.Dot(_ctrl.TargetRot.Value);
