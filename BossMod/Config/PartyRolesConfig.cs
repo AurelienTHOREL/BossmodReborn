@@ -1,4 +1,4 @@
-﻿using Dalamud.Bindings.ImGui;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
@@ -507,7 +507,51 @@ public class PartyRolesConfig : ConfigNode
             get: cid => this[cid],
             set: (cid, r) => { if (r != Assignment.Unassigned) Assignments[cid] = r; else Assignments.Remove(cid); }))
         {
-            Modified.Fire();
+            if (table)
+            {
+                foreach (var r in typeof(Assignment).GetEnumValues())
+                {
+                    ImGui.TableSetupColumn(r.ToString(), ImGuiTableColumnFlags.None, 25);
+                }
+
+                ImGui.TableSetupColumn("Name");
+                ImGui.TableHeadersRow();
+
+                List<(ulong cid, string name, char role, Assignment assignment)> party = [];
+                for (var i = 0; i < PartyState.MaxPartySize; ++i)
+                {
+                    ref var m = ref ws.Party.Members[i];
+                    if (m.IsValid())
+                    {
+                        party.Add(new(m.ContentId, ws.Party[i]?.Name ?? "", ws.Party[i]?.Role.ToString()[0] ?? '?', this[m.ContentId]));
+                    }
+                }
+
+                party.Sort(static (a, b) => a.role.CompareTo(b.role));
+                foreach (var (contentID, name, classRole, assignment) in party)
+                {
+                    ImGui.TableNextRow();
+                    foreach (var r in (Assignment[])typeof(Assignment).GetEnumValues())
+                    {
+                        ImGui.TableNextColumn();
+                        if (ImGui.RadioButton($"###{contentID:X}:{r}", assignment == r))
+                        {
+                            if (r != Assignment.Unassigned)
+                            {
+                                Assignments[contentID] = r;
+                            }
+                            else
+                            {
+                                Assignments.Remove(contentID);
+                            }
+
+                            Modified.Fire();
+                        }
+                    }
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"({classRole}) {name}");
+                }
+            }
         }
 
         if (AssignmentsPerSlot(ws.Party).Length == 0)

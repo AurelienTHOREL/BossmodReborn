@@ -7,6 +7,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.Fate;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
@@ -87,6 +88,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private const int MboxTpFollowupDelayFrames = 2;
     private DateTime _mboxModuleMismatchSince;
     private PartyRolesManager _partyRoles = null!;
+    private CancelCastTweak _cancelCastTweak = null!;
     private TimeSpan _prevUpdateTime;
     private DateTime _throttleJump;
     private DateTime _throttleInteract;
@@ -165,6 +167,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _ws = new(qpf, _gameVersion);
         _rsr = new(_dalamud);
         _hints = new();
+        _cancelCastTweak = new(_ws, _hints);
         _bossmod = new(_ws);
         // deliberately NOT phase-gated (unlike AIHintsBuilder's activeModule local): gating this
         // pre-pull hid the per-fight override from module-less consumers and the multibox
@@ -608,11 +611,27 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 }
             }
         }
+
+        if (_ws.Party.Player()?.CastInfo != null)
+        {
+            if (_cancelCastTweak.ShouldCancel(_ws.CurrentTime, _hints.ForceCancelCastMechanic))
+            {
+                Service.Log($"[CancelCast] Canceling cast due to ShouldCancel, {_hints.ForceCancelCastMechanic}");
+                UIState.Instance()->Hotbar.CancelCast();
+            }
+
+            //if (_cancelCastTweak.ShouldCancel(_ws.CurrentTime, _hints.ForceCancelCastOther))
+            //{
+            //    UIState.Instance()->Hotbar.CancelCast();
+            //}
+        }
+
         if (_hints.ShouldLeaveDuty && _ws.CurrentTime >= _throttleLeaveDuty)
         {
             EventFramework.LeaveCurrentContent(false);
             _throttleLeaveDuty = _ws.FutureTime(1d);
         }
+
         HandleFateSync();
     }
 
