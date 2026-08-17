@@ -3,6 +3,7 @@
 // test bait proximity component
 sealed class InsaneAirTest(BossModule module) : Components.GenericBaitProximity(module)
 {
+    private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
     private readonly List<Ability> _abilities = [];
     private int _order = 0;
 
@@ -55,8 +56,45 @@ sealed class InsaneAirTest(BossModule module) : Components.GenericBaitProximity(
         var isStack = mechanic == Mechanic.Stack;
         var stackNum = mechanic == Mechanic.Stack ? 4 : 1;
         var centered = mechanic == Mechanic.Tankbuster;
-        Bait bait = new(ability.Position, shape, default, targetNum, true, isStack, stackNum, stackNum, centered, centered);
+        Bait bait = new(ability.Position, shape, default, targetNum, true, isStack, stackNum, stackNum, centered, centered,
+            forbidden: WrongLightParty(ability.IsBlue));
         return bait;
+    }
+
+    // strat splits the surfboards by group: light party 1 takes Deep Blue's, light party 2 takes Red Hot's.
+    // the base component already picks bait targets by proximity, so rather than fight it with a goal zone
+    // we just mark the other group as forbidden and let its own target selection do the work.
+    private BitMask WrongLightParty(bool isBlue)
+    {
+        if (!_config.EnableInsaneAirHints)
+            return default;
+
+        // no roles configured -> no opinion, everyone stays eligible for every surfboard
+        if (EffectiveSlotsPerAssignment().Length == 0)
+            return default;
+
+        var wanted = isBlue ? 1 : 2;
+        BitMask mask = default;
+
+        for (var slot = 0; slot < PartyState.MaxPartySize; ++slot)
+        {
+            var member = Raid.Members[slot];
+            if (!member.IsValid())
+                continue;
+
+            var lp = EffectiveAssignment(member.ContentId) switch
+            {
+                PartyRolesConfig.Assignment.MT or PartyRolesConfig.Assignment.M1 or PartyRolesConfig.Assignment.R1 or PartyRolesConfig.Assignment.H1 => 1,
+                PartyRolesConfig.Assignment.OT or PartyRolesConfig.Assignment.M2 or PartyRolesConfig.Assignment.R2 or PartyRolesConfig.Assignment.H2 => 2,
+                _ => 0
+            };
+
+            // unassigned players stay eligible rather than being locked out of both sides
+            if (lp != 0 && lp != wanted)
+                mask.Set(slot);
+        }
+
+        return mask;
     }
 
     public void RemoveBaitNear(WPos position, float eps)

@@ -152,12 +152,41 @@ sealed class FlameFloater(BossModule module) : Components.GenericAOEs(module)
         var dir = pcPos - startPos;
         Arena.AddRect(startPos, dir.Normalized(), 60f, 0f, 4f, Colors.Danger, 1f);
 
-        if (_config.ShowFlameFloaterHints)
+        if (_config.ShowFlameFloaterHints && GetHintPosition(pcSlot) is { } baitPos)
         {
-            var baitPos = GetBaitPosition(order);
             var baitSd = new SDCircle(baitPos, _baitRadius);
             Arena.ZoneCircleOutline(baitPos, _baitRadius, baitSd.Contains(pcPos) ? Colors.Safe : Colors.Danger, 2f);
         }
+    }
+
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        base.AddAIHints(slot, actor, assignment, hints);
+
+        if (!_config.EnableFlameFloaterHints)
+            return;
+
+        if (GetHintPosition(slot) is not { } baitPos)
+            return;
+
+        // hard plan: the baiter has to stretch the tether to this exact spot, so uptime loses to positioning.
+        // the inverted circle composes with the AOE forbidden zones, so the AI can't path through another bait.
+        Assignments.AssignmentHintBridge.Apply(
+            new Assignments.PlayerPlan(targetPos: baitPos, radius: _baitRadius, hard: true), hints);
+    }
+
+    // single source of truth for the drawn circle and the AI plan, so they can never disagree
+    private WPos? GetHintPosition(int slot)
+    {
+        // boss position is only known once it starts casting; before that GetBaitPosition returns garbage
+        if (!Active || _bossStartPos == default)
+            return null;
+
+        if (!IsBaitTarget(slot))
+            return null;
+
+        var order = BaitOrder(slot);
+        return order == -1 ? null : GetBaitPosition(order);
     }
 
     public override void DrawArenaBackground(int pcSlot, Actor pc)

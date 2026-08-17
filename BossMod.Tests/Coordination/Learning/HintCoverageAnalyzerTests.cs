@@ -14,7 +14,7 @@ public class HintCoverageAnalyzerTests
     // WorldState's ctor reaches ActionDefinitions.Instance, which reads Service.Config; production
     // always calls Initialize() during plugin startup (Plugin.cs:122) before any world state exists,
     // but the test host never does - so tests that construct a real WorldState must do it themselves
-    static HintCoverageAnalyzerTests() => Service.Config.Initialize();
+    static HintCoverageAnalyzerTests() => TestInfra.TestConfigBootstrap.EnsureInitialized();
 
     // pure unit: no ops ever ran, so no module was ever active - the victim can never be resolved,
     // and every query must classify as uncovered.

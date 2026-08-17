@@ -48,6 +48,7 @@ sealed class HotImpact(BossModule module) : Components.CastSharedTankbuster(modu
 sealed class CutbackBlaze(BossModule module) : Components.CastCounter(module, (uint)AID.CutbackBlaze)
 {
     private readonly DebuffTracker _debuff = module.FindComponent<DebuffTracker>()!;
+    private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
     private bool _active = false;
 
     public override void DrawArenaBackground(int pcSlot, Actor pc)
@@ -83,6 +84,40 @@ sealed class CutbackBlaze(BossModule module) : Components.CastCounter(module, (u
             _active = false;
         }
     }
+
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        base.AddAIHints(slot, actor, assignment, hints);
+
+        if (!_config.EnableCutbackBlazeHints || !_active)
+            return;
+
+        var boss = Module.PrimaryActor;
+        var center = Arena.Center;
+        var outward = boss.Position - center;
+
+        // the boss sits exactly on the arena centre in some pulls, which leaves no wall to bait
+        // towards; Normalized() would hand back NaN and poison every downstream zone
+        if (outward.LengthSq() < 1f)
+            return;
+
+        outward = outward.Normalized();
+
+        // the main tank owns boss placement: hold it off the wall so there is room to stack behind it.
+        // everyone else stacks between the boss and the wall, which points the 330-degree cleave out of
+        // the arena instead of across it. Soft throughout - the cleave is baited by the furthest player,
+        // so a hard pin here would fight the bait it is trying to set up.
+        var target = EffectiveAssignment(Raid.Members[slot].ContentId) == PartyRolesConfig.Assignment.MT
+            ? center + outward * BossHoldDistance
+            : boss.Position + outward * BaitDistance;
+
+        Assignments.AssignmentHintBridge.Apply(new Assignments.PlayerPlan(targetPos: target, radius: 3f), hints);
+    }
+
+    // how far from centre the tank parks the boss - "pull boss slightly to middle" off the puddle wall
+    private const float BossHoldDistance = 10f;
+    // how far past the boss the baiters stand, just outside its hitbox
+    private const float BaitDistance = 6f;
 
     private Actor? GetFurthest()
     {
@@ -123,53 +158,184 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
     private readonly DebuffTracker _debuff = module.FindComponent<DebuffTracker>()!;
     private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
 
-    public enum State { None, Snaking, DeepVarial, SplitArena }
+    public enum State { None, AfterFlameFloater, Snaking, DeepVarial, SplitArena }
     public State CurrentState = State.None;
+
+    // half-extent of the ring the party lines up on; 2f inside the 20f arena wall
+    private const float WallInset = 18f;
+    // spacing between adjacent players along the wall; spread radius is 5f, so 9f keeps puddles clear
+    private const float WallSpacing = 9f;
 
     public override void DrawArenaForeground(int pcSlot, Actor pc)
     {
         base.DrawArenaForeground(pcSlot, pc);
 
-        if (_config.ShowFireAlleyOopHints)
+        if (_config.ShowFireAlleyOopHints && GetTargetPosition(pcSlot) is { } hint)
         {
-            // targetted just before deep varial finishes casting; don't use active spreads
-            if (CurrentState == State.None)
-                return;
-
-            if (CurrentState == State.DeepVarial)
-            {
-                var deepvarial = Module.FindComponent<DeepVarial>();
-                if (deepvarial == null)
-                    return;
-
-                var cleaves = deepvarial.ActiveCasters;
-                if (cleaves.Length == 0)
-                    return;
-
-                var origin = cleaves[0].Origin;
-                var rotation = cleaves[0].Rotation;
-
-                DrawPlayerPosition(pcSlot, pc, origin, rotation);
-            }
-            else
-            {
-                DrawPlayerPosition(pcSlot, pc);
-            }
+            var targetSd = new SDCircle(hint.Position, hint.Radius);
+            Arena.ZoneCircleOutline(hint.Position, hint.Radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
         }
     }
 
-    private void DrawPlayerPosition(int pcSlot, Actor pc, WPos? varialOrigin = null, Angle? varialRotation = null)
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        base.AddAIHints(slot, actor, assignment, hints);
+
+        // first set, right after Flame Floater: preposition along the wall before the spreads are even
+        // assigned, so the puddles land at the edge instead of in the middle of the arena
+        if (CurrentState == State.AfterFlameFloater)
+        {
+            if (_config.EnableInfernoWallHugHints && GetWallHugPosition(slot) is { } wall)
+            {
+                // soft: the exact slot matters far less than "not in the middle", and the Flame Floater
+                // voidzones are already forbidden zones that must stay free to push the player around
+                Assignments.AssignmentHintBridge.Apply(
+                    new Assignments.PlayerPlan(targetPos: wall, radius: 3f), hints);
+            }
+            return;
+        }
+
+        if (!_config.EnableFireAlleyOopHints)
+            return;
+
+        // CurrentState latches to the last value the state machine set, so it can't gate the AI on its
+        // own - without this the player would stay pinned to a resolved spot for the rest of the fight.
+        // Deep Varial is instead gated on an active cleave inside GetTargetPosition, because the spreads
+        // are only assigned just before that cast finishes.
+        if (CurrentState != State.DeepVarial && Spreads.Count == 0)
+            return;
+
+        if (GetTargetPosition(slot) is not { } hint)
+            return;
+
+        // hard plan: the fire spreads have to be dropped on exact spots, so positioning wins over uptime.
+        // the inverted circle composes with the AOE forbidden zones, so the AI can't path through danger.
+        Assignments.AssignmentHintBridge.Apply(
+            new Assignments.PlayerPlan(targetPos: hint.Position, radius: hint.Radius, hard: true), hints);
+    }
+
+    // "Hug the Wall": line the party up along the arena edge on whichever side the Flame Floater
+    // voidzones left clear. Derived from the puddles actually in the world rather than from the
+    // configured strat, so it holds for either bait order and for whichever wall the boss started on.
+    public WPos? GetWallHugPosition(int pcSlot)
+    {
+        var puddles = Module.Enemies((uint)OID.PuddleFlameFloater);
+        if (puddles.Count == 0)
+            return null; // no voidzones yet - nothing to hug away from, so no opinion
+
+        var index = PartyIndex(pcSlot);
+        if (index < 0)
+            return null;
+
+        var clearest = ClearestPerimeterOffset(puddles);
+        if (clearest < 0f)
+            return null;
+
+        // fan the party out either side of the clearest point, in a fixed order so everyone
+        // picks a different slot and the line stays stable frame to frame
+        return PerimeterPoint(clearest + (index - 3.5f) * WallSpacing);
+    }
+
+    // scan the inset perimeter and return the offset whose closest voidzone is furthest away
+    private float ClearestPerimeterOffset(List<Actor> puddles)
+    {
+        var rect = new AOEShapeRect(60f, 4f);
+        var perimeter = 8f * WallInset;
+        var best = -1f;
+        var bestClearance = float.MinValue;
+
+        for (var offset = 0f; offset < perimeter; offset += 2f)
+        {
+            var p = PerimeterPoint(offset);
+            var clearance = float.MaxValue;
+
+            for (var i = 0; i < puddles.Count; ++i)
+            {
+                var puddle = puddles[i];
+                // positive distance means outside the voidzone; take the tightest one
+                var d = rect.Distance(puddle.Position, puddle.Rotation).Distance(p);
+                if (d < clearance)
+                    clearance = d;
+            }
+
+            if (clearance > bestClearance)
+            {
+                bestClearance = clearance;
+                best = offset;
+            }
+        }
+
+        // every candidate is inside a voidzone - let the plain forbidden zones sort it out
+        return bestClearance <= 0f ? -1f : best;
+    }
+
+    private WPos PerimeterPoint(float offset) => PerimeterPoint(Arena.Center, WallInset, offset);
+
+    // walk the square inset by 'inset', starting at its north-west corner and going clockwise.
+    // offsets wrap in both directions, so callers can hand it negative values without clamping.
+    public static WPos PerimeterPoint(WPos center, float inset, float offset)
+    {
+        var side = 2f * inset;
+        var perimeter = 4f * side;
+        offset -= MathF.Floor(offset / perimeter) * perimeter; // wrap into [0, perimeter)
+
+        var min = -inset;
+        return offset < side ? new WPos(center.X + min + offset, center.Z + min)
+            : offset < 2f * side ? new WPos(center.X + inset, center.Z + min + (offset - side))
+            : offset < 3f * side ? new WPos(center.X + inset - (offset - 2f * side), center.Z + inset)
+            : new WPos(center.X + min, center.Z + inset - (offset - 3f * side));
+    }
+
+    // stable 0-7 ordering so each player claims a distinct slot along the wall
+    private int PartyIndex(int pcSlot)
+    {
+        if (EffectiveSlotsPerAssignment().Length == 0)
+            return -1;
+
+        return EffectiveAssignment(Raid.Members[pcSlot].ContentId) switch
+        {
+            PartyRolesConfig.Assignment.MT => 0,
+            PartyRolesConfig.Assignment.OT => 1,
+            PartyRolesConfig.Assignment.H1 => 2,
+            PartyRolesConfig.Assignment.H2 => 3,
+            PartyRolesConfig.Assignment.M1 => 4,
+            PartyRolesConfig.Assignment.M2 => 5,
+            PartyRolesConfig.Assignment.R1 => 6,
+            PartyRolesConfig.Assignment.R2 => 7,
+            _ => -1
+        };
+    }
+
+    // single source of truth for the drawn circle and the AI plan, so they can never disagree
+    private (WPos Position, float Radius)? GetTargetPosition(int pcSlot)
+    {
+        // targetted just before deep varial finishes casting; don't use active spreads
+        if (CurrentState == State.None)
+            return null;
+
+        if (CurrentState != State.DeepVarial)
+            return GetTargetPosition(pcSlot, null, null);
+
+        var deepvarial = Module.FindComponent<DeepVarial>();
+        if (deepvarial == null)
+            return null;
+
+        var cleaves = deepvarial.ActiveCasters;
+        return cleaves.Length == 0 ? null : GetTargetPosition(pcSlot, cleaves[0].Origin, cleaves[0].Rotation);
+    }
+
+    private (WPos Position, float Radius)? GetTargetPosition(int pcSlot, WPos? varialOrigin, Angle? varialRotation)
     {
         var firePlayers = _debuff.FirePlayers;
         if (firePlayers.Any())
         {
             if (!firePlayers[pcSlot])
-                return;
+                return null;
         }
 
         var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         if (assignment == PartyRolesConfig.Assignment.Unassigned)
-            return;
+            return null;
 
         var role = assignment switch
         {
@@ -179,6 +345,10 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
             PartyRolesConfig.Assignment.R1 or PartyRolesConfig.Assignment.R2 => 3,
             _ => -1
         };
+
+        // no known role -> no position opinion, rather than pinning the AI to the arena origin
+        if (role == -1)
+            return null;
 
         var radius = CurrentState switch
         {
@@ -201,23 +371,19 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
                 var row = role is 0 or 2 ? 1 : 0;
                 var col = role is 2 or 3 ? 1 : 0;
                 var origin = new WPos(113f, 97f);
-                var targetPos = origin + new WDir(col * 6f, row * 6f);
-                var targetSd = new SDCircle(targetPos, radius);
-                Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+                return (origin + new WDir(col * 6f, row * 6f), radius);
             }
             else
             {
                 var origin = new WPos(119f, 93f);
                 var mult = role == 3 ? 0 : role + 1;
-                var targetPos = origin + new WDir(0f, mult * 6f);
-                var targetSd = new SDCircle(targetPos, radius);
-                Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+                return (origin + new WDir(0f, mult * 6f), radius);
             }
         }
         else if (CurrentState == State.DeepVarial)
         {
             if (varialOrigin == null || varialRotation == null)
-                return;
+                return null;
 
             // Deep Varial
             // Hector -> T M H R from boss, R on other wall
@@ -231,16 +397,14 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
                 {
                     targetPos += varialRotation.Value.ToDirection() * 7f;
                 }
-                var targetSd = new SDCircle(targetPos.Value, radius);
-                Arena.ZoneCircleOutline(targetPos.Value, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+                return (targetPos.Value, radius);
             }
             else
             {
                 // T M H R -> AOE 5f radius, assume 1f from edge, say 5.5f inbetween -> 102.5f, 108f, 113.5f, 119f
                 // leeway to move after deep varial resolves
                 var targetPos = varialOrigin + varialRotation.Value.ToDirection() + new WDir(2.5f + role * 5.5f, 0f);
-                var targetSd = new SDCircle(targetPos.Value, radius);
-                Arena.ZoneCircleOutline(targetPos.Value, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+                return (targetPos.Value, radius);
             }
         }
         else
@@ -258,8 +422,7 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
                 PartyRolesConfig.Assignment.H2 => new(119f, 118f),
                 _ => default
             };
-            var targetSd = new SDCircle(targetPos, radius);
-            Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+            return targetPos == default ? null : (targetPos, radius);
         }
     }
 }

@@ -1,7 +1,30 @@
 ﻿namespace BossMod.Dawntrail.Savage.M10STheXtremes;
 
 // damage falloff based on proximity
-sealed class XtremeSpectacular(BossModule module) : Components.SimpleAOEs(module, (uint)AID.XtremeSpectacular, new AOEShapeRect(50f, 18f));
+// AID 46500 is logged as "range 50 width 40 rect", so the half-width is 20, not 18 - the old value
+// left a 2f strip of the real cleave looking safe to the AI on each side.
+sealed class XtremeSpectacular(BossModule module) : Components.SimpleAOEs(module, (uint)AID.XtremeSpectacular, new AOEShapeRect(50f, 20f))
+{
+    private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
+
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        base.AddAIHints(slot, actor, assignment, hints);
+
+        if (!_config.EnableXtremeSpectacularHints)
+            return;
+
+        // proximity raidwide: damage falls off with distance from the arena centre the bosses cleave
+        // from, so the strat parks the party against the north wall. Soft on purpose - the cleave rect
+        // above is a forbidden zone and must win, which lands the AI on the safe side of the north edge
+        // instead of walking into the cleave to reach the exact spot.
+        Assignments.AssignmentHintBridge.Apply(
+            new Assignments.PlayerPlan(targetPos: NorthWallEdge, radius: 2f), hints);
+    }
+
+    // 1f inside the north wall of the 20f square arena; north is -Z (waymark A sits at z=85)
+    private static readonly WPos NorthWallEdge = new(100f, 81f);
+}
 sealed class XtremeSpectacularLast(BossModule module) : Components.CastCounter(module, (uint)AID.XtremeSpectacularLast);
 sealed class SteamBurst(BossModule module) : Components.SimpleAOEs(module, (uint)AID.SteamBurst, 9f);
 sealed class DebuffTracker(BossModule module) : BossComponent(module)

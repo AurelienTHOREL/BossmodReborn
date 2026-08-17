@@ -62,8 +62,8 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
         // overrides the cast gate; HoldTeleport (pending zone, not yet imminent) delays for uptime.
         if (UseTeleport)
         {
-            // both AI cancel flags are false in TP mode today (gaze/pyretic disables TP mode), but keep
-            // the cancel path live in case a future branch sets them
+            // the AI cancel flags are false in TP mode today (gaze/pyretic disables TP mode), but keep
+            // the cancel path live in case a future branch sets both flags
             hints.ForceCancelCastMechanic |= ForceCancelCastMechanicAI && castInProgress;
             hints.ForceCancelCastOther |= ForceCancelCastOtherAI && castInProgress;
             if (NaviTargetPos != null && !moveRequested && (NaviTargetPos.Value - player.Position).LengthSq() > 0.04f

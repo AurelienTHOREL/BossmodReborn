@@ -41,7 +41,7 @@ public class PartyStateTests
             actor.Name = $"Actor {slot}";
             actor.IsDead = dead;
             actor.Type = ActorType.Player;
-            party.Members[slot] = new(instanceID, instanceID, false, actor.Name);
+            party.Members[slot] = new(instanceID, instanceID, false);
             actors.Added.Fire(actor);
         }
     }

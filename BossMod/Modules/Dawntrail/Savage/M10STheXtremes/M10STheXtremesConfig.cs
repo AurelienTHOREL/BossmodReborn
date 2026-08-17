@@ -22,8 +22,14 @@ public class M10STheXtremesConfig : ConfigNode
     [PropertyDisplay("Show spots for Flame Floater")]
     public bool ShowFlameFloaterHints = false;
 
+    [PropertyDisplay("Enable AI Flame Floater bait spots", tooltip: "Uses the in-line debuff order, so party roles are not required")]
+    public bool EnableFlameFloaterHints = false;
+
     [PropertyDisplay("Show spots for Double/Reverse Alley-Oop")]
     public bool ShowWaterAlleyOopHints = false;
+
+    [PropertyDisplay("Enable AI Double/Reverse Alley-Oop spots", tooltip: "Will not work unless party roles are configured")]
+    public bool EnableWaterAlleyOopHints = false;
 
     //[GroupPreset("TTHH/MMRR", [0, 1, 2, 3, 4, 5, 6, 7])]
     // index is the role assignment, value is index of GroupDetails
@@ -39,12 +45,27 @@ public class M10STheXtremesConfig : ConfigNode
     [PropertyDisplay("Show spots for Flame Alley-Oop")]
     public bool ShowFireAlleyOopHints = false;
 
+    [PropertyDisplay("Enable AI Flame Alley-Oop spots", tooltip: "Will not work unless party roles are configured")]
+    public bool EnableFireAlleyOopHints = false;
+
     [PropertyDisplay("Show Deep Varial cleave early")]
     public bool ShowDeepVarialEarly = false;
 
+    [PropertyDisplay("Enable AI Alley-Oop Inferno wall hug (after Flame Floater)", tooltip: "Drops the first set of puddles along the wall clear of the Flame Floater voidzones. Will not work unless party roles are configured")]
+    public bool EnableInfernoWallHugHints = false;
+
+    [PropertyDisplay("Enable AI Cutback Blaze bait", tooltip: "Stacks between the boss and the wall so the cleave points out of the arena; the main tank also holds the boss off the wall")]
+    public bool EnableCutbackBlazeHints = false;
+
+    [PropertyDisplay("Enable AI Xtreme Spectacular positioning", tooltip: "Moves to the north wall edge to minimise proximity damage; party roles are not required")]
+    public bool EnableXtremeSpectacularHints = false;
+
+    [PropertyDisplay("Enable AI Insane Air group priority", tooltip: "Light party 1 takes Deep Blue mechanics, light party 2 takes Red Hot. Will not work unless party roles are configured")]
+    public bool EnableInsaneAirHints = false;
+
     public override void DrawCustom(UITree tree, WorldState ws)
     {
-        var needAssignments = ShowWaterAlleyOopHints || ShowFireAlleyOopHints;
+        var needAssignments = ShowWaterAlleyOopHints || ShowFireAlleyOopHints || EnableWaterAlleyOopHints || EnableFireAlleyOopHints;
         if (needAssignments)
         {
             // baseline view: config editor

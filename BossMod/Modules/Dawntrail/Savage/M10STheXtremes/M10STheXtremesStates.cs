@@ -43,6 +43,8 @@ sealed class M10STheXtremesStates : StateMachineBuilder
             .DeactivateOnExit<FlameFloater>();
 
         ComponentCondition<AlleyOopInferno>(id + 0x20, 13.2f, static comp => comp.NumFinishedSpreads > 0, "Spread puddles") // 47.91 - 52.895
+            .ExecOnEnter<AlleyOopInferno>(static comp => comp.CurrentState = AlleyOopInferno.State.AfterFlameFloater)
+            .ExecOnExit<AlleyOopInferno>(static comp => comp.CurrentState = AlleyOopInferno.State.None)
             .DeactivateOnExit<AlleyOopInferno>();
 
         CastStart(id + 0x30, (uint)AID.CutbackBlazeCast, 4.5f, "Bait safe cone")

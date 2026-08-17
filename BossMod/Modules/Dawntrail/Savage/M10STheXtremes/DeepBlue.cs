@@ -185,11 +185,36 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
             if (CurrentBaits.Count == 0)
                 return;
 
-            DrawPlayerPosition(pcSlot, pc);
+            if (GetTargetPosition(pcSlot) is not { } hint)
+                return;
+
+            var targetSd = new SDCircle(hint.Position, hint.Radius);
+            Arena.ZoneCircleOutline(hint.Position, hint.Radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger,
+                CurrentState == State.Snaking ? 2f : 1f);
         }
     }
 
-    private void DrawPlayerPosition(int pcSlot, Actor pc)
+    public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
+    {
+        base.AddAIHints(slot, actor, assignment, hints);
+
+        if (!_config.EnableWaterAlleyOopHints)
+            return;
+
+        if (CurrentBaits.Count == 0)
+            return;
+
+        if (GetTargetPosition(slot) is not { } hint)
+            return;
+
+        // hard plan: cone baits have to be separated exactly, so positioning wins over uptime.
+        // the inverted circle composes with the AOE forbidden zones, so the AI can't path through a bait.
+        Assignments.AssignmentHintBridge.Apply(
+            new Assignments.PlayerPlan(targetPos: hint.Position, radius: hint.Radius, hard: true), hints);
+    }
+
+    // single source of truth for the drawn circle and the AI plan, so they can never disagree
+    private (WPos Position, float Radius)? GetTargetPosition(int pcSlot)
     {
         // config assignment resolve
         // slot = player slot in raid
@@ -198,18 +223,18 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
         // don't use resolve since it returns empty unless everyone's assigned
 
         if (CurrentState == State.None)
-            return;
+            return null;
 
         if (!_config.WaterAlleyOopAssignment.Validate())
-            return;
+            return null;
 
         var assignment = EffectiveAssignment(Raid.Members[pcSlot].ContentId);
         if (assignment == PartyRolesConfig.Assignment.Unassigned)
-            return;
+            return null;
 
         var enemies = Module.Enemies((uint)OID.DeepBlue);
         if (enemies.Count == 0)
-            return;
+            return null;
 
         var deepblue = enemies[0];
         var position = deepblue.Position;
@@ -227,6 +252,10 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
             _ => -1
         };
 
+        // no known role -> no position opinion, rather than pinning the AI to the arena origin
+        if (role == -1)
+            return null;
+
         var radius = CurrentState switch
         {
             State.BlueOnly or State.Snaking or State.SplitArena => 1f,
@@ -237,9 +266,7 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
         if (CurrentState == State.BlueOnly)
         {
             var targetRot = rotation - group * 45f.Degrees();
-            var targetPos = deepblue.Position + targetRot.ToDirection() * (deepblue.HitboxRadius + 1.5f);
-            var targetSd = new SDCircle(targetPos, radius);
-            Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+            return (deepblue.Position + targetRot.ToDirection() * (deepblue.HitboxRadius + 1.5f), radius);
         }
         else if (CurrentState == State.Snaking)
         {
@@ -251,7 +278,7 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
             if (waters.Any())
             {
                 if (!waters[pcSlot])
-                    return;
+                    return null;
             }
 
             var middle = new WPos(position.X, 100f);
@@ -285,8 +312,7 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
 
             // shift a little so circle isn't right on arena bound
             targetPos += new WDir(1f, 0f);
-            var targetSd = new SDCircle(targetPos, radius);
-            Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger, 2f);
+            return (targetPos, radius);
         }
         else if (CurrentState == State.SplitArena)
         {
@@ -331,17 +357,14 @@ sealed class AlleyOopWater(BossModule module) : Components.GenericBaitAway(modul
                 };
             }
 
-            var targetSd = new SDCircle(targetPos, radius);
-            Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+            return targetPos == default ? null : (targetPos, radius);
         }
         else
         {
             // NA and JP use same strat
             var north = 180f.Degrees();
             var targetRot = north - group * 45f.Degrees();
-            var targetPos = Arena.Center + targetRot.ToDirection() * (group % 2 == 0 ? 18f : 25.5f);
-            var targetSd = new SDCircle(targetPos, radius);
-            Arena.ZoneCircleOutline(targetPos, radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+            return (Arena.Center + targetRot.ToDirection() * (group % 2 == 0 ? 18f : 25.5f), radius);
         }
     }
 }
