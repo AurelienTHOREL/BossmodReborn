@@ -149,7 +149,7 @@ public sealed class UILogPlannerWindow : UIWindow
             if (cls == Class.None)
                 continue;
 
-            var name = actor?.Name ?? (member.Name.Length > 0 ? member.Name : "?");
+            var name = actor?.Name is { Length: > 0 } actorName ? actorName : "?";
             if (!optionsByClass.TryGetValue(cls, out var options))
                 optionsByClass[cls] = options = LogPlanGenerator.StandardModulesFor(cls);
             if (options.Count == 0)

@@ -427,7 +427,6 @@ sealed class AIBehaviour(AIController ctrl, RotationModuleManager autorot, Prese
             // there's nothing to protect - don't block forced movement, otherwise we can get stuck in an endless cast/interrupt loop without ever actually moving away from danger
             ctrl.AllowInterruptingCastByMovement = player.CastInfo == null || _naviDecision.LeewaySeconds <= player.CastInfo.RemainingTime - 0.5d;
             ctrl.ForceCancelCastMechanicAI = false;
-            ctrl.ForceCancelCast = false;
             if (ctrl.UseTeleport)
             {
                 // dodge case: current spot is inside a pending zone - stand still (keep uptime), snap at the margin.

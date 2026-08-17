@@ -10,7 +10,6 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
     public WPos? NaviTargetPos;
     public float? NaviTargetVertical;
     public bool AllowInterruptingCastByMovement;
-    public bool ForceCancelCast;
     public bool UseTeleport; // teleport mode active this frame: TeleportTo replaces walk input entirely
     public bool ForceTeleport; // danger deadline reached: teleport now even mid-cast
     public bool HoldTeleport; // standing in a pending-but-not-imminent zone: stand still, don't TP yet
@@ -29,7 +28,6 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
         NaviTargetPos = null;
         NaviTargetVertical = null;
         AllowInterruptingCastByMovement = false;
-        ForceCancelCast = false;
         UseTeleport = false;
         ForceTeleport = false;
         HoldTeleport = false;
@@ -64,9 +62,10 @@ sealed class AIController(WorldState ws, ActionManagerEx amex, MovementOverride 
         // overrides the cast gate; HoldTeleport (pending zone, not yet imminent) delays for uptime.
         if (UseTeleport)
         {
-            // ForceCancelCast is false in TP mode today (gaze/pyretic disables TP mode), but keep the
-            // cancel path live in case a future branch sets both flags
-            hints.ForceCancelCast |= ForceCancelCast && castInProgress;
+            // both AI cancel flags are false in TP mode today (gaze/pyretic disables TP mode), but keep
+            // the cancel path live in case a future branch sets them
+            hints.ForceCancelCastMechanic |= ForceCancelCastMechanicAI && castInProgress;
+            hints.ForceCancelCastOther |= ForceCancelCastOtherAI && castInProgress;
             if (NaviTargetPos != null && !moveRequested && (NaviTargetPos.Value - player.Position).LengthSq() > 0.04f
                 && (ForceTeleport || !HoldTeleport && !_amex.MoveMightInterruptCast))
             {
