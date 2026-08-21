@@ -45,11 +45,10 @@ public unsafe struct MultiboxSyncState
     public MultiboxSlotData Slot7;
 
     public byte DiveEndFlags;       // bit 0: enable invuln, bit 1: disable invuln (pulse)
-    public byte CommandFlags;       // bit 0: AI on, bit 1: AI off, bit 2: preset sync, bit 3: macro A, bit 4: macro B, bit 5: TP-to-target pulse (uses TpTargetX/Y/Z), bit 6: reserved, bit 7: leave duty
+    public byte CommandFlags;       // bit 0: AI on, bit 1: AI off, bit 2: preset sync, bit 3: macro A, bit 4: RSR off (via RSR IPC), bit 5: TP-to-target pulse (uses TpTargetX/Y/Z), bit 6: reserved, bit 7: leave duty
     public byte ResolutionActive;   // 1 if resolution engine is driving positions
     public byte ResolutionFlags;    // bit 0: sprint, bit 1: cancel cast, bit 2: stop autoattack (per-slot in SlotData)
     public byte MacroNumberA;       // macro number for "Run Macro" command (0-99)
-    public byte MacroNumberB;       // macro number for "RSR Off" command (0-99)
     public fixed byte ActivePresetName[PresetNameMaxBytes];
 
     // main's per-slot EFFECTIVE assignments (global + per-fight override + live remap), aligned

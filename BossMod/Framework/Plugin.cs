@@ -216,7 +216,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 if ((flags & 2) != 0)
                     _pendingDiveEndDisable = true;
             },
-            cmd => _mboxCmdWriter?.WriteCommand(cmd));
+            cmd => _mboxCmdWriter?.WriteCommand(cmd),
+            () => _rsr.TurnOff());
         _mboxPositionalTp = new(_ws, _hints, _amex, _mboxConfig);
         _partyRoles = new(_ws);
         _wndBossmod = new(_bossmod, _zonemod);
@@ -1053,7 +1054,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             return;
 
         Service.Log("[MultiboxSync] Wipe detected, firing RSR Off");
-        ExecuteGameMacro(_mboxConfig.RsrOffMacroNumber);
+        _rsr.TurnOff();
         if (_mboxConfig.Role == MultiboxRole.Main)
             _mboxState.CommandFlags |= 0x10;
     }
@@ -1257,7 +1258,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var aiOffPulse = (state.CommandFlags & 2) != 0 && (_mboxPrevCommandFlags & 2) == 0;
         var presetPulse = (state.CommandFlags & 4) != 0 && (_mboxPrevCommandFlags & 4) == 0;
         var macroAPulse = (state.CommandFlags & 0x08) != 0 && (_mboxPrevCommandFlags & 0x08) == 0;
-        var macroBPulse = (state.CommandFlags & 0x10) != 0 && (_mboxPrevCommandFlags & 0x10) == 0;
+        var rsrOffPulse = (state.CommandFlags & 0x10) != 0 && (_mboxPrevCommandFlags & 0x10) == 0;
         var tpPulse = (state.CommandFlags & 0x20) != 0 && (_mboxPrevCommandFlags & 0x20) == 0;
         var leavePulse = (state.CommandFlags & 0x80) != 0 && (_mboxPrevCommandFlags & 0x80) == 0;
 
@@ -1288,8 +1289,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }
         if (macroAPulse)
             ExecuteGameMacro(state.MacroNumberA);
-        if (macroBPulse)
-            ExecuteGameMacro(state.MacroNumberB);
+        if (rsrOffPulse)
+        {
+            _rsr.TurnOff();
+            Service.Log("[MultiboxSync] RSR off pulse received");
+        }
         if (tpPulse)
         {
             var dest = new Vector3(state.TpTargetX, state.TpTargetY, state.TpTargetZ);
@@ -1470,7 +1474,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
         _mboxState.SetPresetName(_rotation.Preset?.Name);
         _mboxState.MacroNumberA = (byte)Math.Clamp(_mboxConfig.SyncMacroNumber, 0, 99);
-        _mboxState.MacroNumberB = (byte)Math.Clamp(_mboxConfig.RsrOffMacroNumber, 0, 99);
 
         _mboxState.FrameSequence++;
         _mboxWriter.Write(ref _mboxState);

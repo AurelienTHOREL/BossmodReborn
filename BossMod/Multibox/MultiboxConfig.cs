@@ -45,10 +45,7 @@ sealed class MultiboxConfig : ConfigNode
     [PropertyDisplay("Macro number for 'Run Macro' button (0-99, individual)")]
     public int SyncMacroNumber = 50;
 
-    [PropertyDisplay("Macro number for 'RSR Off' button (0-99, individual)")]
-    public int RsrOffMacroNumber = 99;
-
-    [PropertyDisplay("Auto RSR Off on wipe (combat end while dead)")]
+    [PropertyDisplay("Auto RSR Off on wipe (combat end while dead)", tooltip: "Switches Rotation Solver Reborn to Off via its IPC on self and all alts.")]
     public bool RsrOffOnWipe = true;
 
     [PropertyDisplay("Ctrl+LMB TP self + alts to clicked world position (Main only)")]

@@ -4,7 +4,7 @@ using Dalamud.Bindings.ImGui;
 namespace BossMod;
 
 // ImGui window for the main client to assign per-role positions for mechanics
-sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, RotationModuleManager rotation, Func<MultiboxAltReport> getAltReport, Func<long> getFrameSequence, Action<byte> setCommandFlags, Action<byte> setDiveEndFlags, Action<string> sendAltCommand) : UIWindow("Multibox Position Editor###mbox_pos", false, new(380, 580))
+sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, RotationModuleManager rotation, Func<MultiboxAltReport> getAltReport, Func<long> getFrameSequence, Action<byte> setCommandFlags, Action<byte> setDiveEndFlags, Action<string> sendAltCommand, Action rsrOff) : UIWindow("Multibox Position Editor###mbox_pos", false, new(380, 580))
 {
     private enum Preset { None, Cardinals, Intercardinals, ClockSpots, LightParties, StackCenter }
 
@@ -241,8 +241,8 @@ sealed class MultiboxPositionEditor(BossModuleManager bossmod, WorldState ws, Ro
         ImGui.SameLine();
         if (ImGui.Button("RSR Off"))
         {
-            // Execute RSR off macro locally on main + send to alts
-            Plugin.ExecuteGameMacro(mboxCfg.RsrOffMacroNumber);
+            // switch RSR to Off locally on main + send the same pulse to alts
+            rsrOff();
             setCommandFlags(0x10);
         }
         ImGui.SameLine();

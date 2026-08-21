@@ -5,7 +5,8 @@ namespace BossMod;
 public sealed class RotationSolverRebornModule : IDisposable
 {
     private readonly IDalamudPluginInterface _pluginInterface;
-    private readonly ICallGateSubscriber<SpecialCommandType, object> _changeOperationMode;
+    private readonly ICallGateSubscriber<SpecialCommandType, object> _triggerSpecialState;
+    private readonly ICallGateSubscriber<StateCommandType, object> _changeOperatingMode;
     private readonly ICallGateSubscriber<SpecialCommandType, float, object> _triggerSpecialStateWithDuration;
     private readonly ICallGateSubscriber<byte> _getDesiredPositional;
     private readonly ICallGateSubscriber<byte, object?> _desiredPositionalChanged;
@@ -19,7 +20,8 @@ public sealed class RotationSolverRebornModule : IDisposable
     public RotationSolverRebornModule(IDalamudPluginInterface pluginInterface)
     {
         _pluginInterface = pluginInterface;
-        _changeOperationMode = pluginInterface.GetIpcSubscriber<SpecialCommandType, object>("RotationSolverReborn.TriggerSpecialState");
+        _triggerSpecialState = pluginInterface.GetIpcSubscriber<SpecialCommandType, object>("RotationSolverReborn.TriggerSpecialState");
+        _changeOperatingMode = pluginInterface.GetIpcSubscriber<StateCommandType, object>("RotationSolverReborn.ChangeOperatingMode");
         _triggerSpecialStateWithDuration = pluginInterface.GetIpcSubscriber<SpecialCommandType, float, object>("RotationSolverReborn.TriggerSpecialStateWithDuration");
         _getDesiredPositional = pluginInterface.GetIpcSubscriber<byte>("RotationSolverReborn.GetDesiredPositional");
         _desiredPositionalChanged = pluginInterface.GetIpcSubscriber<byte, object?>("RotationSolverReborn.ActionUpdater.DesiredPositionalChanged");
@@ -62,9 +64,31 @@ public sealed class RotationSolverRebornModule : IDisposable
         }
     }
 
-    public void PauseRSR() => _changeOperationMode.InvokeAction(SpecialCommandType.NoCasting);
+    public void PauseRSR() => _triggerSpecialState.InvokeAction(SpecialCommandType.NoCasting);
 
-    public void UnPauseRSR() => _changeOperationMode.InvokeAction(SpecialCommandType.EndSpecial);
+    public void UnPauseRSR() => _triggerSpecialState.InvokeAction(SpecialCommandType.EndSpecial);
+
+    // switch RSR's operating mode (Off/Auto/Manual/...); returns false if the IPC call did not go through
+    public bool ChangeOperatingMode(StateCommandType mode)
+    {
+        if (!IsInstalled)
+        {
+            Service.Log($"[RSR] ChangeOperatingMode({mode}) skipped: RSR is not installed");
+            return false;
+        }
+        try
+        {
+            _changeOperatingMode.InvokeAction(mode);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Service.Log($"[RSR] ChangeOperatingMode({mode}) failed: {e}");
+            return false;
+        }
+    }
+
+    public bool TurnOff() => ChangeOperatingMode(StateCommandType.Off);
 
     public void TriggerSpecialStateWithDuration(SpecialCommandType specialCommand, float duration) => _triggerSpecialStateWithDuration.InvokeAction(specialCommand, duration);
 
@@ -95,6 +119,18 @@ public sealed class RotationSolverRebornModule : IDisposable
         3 => Positional.Front,
         _ => Positional.Any,
     };
+
+    // mirrors RotationSolver.Basic.Data.StateCommandType
+    public enum StateCommandType : byte
+    {
+        Off,
+        Auto,
+        TargetOnly,
+        Manual,
+        AutoDuty,
+        Henched,
+        PvP,
+    }
 
     public enum SpecialCommandType : byte
     {
