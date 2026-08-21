@@ -42,6 +42,9 @@ sealed class MultiboxConfig : ConfigNode
     [PropertyDisplay("Sync coordination plans to alts", tooltip: "Pushes the selected coordination plan to alts whenever it is saved or selected on Main, so every client executes the same plan. Pick the plan from the Coordination dropdown in /bmr mbox ui. Manual push: /bmr mbox syncplan.")]
     public bool SyncCoordinationPlans = true;
 
+    [PropertyDisplay("Sync encounter-specific settings to alts", tooltip: "Pushes the active encounter's settings (the fight's own assignments, under Encounter-specific settings) to alts when the module loads and whenever you edit them on Main, so every client resolves the fight the same way. Overwrites and saves those settings on the alts. Manual push: /bmr mbox syncconfig.")]
+    public bool SyncEncounterConfigs = true;
+
     [PropertyDisplay("Macro number for 'Run Macro' button (0-99, individual)")]
     public int SyncMacroNumber = 50;
 

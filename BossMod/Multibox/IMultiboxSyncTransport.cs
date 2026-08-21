@@ -56,10 +56,23 @@ public interface IMultiboxCdPlanSyncReader : IDisposable
     bool TryReadCdPlanBatch(out string batchJson);
 }
 
+// encounter-specific config nodes (Main -> alts): latest-wins, delivered to late joiners so an
+// alt that connects or reloads mid-session picks up the config Main is currently running
+interface IMultiboxEncounterConfigSyncWriter : IDisposable
+{
+    void WriteEncounterConfig(string configJson);
+}
+
+interface IMultiboxEncounterConfigSyncReader : IDisposable
+{
+    bool TryReadEncounterConfig(out string configJson);
+}
+
 public static class MultiboxMessageType
 {
     public const byte SyncState = 0x00;
     public const byte CoordinationPlan = 0x01;
     public const byte TextCommand = 0x02;
     public const byte CdPlanBatch = 0x03;
+    public const byte EncounterConfig = 0x04;
 }

@@ -8,7 +8,7 @@ namespace BossMod;
 // Alt client TCP reader: connects to main's TCP server and receives MultiboxSyncState
 sealed class TcpSyncClient :
     IMultiboxSyncReader, IMultiboxAltReportWriter, IMultiboxPlanSyncReader, IMultiboxCmdSyncReader,
-    IMultiboxCdPlanSyncReader
+    IMultiboxCdPlanSyncReader, IMultiboxEncounterConfigSyncReader
 {
     private readonly string _address;
     private readonly int _port;
@@ -26,6 +26,7 @@ sealed class TcpSyncClient :
     private string? _pendingPlanJson; // latest-wins, drained by TryRead(out string)
     private string? _pendingCmd; // latest-wins, drained by TryReadCommand
     private string? _pendingCdPlanJson; // latest-wins, drained by TryReadCdPlanBatch
+    private string? _pendingEncCfgJson; // latest-wins, drained by TryReadEncounterConfig
 
     public TcpSyncClient(string address, int port)
     {
@@ -85,6 +86,16 @@ sealed class TcpSyncClient :
             _pendingCdPlanJson = null;
         }
         return batchJson.Length != 0;
+    }
+
+    public bool TryReadEncounterConfig(out string configJson)
+    {
+        lock (_stateLock)
+        {
+            configJson = _pendingEncCfgJson ?? "";
+            _pendingEncCfgJson = null;
+        }
+        return configJson.Length != 0;
     }
 
     public void Write(ref MultiboxAltReportSlot slot, int slotIndex)
@@ -185,6 +196,14 @@ sealed class TcpSyncClient :
                                     payloadBuf, 1, (int)payloadLen - 1);
                                 lock (_stateLock)
                                     _pendingCdPlanJson = json;
+                                break;
+                            }
+                            case MultiboxMessageType.EncounterConfig:
+                            {
+                                var json = Encoding.UTF8.GetString(
+                                    payloadBuf, 1, (int)payloadLen - 1);
+                                lock (_stateLock)
+                                    _pendingEncCfgJson = json;
                                 break;
                             }
                         }

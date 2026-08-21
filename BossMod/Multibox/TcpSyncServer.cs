@@ -12,7 +12,7 @@ namespace BossMod;
 // dropped (safe for state sync since only the newest frame matters).
 sealed class TcpSyncServer :
     IMultiboxSyncWriter, IMultiboxAltReportReader, IMultiboxPlanSyncWriter, IMultiboxCmdSyncWriter,
-    IMultiboxCdPlanSyncWriter
+    IMultiboxCdPlanSyncWriter, IMultiboxEncounterConfigSyncWriter
 {
     private sealed class ClientEntry(TcpClient client, long cmdVersion)
     {
@@ -20,6 +20,7 @@ sealed class TcpSyncServer :
         public long SentPlanVersion; // last plan version delivered to this client (0 = none)
         public long SentCmdVersion = cmdVersion; // starts at current version: late joiners never replay old commands
         public long SentCdPlanVersion; // last cd-plan version delivered (0 = none == late joiner)
+        public long SentEncCfgVersion; // last encounter-config version delivered (0 = none == late joiner)
     }
 
     private readonly TcpListener _listener;
@@ -51,6 +52,11 @@ sealed class TcpSyncServer :
     // current batch, same semantics as the coordination plan).
     private byte[]? _latestCdPlanMessage;
     private long _cdPlanVersion;
+    // Latest encounter-config message (same framing as the plan message). Versioned so the sender
+    // delivers it once per client, including clients that connect later - an alt that joins after
+    // main entered the fight still lands on main's config.
+    private byte[]? _latestEncCfgMessage;
+    private long _encCfgVersion;
 
     public event Action<TcpClient>? OnClientConnected;
 
@@ -167,6 +173,28 @@ sealed class TcpSyncServer :
         return true;
     }
 
+    // Called from the main (UI) thread when an encounter config should be pushed to alts.
+    public void WriteEncounterConfig(string configJson)
+    {
+        // Same padding guard as plans: a payload of exactly MultiboxSyncState.TotalSize bytes
+        // would be parsed by the client as a legacy raw state frame.
+        if (1 + Encoding.UTF8.GetByteCount(configJson) == MultiboxSyncState.TotalSize)
+            configJson += " ";
+
+        var payload = Encoding.UTF8.GetBytes(configJson);
+        var message = new byte[4 + 1 + payload.Length];
+        BitConverter.TryWriteBytes(message.AsSpan(0, 4), (uint)(1 + payload.Length));
+        message[4] = MultiboxMessageType.EncounterConfig;
+        payload.CopyTo(message.AsSpan(5));
+
+        lock (_latestLock)
+        {
+            _latestEncCfgMessage = message;
+            ++_encCfgVersion;
+        }
+        _latestReady.Set();
+    }
+
     private void SenderLoop()
     {
         while (!_cts.IsCancellationRequested)
@@ -202,6 +230,8 @@ sealed class TcpSyncServer :
             long cmdVersion;
             byte[]? cdPlanMessage;
             long cdPlanVersion;
+            byte[]? encCfgMessage;
+            long encCfgVersion;
             lock (_latestLock)
             {
                 sendState = _latestDirty;
@@ -216,9 +246,11 @@ sealed class TcpSyncServer :
                 cmdVersion = _cmdVersion;
                 cdPlanMessage = _latestCdPlanMessage;
                 cdPlanVersion = _cdPlanVersion;
+                encCfgMessage = _latestEncCfgMessage;
+                encCfgVersion = _encCfgVersion;
                 _latestReady.Reset();
             }
-            if (!sendState && planMessage == null && cmdMessage == null && cdPlanMessage == null)
+            if (!sendState && planMessage == null && cmdMessage == null && cdPlanMessage == null && encCfgMessage == null)
                 continue;
 
             lock (_clients)
@@ -245,6 +277,11 @@ sealed class TcpSyncServer :
                         {
                             stream.Write(cdPlanMessage);
                             entry.SentCdPlanVersion = cdPlanVersion;
+                        }
+                        if (encCfgMessage != null && entry.SentEncCfgVersion != encCfgVersion)
+                        {
+                            stream.Write(encCfgMessage);
+                            entry.SentEncCfgVersion = encCfgVersion;
                         }
                         // Non-blocking read of alt reports from this client
                         ReadAltReport(entry.Client);

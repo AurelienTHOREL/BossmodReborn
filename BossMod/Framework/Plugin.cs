@@ -56,6 +56,17 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private IMultiboxCmdSyncReader? _mboxCmdReader;
     private IMultiboxCdPlanSyncWriter? _mboxCdPlanWriter;
     private IMultiboxCdPlanSyncReader? _mboxCdPlanReader;
+    private IMultiboxEncounterConfigSyncWriter? _mboxEncCfgWriter;
+    private IMultiboxEncounterConfigSyncReader? _mboxEncCfgReader;
+    // encounter config node currently tracked for push on Main: the loaded boss module's
+    // ConfigType. Edits to it mark a deadline rather than pushing immediately, so dragging a
+    // slider (which fires Modified every frame) coalesces into a single message.
+    private ConfigNode? _mboxEncCfgNode;
+    private EventSubscription? _mboxEncCfgSub;
+    private EventSubscription? _mboxModuleLoadedSub;
+    private EventSubscription? _mboxModuleActivatedSub;
+    private DateTime _mboxEncCfgPushDeadline; // default = nothing pending
+    private static readonly TimeSpan MboxEncCfgDebounce = TimeSpan.FromSeconds(0.5);
     private long _mboxLastCdPlanBatchId;
     private byte _mboxLastCdPlanStatus;
     // batch drained from the reader but not yet applied because Party.Player() was transiently
@@ -256,6 +267,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _configUI.Dispose();
         _mboxPlanModifiedSub?.Dispose();
         _mboxPlanListSub?.Dispose();
+        _mboxModuleLoadedSub?.Dispose();
+        _mboxModuleActivatedSub?.Dispose();
+        _mboxEncCfgSub?.Dispose();
         _mboxWriter?.Dispose();
         _mboxReader?.Dispose();
         // plugin unload tears down the alt session (if any) — never leave a role snapshot behind
@@ -274,8 +288,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
             cmdReader.Dispose();
         if (_mboxCdPlanWriter is IDisposable cdWriter && cdWriter != _mboxWriter as IDisposable)
             cdWriter.Dispose();
+        if (_mboxEncCfgWriter is IDisposable encCfgWriter && encCfgWriter != _mboxWriter as IDisposable)
+            encCfgWriter.Dispose();
         if (_mboxCdPlanReader is IDisposable cdReader && cdReader != _mboxReader as IDisposable)
             cdReader.Dispose();
+        if (_mboxEncCfgReader is IDisposable encCfgReader && encCfgReader != _mboxReader as IDisposable)
+            encCfgReader.Dispose();
         _partyRoles.Dispose();
         _mbox.Dispose();
         _dtr.Dispose();
@@ -873,6 +891,32 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 _mboxPlanWriter.Write(Coordination.CoordinationPlanSync.Serialize(syncPlan));
                 Service.ChatGui.Print($"[BMR] Multibox: coordination plan '{syncPlan.Name}' pushed to alts.");
                 break;
+            case "SYNCCONFIG":
+                if (_mboxConfig.Role != MultiboxRole.Main)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox sync commands are only available on Main.");
+                    return;
+                }
+                if (_mboxEncCfgWriter == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: encounter config sync transport not initialized.");
+                    return;
+                }
+                var syncCfgModule = _bossmod.ActiveModule ?? (_bossmod.LoadedModules.Count > 0 ? _bossmod.LoadedModules[0] : null);
+                if (syncCfgModule == null)
+                {
+                    Service.ChatGui.Print("[BMR] Multibox: enter the encounter first (no boss module loaded).");
+                    return;
+                }
+                var syncCfgNode = EncounterConfigSync.NodeFor(Service.Config, syncCfgModule.Info?.ConfigType);
+                if (syncCfgNode == null)
+                {
+                    Service.ChatGui.Print($"[BMR] Multibox: {syncCfgModule.GetType().Name} has no encounter-specific settings to sync.");
+                    return;
+                }
+                SendEncounterConfigToAlts(syncCfgNode);
+                Service.ChatGui.Print($"[BMR] Multibox: encounter config '{syncCfgNode.GetType().Name}' pushed to alts.");
+                break;
             case "POSITIONS":
                 if (split.Length > 2)
                 {
@@ -981,9 +1025,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 Service.ChatGui.Print($"[BMR] Position sync: {(_mboxConfig.SyncPositionOverrides ? "on" : "off")}");
                 Service.ChatGui.Print($"[BMR] DiveEnd sync: {(_mboxConfig.SyncDiveEndInvuln ? "on" : "off")}");
                 Service.ChatGui.Print($"[BMR] Coordination plan sync: {(_mboxConfig.SyncCoordinationPlans ? "on" : "off")}");
+                Service.ChatGui.Print($"[BMR] Encounter config sync: {(_mboxConfig.SyncEncounterConfigs ? "on" : "off")}"
+                    + (_mboxEncCfgNode != null ? $" (tracking {_mboxEncCfgNode.GetType().Name})" : ""));
                 break;
             default:
-                Service.ChatGui.Print($"[BMR] Unknown mbox command: {split[1]}. Use: ui, syncai, syncpreset, syncplan, positions, diveend, de, tp, cmd, clear, status.");
+                Service.ChatGui.Print($"[BMR] Unknown mbox command: {split[1]}. Use: ui, syncai, syncpreset, syncplan, syncconfig, positions, diveend, de, tp, cmd, clear, status.");
                 break;
         }
     }
@@ -1074,6 +1120,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxPlanWriter = server;
                         _mboxCmdWriter = server;
                         _mboxCdPlanWriter = server;
+                        _mboxEncCfgWriter = server;
                     }
                     else
                     {
@@ -1083,6 +1130,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxCmdWriter = new MultiboxCmdSyncWriter(_mboxConfig.SyncGroupName);
                         _mboxCdPlanWriter =
                             new MultiboxCdPlanSyncMMFWriter(_mboxConfig.SyncGroupName);
+                        _mboxEncCfgWriter =
+                            new MultiboxEncounterConfigSyncWriter(_mboxConfig.SyncGroupName);
                     }
                     break;
                 case MultiboxRole.Alt:
@@ -1094,6 +1143,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxPlanReader = client;
                         _mboxCmdReader = client;
                         _mboxCdPlanReader = client;
+                        _mboxEncCfgReader = client;
                     }
                     else
                     {
@@ -1103,6 +1153,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         _mboxCmdReader = new MultiboxCmdSyncReader(_mboxConfig.SyncGroupName);
                         _mboxCdPlanReader =
                             new MultiboxCdPlanSyncMMFReader(_mboxConfig.SyncGroupName);
+                        _mboxEncCfgReader =
+                            new MultiboxEncounterConfigSyncReader(_mboxConfig.SyncGroupName);
                     }
                     break;
             }
@@ -1127,6 +1179,56 @@ public sealed class Plugin : IAsyncDalamudPlugin
             });
             _mboxPlanListSub = coordDB.ListModified.Subscribe(SendCoordinationPlanToAlts);
         }
+
+        // Main tracks the loaded encounter's config node: pushing on load (rather than only on
+        // edit) is what gets alts onto settings that were edited outside the instance
+        if (_mboxEncCfgWriter != null)
+        {
+            _mboxModuleLoadedSub = _bossmod.ModuleLoaded.Subscribe(TrackEncounterConfig);
+            _mboxModuleActivatedSub = _bossmod.ModuleActivated.Subscribe(TrackEncounterConfig);
+        }
+    }
+
+    // starts tracking the given module's config node for sync and pushes its current state; a
+    // module without a config node (most of them) just stops tracking whatever came before.
+    // Tracking itself ignores the sync toggle, so turning sync on mid-session takes effect from
+    // the next edit rather than only from the next module load.
+    private void TrackEncounterConfig(BossModule module)
+    {
+        if (_mboxEncCfgWriter == null)
+            return;
+
+        var node = EncounterConfigSync.NodeFor(Service.Config, module.Info?.ConfigType);
+        if (ReferenceEquals(node, _mboxEncCfgNode))
+            return;
+
+        _mboxEncCfgSub?.Dispose();
+        _mboxEncCfgSub = null;
+        _mboxEncCfgNode = node;
+        // an edit still pending for the previous node is dropped: on a latest-wins channel,
+        // pushing it now would only be overwritten by the new node in the same frame
+        _mboxEncCfgPushDeadline = default;
+        if (node == null)
+            return;
+
+        _mboxEncCfgSub = node.Modified.Subscribe(() =>
+        {
+            if (_mboxConfig.SyncEncounterConfigs)
+                _mboxEncCfgPushDeadline = DateTime.UtcNow + MboxEncCfgDebounce;
+        });
+        if (_mboxConfig.SyncEncounterConfigs)
+            SendEncounterConfigToAlts(node);
+    }
+
+    // auto pushes are gated by SyncEncounterConfigs at their call sites; /bmr mbox syncconfig
+    // pushes unconditionally, same as /bmr mbox syncplan
+    private void SendEncounterConfigToAlts(ConfigNode node)
+    {
+        _mboxEncCfgPushDeadline = default;
+        if (_mboxEncCfgWriter == null)
+            return;
+        _mboxEncCfgWriter.WriteEncounterConfig(EncounterConfigSync.Serialize(node));
+        Service.Log($"[MultiboxSync] Encounter config '{node.GetType().Name}' pushed to alts");
     }
 
     private void SendCoordinationPlanToAlts(Type encounter)
@@ -1159,6 +1261,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 _mboxLastCoordPlanName = planName;
                 Service.Log($"[MultiboxSync] Coordination plan sync: applied '{planName}'");
             }
+        }
+
+        // encounter config sync is likewise independent of the per-frame state stream; applying
+        // fires the node's Modified event, which persists it through the normal config save path
+        if (_mboxConfig.SyncEncounterConfigs && _mboxEncCfgReader?.TryReadEncounterConfig(out var encCfgJson) == true)
+        {
+            var appliedCfg = EncounterConfigSync.Apply(Service.Config, encCfgJson);
+            if (appliedCfg != null)
+                Service.Log($"[MultiboxSync] Encounter config sync: applied {appliedCfg.Name}");
         }
 
         // cd-plan batch sync is likewise independent of the per-frame state stream. A newer batch
@@ -1405,6 +1516,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         if (_mboxConfig.Role != MultiboxRole.Main || _mboxWriter == null)
             return;
+
+        // debounced encounter config push; deliberately before the player check, since a config
+        // edit is worth delivering even while main is between zones
+        if (_mboxEncCfgPushDeadline != default && DateTime.UtcNow >= _mboxEncCfgPushDeadline && _mboxEncCfgNode is { } encCfgNode)
+            SendEncounterConfigToAlts(encCfgNode);
 
         var player = _ws.Party.Player();
         if (player == null)
