@@ -51,14 +51,14 @@ public class LearningBackfillTests
 
         var first = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
 
-        Assert.Equal(1, first);
+        Assert.Equal(1, first.Processed);
         Assert.NotEmpty(store.Records);
         Assert.Contains($"x.log|{moduleType.FullName}", store.ProcessedLogs);
         var recordedPulls = store.Records.Values.Sum(r => r.Pulls.Count);
 
         var second = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
 
-        Assert.Equal(0, second);
+        Assert.Equal(0, second.Processed);
         Assert.Equal(recordedPulls, store.Records.Values.Sum(r => r.Pulls.Count)); // store unchanged
     }
 
@@ -72,11 +72,11 @@ public class LearningBackfillTests
 
         // non-matching type first: 0 processed, but it must NOT block the matching type below
         var first = LearningBackfill.ProcessReplay(replay, nonMatching, store, shapes, new WPos(100f, 100f), 20f);
-        Assert.Equal(0, first);
+        Assert.Equal(0, first.Processed);
         Assert.Empty(store.Records);
 
         var second = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
-        Assert.Equal(1, second);
+        Assert.Equal(1, second.Processed);
         Assert.NotEmpty(store.Records);
 
         Assert.Contains($"z.log|{nonMatching.FullName}", store.ProcessedLogs);
@@ -99,7 +99,7 @@ public class LearningBackfillTests
         var processed = LearningBackfill.ProcessReplay(replay, typeof(LearningBackfillTests), store,
             new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
 
-        Assert.Equal(0, processed);
+        Assert.Equal(0, processed.Processed);
         Assert.Empty(store.Records);
         Assert.Contains($"y.log|{typeof(LearningBackfillTests).FullName}", store.ProcessedLogs);
     }
@@ -114,7 +114,7 @@ public class LearningBackfillTests
         var processed = LearningBackfill.ProcessReplay(replay, moduleType, store,
             new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
 
-        Assert.Equal(0, processed);
+        Assert.Equal(0, processed.Processed);
         Assert.Empty(store.Records);
     }
 
@@ -128,7 +128,7 @@ public class LearningBackfillTests
         var processed = LearningBackfill.ProcessReplay(replay, moduleType, store,
             new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
 
-        Assert.Equal(0, processed);
+        Assert.Equal(0, processed.Processed);
         Assert.Empty(store.Records);
     }
 
@@ -143,7 +143,7 @@ public class LearningBackfillTests
         var processed = LearningBackfill.ProcessReplay(replay, moduleType, store,
             new StubShapes(UntargetedCircle), new WPos(100f, 100f), 20f);
 
-        Assert.Equal(0, processed);
+        Assert.Equal(0, processed.Processed);
         Assert.Empty(store.Records);
     }
 
@@ -157,8 +157,8 @@ public class LearningBackfillTests
         var first = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
         var second = LearningBackfill.ProcessReplay(replay, moduleType, store, shapes, new WPos(100f, 100f), 20f);
 
-        Assert.Equal(1, first);
-        Assert.Equal(1, second); // no stable identity -> never deduped
+        Assert.Equal(1, first.Processed);
+        Assert.Equal(1, second.Processed); // no stable identity -> never deduped
         Assert.Empty(store.ProcessedLogs);
     }
 
@@ -198,7 +198,7 @@ public class LearningBackfillTests
         var store = new LearningStore();
         var processed = LearningBackfill.ProcessReplay(replay, matchType, store, new SheetShapeProvider(), default, 30f);
 
-        Assert.True(processed > 0);
+        Assert.True(processed.Processed > 0);
         Assert.NotEmpty(store.Records);
         foreach (var key in store.Records.Keys)
         {

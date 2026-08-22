@@ -10,8 +10,6 @@ using System.Threading.Tasks;
 
 namespace BossMod.Coordination.Learning;
 
-public sealed record class LearningReport(int NewEntries, int Refined, int Warnings, int Observing, List<string> Messages);
-
 // pure op-collection buffer for one pull: seeded with the world's CompareToInitial() snapshot at
 // ModuleActivated (the ReplayRecorder.cs:327-335 idiom), then every live op until ModuleDeactivated
 // hands the whole run to PullObserver for background replay. No policy here - just ordering.
@@ -80,9 +78,10 @@ public sealed class PullObserver : IDisposable
     private PendingResult? _pending;
     private int _analysisInFlight; // 0/1 via Interlocked: at most one background analysis at a time
 
-    // fired on the MAIN thread (from Update()) with the patched plan, so Task 15 can push it to
-    // multibox alts the same way the editor's manual patches are synced
-    public event Action<CoordinationPlan, LearningReport>? PatchApplied;
+    // fired on the MAIN thread (from Update()) once per analysed pull, so the host can surface what
+    // learning did. The plan argument is non-null only when a patch actually landed, which is also
+    // when Task 15 pushes it to multibox alts the way the editor's manual patches are synced.
+    public event Action<CoordinationPlan?, LearningReport>? PullAnalyzed;
 
     public PullObserver(WorldState ws, BossModuleManager mgr)
     {
@@ -228,66 +227,62 @@ public sealed class PullObserver : IDisposable
         }
     }
 
-    // main thread only: CAS against the live selected plan, then persist -> sync-notify (par.2.4)
+    // main thread only: CAS against the live selected plan, then persist -> sync-notify (par.2.4).
+    // Every pull leaves a changelog entry and fires PullAnalyzed, including the pulls that change
+    // nothing - a silent no-op was indistinguishable from learning being switched off.
     private void ApplyPending(PendingResult pending)
     {
         Service.Log($"[Learning] applying analysis result for {pending.ModuleType}: " +
             $"{pending.Result.Adjustments.Count} adjustments, {pending.Result.Warnings.Count} warnings, {pending.Result.MechanicsObserving} observing");
+
+        var rejected = new List<string>();
+        var patched = TryPatch(pending, rejected);
+        var report = LearningReport.From(pending.Result, rejected);
+        RecordChangelog(pending, report, patched != null, rejected);
+        PullAnalyzed?.Invoke(patched, report);
+    }
+
+    private CoordinationPlan? TryPatch(PendingResult pending, List<string> rejected)
+    {
         var current = CoordinationManager.SelectedPlan(pending.ModuleType);
         if (!ReferenceEquals(current, pending.PlanSnapshot))
         {
-            Service.Log($"[Learning] plan for {pending.ModuleType} changed since analysis started - dropping patch, keeping observations");
-            return;
+            rejected.Add("the selected plan changed while analysis was running - patch dropped, observations kept");
+            return null;
         }
-        if (current == null || pending.Result.Adjustments.Count == 0)
-            return;
+        if (current == null)
+        {
+            if (pending.Result.Adjustments.Count > 0)
+                rejected.Add($"no coordination plan is selected for {pending.ModuleType.Name} - nothing to patch (select one via /bmr coord)");
+            return null;
+        }
+        if (pending.Result.Adjustments.Count == 0)
+            return null;
 
-        var rejected = new List<string>();
         var patched = PlanPatcher.Apply(current, pending.Result.Adjustments, _ws, rejected);
         if (patched == null)
         {
-            if (rejected.Count > 0)
-                Service.Log($"[Learning] patch rejected for {pending.ModuleType}: {string.Join("; ", rejected)}");
-            return;
+            Service.Log($"[Learning] patch rejected for {pending.ModuleType}: {string.Join("; ", rejected)}");
+            return null;
         }
-
         if (CoordinationManager.Database is not { } db || !db.TryModifyPlan(current, patched))
         {
+            rejected.Add($"failed to persist the patched plan for {pending.ModuleType.Name}");
             Service.Log($"[Learning] failed to persist learned patch for {pending.ModuleType}");
-            return;
+            return null;
         }
-
-        PatchApplied?.Invoke(patched, BuildReport(pending.Result, rejected));
+        return patched;
     }
 
-    private static LearningReport BuildReport(AnalysisResult result, List<string> rejected)
+    // `rejected` rather than report.Messages: Messages already contains the warnings, which the
+    // changelog renders in their own section
+    private static void RecordChangelog(PendingResult pending, LearningReport report, bool applied, List<string> rejected)
     {
-        var newEntries = 0;
-        var refined = 0;
-        var messages = new List<string>(result.Warnings);
-        foreach (var adj in result.Adjustments)
-        {
-            switch (adj.Kind)
-            {
-                case AdjustmentKind.AddConstraint:
-                    // WipeAnalyzer.EmitInitialAdjustments always pairs an AddMovement for the same
-                    // role right after its AddConstraint (WipeAnalyzer.cs:134-143) - one learned
-                    // mechanic-role combo, so only the constraint counts toward NewEntries
-                    ++newEntries;
-                    break;
-                case AdjustmentKind.AddMovement:
-                    messages.Add($"added GoTo guidance for {adj.Fingerprint} role {adj.Role}");
-                    break;
-                case AdjustmentKind.RefineValue:
-                    ++refined;
-                    break;
-                case AdjustmentKind.DisableEntry:
-                    messages.Add($"disabled learned entry for {adj.Fingerprint}");
-                    break;
-            }
-        }
-        messages.AddRange(rejected);
-        return new(newEntries, refined, result.Warnings.Count, result.MechanicsObserving, messages);
+        var entry = new ChangelogEntry(DateTime.Now, "live pull", pending.ModuleType.Name, applied,
+            report.NewEntries, report.Refined, report.Disabled, report.Observing,
+            pending.Result.DeathsObserved, pending.Result.DeathsAttributed,
+            pending.Result.Notes, pending.Result.Warnings, rejected);
+        LearningChangelog.Append(LearningPaths.ChangelogFor(LearningDir(), pending.ModuleType), entry);
     }
 
     // spec par.2.1: one coverage query per role that died to an observed cast, so
@@ -346,10 +341,12 @@ public sealed class PullObserver : IDisposable
     // uses CoordinationPlanDatabase.RootPath when available (matches Plugin.cs's
     // ConfigDirectory + "/coordination" exactly); falls back to re-deriving it only if the database
     // failed to initialize (CoordinationManager.Initialize logs and leaves Database null on error)
-    private static string StorePathFor(Type moduleType)
+    private static string StorePathFor(Type moduleType) => LearningPaths.StoreFor(LearningDir(), moduleType);
+
+    private static string LearningDir()
     {
         var root = CoordinationManager.Database?.RootPath
             ?? Path.Combine(Service.PluginInterface.ConfigDirectory.FullName, "coordination");
-        return Path.Combine(root, "learning", moduleType.FullName + ".json");
+        return LearningPaths.DirectoryFor(root);
     }
 }

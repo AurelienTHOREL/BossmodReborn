@@ -1,4 +1,5 @@
 using BossMod;
+using BossMod.Coordination;
 using BossMod.Coordination.Learning;
 
 namespace ReplayDump;
@@ -17,7 +18,7 @@ public static class Program
         {
             "info" => Info(args[1]),
             "extract" when args.Length == 4 && args[2] == "-o" => Extract(args[1], args[3]),
-            "learn" when args.Length == 4 && args[2] == "--store" => Learn(args[1], args[3]),
+            "learn" => Learn(args[1..]),
             _ => Usage(),
         };
     }
@@ -26,7 +27,7 @@ public static class Program
     {
         Console.Error.WriteLine("usage: ReplayDump info <replay.log>");
         Console.Error.WriteLine("       ReplayDump extract <replay.log|dir> -o <outdir>");
-        Console.Error.WriteLine("       ReplayDump learn <replay.log|dir> --store <dir>");
+        Console.Error.WriteLine("       ReplayDump learn <replay.log|dir> --store <dir> [--plans <dir>] [--apply] [--jobs <n>]");
         return 2;
     }
 
@@ -97,10 +98,80 @@ public static class Program
         return failed == 0 ? 0 : 1; // partial success is still exit 1 — the ingester must know about failed encounters
     }
 
-    private static int Learn(string path, string storeDir)
+    // learn <path> --store <learningDir> [--plans <coordinationRoot>] [--apply]
+    // Without --apply nothing touches a plan: the store and the per-module changelog are still
+    // written, so a dry run is how you see what learning WOULD do. --apply needs --plans, since the
+    // adjustments have to land on a selected coordination plan.
+    private static int Learn(string[] args)
     {
-        var result = LearnCommand.Run(path, storeDir, new SheetShapeProvider(), ResolveArena, LoadReplay, Console.Out, Console.Error);
-        return result.ExitCode;
+        string? path = null, storeDir = null, plansDir = null;
+        var apply = false;
+        var jobs = 0; // 0 = auto
+        for (var i = 0; i < args.Length; ++i)
+        {
+            switch (args[i])
+            {
+                case "--store" when i + 1 < args.Length:
+                    storeDir = args[++i];
+                    break;
+                case "--plans" when i + 1 < args.Length:
+                    plansDir = args[++i];
+                    break;
+                case "--apply":
+                    apply = true;
+                    break;
+                case "--jobs" when i + 1 < args.Length && int.TryParse(args[i + 1], out var parsedJobs) && parsedJobs > 0:
+                    jobs = parsedJobs;
+                    ++i;
+                    break;
+                default:
+                    if (path != null)
+                        return Usage();
+                    path = args[i];
+                    break;
+            }
+        }
+        if (path == null || storeDir == null)
+            return Usage();
+        if (apply && plansDir == null)
+        {
+            Console.Error.WriteLine("--apply requires --plans <coordination plan directory>");
+            return 2;
+        }
+
+        var db = plansDir != null ? new CoordinationPlanDatabase(plansDir) : null;
+        var opts = new IngestOptions(path, storeDir, new SheetShapeProvider(), ResolveArena, LoadReplay, DateTime.Now)
+        {
+            Apply = apply,
+            MaxParallelism = jobs,
+            ApplyAdjustments = db == null ? null : (moduleType, adjustments, rejected) => ApplyTo(db, moduleType, adjustments, rejected),
+        };
+        return ReplayIngest.Run(opts, Console.Out, Console.Error).ExitCode;
+    }
+
+    private static bool ApplyTo(CoordinationPlanDatabase db, Type moduleType,
+        IReadOnlyList<PlanAdjustment> adjustments, List<string> rejected)
+    {
+        var plans = db.GetPlans(moduleType);
+        var plan = plans.SelectedIndex >= 0 && plans.SelectedIndex < plans.Plans.Count ? plans.Plans[plans.SelectedIndex] : null;
+        if (plan == null)
+        {
+            rejected.Add($"no coordination plan is selected for {moduleType.Name} in the supplied plan directory");
+            return false;
+        }
+        // no live WorldState offline: CoordinationValidator degrades to the checks that do not need
+        // one, which is the same contract the headless tests run under
+        if (PlanPatcher.Apply(plan, adjustments, null, rejected) is not { } patched)
+        {
+            rejected.Add("patch produced no applicable change");
+            return false;
+        }
+        if (!db.TryModifyPlan(plan, patched))
+        {
+            rejected.Add($"failed to persist the patched plan for {moduleType.Name}");
+            return false;
+        }
+        return true;
     }
 
     // mirrors PullExtractor.BuildArena: a live BossModule instance is the only source of real arena

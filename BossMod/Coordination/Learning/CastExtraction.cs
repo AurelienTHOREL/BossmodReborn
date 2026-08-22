@@ -91,8 +91,14 @@ public static class CastExtraction
         state.ClaimedResolves.Add(resolve);
         if (!HitsParty(resolve, ctx.RoleByInstance))
             return null;
-        if (StateAnchor.Map(ctx.Enc, cast.Time.Start) is not { } start || StateAnchor.Map(ctx.Enc, resolve.Timestamp) is not { } end)
+        if (StateAnchor.Map(ctx.Enc, cast.Time.Start) is not { } start || StateAnchor.Map(ctx.Enc, resolve.Timestamp) is null)
             return null;
+        // the resolve routinely lands in a LATER state than the cast (long telegraphs cross state
+        // boundaries). Both times end up in one PullSample and are consumed as a single window on
+        // the CAST's state timeline (WipeAnalyzer.Window, HasHandAuthoredDirective), so the resolve
+        // must be rebased onto the cast's state entry - reading it off its own state's clock made
+        // ResolveStateTime < CastStateTime and collapsed the learned window to zero length.
+        var resolveTime = start.Rebase(resolve.Timestamp);
 
         var key = (start.StateID, oid, cast.ID.ID);
         var occ = state.Occurrences.GetValueOrDefault(key);
@@ -107,7 +113,7 @@ public static class CastExtraction
 
         var roles = BuildRoleSamples(ctx, resolve, srcPos, srcRot);
         var fp = new MechanicFingerprint(start.StateID, oid, cast.ID.ID, occ);
-        var pull = new PullSample(start.TimeSinceActivation, end.TimeSinceActivation,
+        var pull = new PullSample(start.TimeSinceActivation, resolveTime,
             impactBoss.X, impactBoss.Z, impactArena.X, impactArena.Z, roles);
         return new(fp, pull, cast, src, ctx.DeadlyActions.Contains(resolve));
     }

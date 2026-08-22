@@ -24,6 +24,13 @@
 
   <ItemGroup>
     <ProjectReference Include="../../BossMod/BossModReborn.csproj" />
+    <!-- HeadlessEnv opens the game's sqpack directly so offline runs get action sheet data -->
+    <Reference Include="Lumina">
+      <HintPath>$(DalamudLibPath)Lumina.dll</HintPath>
+      <!-- Private=true so it lands in deps.json: unlike Lumina.Excel it is not pulled in
+           transitively, and the runtime will not probe the output folder for it otherwise -->
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <!-- host needs Dalamud's transitive dlls (Lumina etc.) that Private=false references don't copy -->

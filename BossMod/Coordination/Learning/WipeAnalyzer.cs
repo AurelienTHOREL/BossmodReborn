@@ -11,7 +11,18 @@ public sealed record class AnalysisInput(Replay Replay, Replay.Encounter Encount
     IReadOnlyDictionary<ulong, int> RoleByInstance, IReadOnlyDictionary<MechanicFingerprint, bool> ModuleCovered,
     IActionShapeProvider Shapes, WPos ArenaCenter, float ArenaRadius);
 
-public sealed record class AnalysisResult(List<PlanAdjustment> Adjustments, List<string> Warnings, int MechanicsObserving);
+public sealed record class AnalysisResult(List<PlanAdjustment> Adjustments, List<string> Warnings, int MechanicsObserving)
+{
+    // diagnostic breadcrumbs for the changelog: one line per mechanic explaining what the analysis
+    // decided and, when it decided nothing, which gate stopped it. Separate from Warnings, which
+    // are the subset the user is expected to act on.
+    public List<string> Notes { get; init; } = [];
+
+    // pull-level counters the changelog reports so a run that learns nothing is still legible
+    public int DeathsObserved { get; init; }
+    public int DeathsAttributed { get; init; }
+    public int MechanicsSeen { get; init; }
+}
 
 // orchestrates the post-wipe learning pass: records every observed mechanic into the store, then
 // derives plan adjustments from the refined store state (spec par.2.2/2.3). Mutates ONLY the store
@@ -39,26 +50,47 @@ public static class WipeAnalyzer
         // 2) adjustments from refined store state
         var adjustments = new List<PlanAdjustment>();
         var warnings = new List<string>();
+        var notes = new List<string>();
         var observing = 0;
-        foreach (var obs in observations.Where(o => o.AnyDeath).DistinctBy(o => o.Fingerprint))
-            EmitForMechanic(input, store, obs, adjustments, warnings, ref observing);
-        return new(adjustments, warnings, observing);
+        var lethal = observations.Where(o => o.AnyDeath).DistinctBy(o => o.Fingerprint).ToList();
+        foreach (var obs in lethal)
+            EmitForMechanic(input, store, obs, adjustments, warnings, notes, ref observing);
+
+        var attributed = deaths.Count(d => d.Hits.Count > 0);
+        if (deaths.Count > attributed)
+            notes.Add($"{deaths.Count - attributed} of {deaths.Count} death(s) had no attributable damage source - nothing to learn from them");
+        if (lethal.Count == 0 && deaths.Count > 0)
+            notes.Add($"{deaths.Count} death(s) but no telegraphed cast could be matched to them (instant abilities, adds without cast bars and damage-over-time are invisible to learning)");
+
+        return new(adjustments, warnings, observing)
+        {
+            Notes = notes,
+            DeathsObserved = deaths.Count,
+            DeathsAttributed = attributed,
+            MechanicsSeen = observations.Count,
+        };
     }
 
     private static void EmitForMechanic(AnalysisInput input, LearningStore store, CastObservation obs,
-        List<PlanAdjustment> adjustments, List<string> warnings, ref int observing)
+        List<PlanAdjustment> adjustments, List<string> warnings, List<string> notes, ref int observing)
     {
         var rec = store.GetOrAdd(obs.Fingerprint);
         if (rec.Suppressed)
+        {
+            notes.Add($"{obs.Fingerprint}: suppressed after repeated ineffective refinements - skipped");
             return;
+        }
 
         var deadRoles = DeadRolesWithoutHandAuthoredCover(input, obs, warnings);
         if (deadRoles.Count == 0)
+        {
+            notes.Add($"{obs.Fingerprint}: every death is already covered by a hand-authored directive - not patching");
             return;
+        }
 
         if (rec.LearnedEntryId.Length > 0)
         {
-            EmitRefinement(input, rec, obs, deadRoles, adjustments, warnings, ref observing);
+            EmitRefinement(input, rec, obs, deadRoles, adjustments, warnings, notes, ref observing);
             return;
         }
 
@@ -70,16 +102,45 @@ public static class WipeAnalyzer
 
         var frame = FrameElection.Elect(rec, AllowBossFrame(input, obs));
         var sheet = input.Shapes.GetShape(obs.Cast.ID);
-        var zone = frame != LearnedFrame.None && sheet?.Targeted != true
-            ? ShapeInference.Infer(sheet, obs.Sample, input.ArenaRadius)
-            : null;
-        if (zone == null || !HitRolesInsideZone(obs.Sample, zone))
+        if (frame == LearnedFrame.None)
+        {
+            ++observing;
+            notes.Add($"{obs.Fingerprint}: impact position unstable across {rec.Pulls.Count} pull(s) in both boss and arena frames - observing");
+            return;
+        }
+        if (sheet?.Targeted == true)
+        {
+            ++observing;
+            notes.Add($"{obs.Fingerprint}: target-anchored AOE - never patched, observing only");
+            return;
+        }
+
+        var zone = ShapeInference.Infer(sheet, rec.Pulls, input.ArenaRadius);
+        if (zone == null)
         {
             ++observing; // ambiguous - keep gathering pulls, never patch on a failed gate
+            notes.Add($"{obs.Fingerprint}: could not infer a zone from {rec.Pulls.Count} pull(s)" +
+                $"{(sheet == null ? " (no action sheet data available; hit/miss distances did not separate)" : "")} - observing");
+            return;
+        }
+        if (!ShapeInference.Explains(zone, rec.Pulls))
+        {
+            ++observing;
+            notes.Add($"{obs.Fingerprint}: inferred {zone.Shape} r={zone.RangeMax:f1} does not cover everyone who was hit (likely a cone or line) - observing");
             return;
         }
 
         EmitInitialAdjustments(rec, obs, frame, zone, deadRoles, adjustments);
+        notes.Add($"{obs.Fingerprint}: learned {zone.Shape} keep-out r={zone.RangeMax:f1} in the {frame} frame " +
+            $"for role(s) [{string.Join(", ", deadRoles)}] from {rec.Pulls.Count} pull(s)");
+        if (sheet == null)
+        {
+            // without the action sheet there is no way to tell a fixed AOE from one anchored to a
+            // player, and a target-anchored mechanic modelled as a static keep-out is guidance
+            // pointing at last pull's marker. Worth saying out loud before the user commits it.
+            warnings.Add($"{obs.Fingerprint}: inferred from hit/miss geometry alone - no action sheet data was available, " +
+                "so a target-anchored AOE cannot be told apart from a fixed one; review this entry before relying on it");
+        }
     }
 
     // R1: a dead role whose Movement/Constraint lane holds an active hand-authored entry covering
@@ -145,7 +206,7 @@ public static class WipeAnalyzer
     }
 
     private static void EmitRefinement(AnalysisInput input, MechanicRecord rec, CastObservation obs,
-        List<int> deadRoles, List<PlanAdjustment> adjustments, List<string> warnings, ref int observing)
+        List<int> deadRoles, List<PlanAdjustment> adjustments, List<string> warnings, List<string> notes, ref int observing)
     {
         rec.IneffectiveRefinements++;
         var (start, length) = Window(rec);
@@ -168,6 +229,7 @@ public static class WipeAnalyzer
         if (sheet?.Targeted == true)
         {
             ++observing; // same guard as the initial gate - target-anchored AOEs are never patched
+            notes.Add($"{obs.Fingerprint}: target-anchored AOE - not refining");
             return;
         }
 
@@ -175,13 +237,15 @@ public static class WipeAnalyzer
         if (frame == LearnedFrame.None)
         {
             ++observing; // unstable geometry - never refine on it, even with an existing entry
+            notes.Add($"{obs.Fingerprint}: impact position unstable across {rec.Pulls.Count} pull(s) - not refining");
             return;
         }
 
-        var zone = ShapeInference.Infer(sheet, obs.Sample, input.ArenaRadius);
+        var zone = ShapeInference.Infer(sheet, rec.Pulls, input.ArenaRadius);
         if (existing == null && zone == null)
         {
             ++observing; // no geometry to build from - a zero-radius fallback would be an unbounded keep-out
+            notes.Add($"{obs.Fingerprint}: learned entry '{rec.LearnedEntryId}' is no longer in the plan and no zone could be re-inferred - observing");
             return;
         }
 
@@ -197,6 +261,8 @@ public static class WipeAnalyzer
         };
         foreach (var role in deadRoles)
             adjustments.Add(new(AdjustmentKind.RefineValue, obs.Fingerprint, role, obs.Fingerprint.StateID, start, length, refined));
+        notes.Add($"{obs.Fingerprint}: refined learned keep-out to r={refined.RangeMax:f1} in the {frame} frame " +
+            $"after role(s) [{string.Join(", ", deadRoles)}] died again (cycle {rec.IneffectiveRefinements}/{IneffectiveLimit})");
     }
 
     // refined keep-out radius: bracket over the record's cumulative pulls, impact-relative (mirrors
@@ -238,31 +304,15 @@ public static class WipeAnalyzer
     private static bool AllowBossFrame(AnalysisInput input, CastObservation obs)
         => obs.Fingerprint.SourceOID == input.Encounter.OID;
 
-    // gate helper: every player the resolve actually hit must fall inside the inferred zone,
-    // measured against the impact point (mirrors ShapeInference.Dist, which is impact-relative too)
-    private static bool HitRolesInsideZone(PullSample s, InferredZone zone)
-    {
-        var reach = zone.Shape == ZoneShape.Rect
-            ? MathF.Sqrt(zone.RectLenFront * zone.RectLenFront + zone.RectHalfWidth * zone.RectHalfWidth)
-            : zone.RangeMax;
-        foreach (var r in s.Roles)
-        {
-            if (!r.Hit)
-                continue;
-            var dx = r.ArenaX - s.ArenaX;
-            var dz = r.ArenaZ - s.ArenaZ;
-            if (dx * dx + dz * dz > reach * reach)
-                return false;
-        }
-        return true;
-    }
-
-    // window [min cast start - reaction margin, max resolve] over the record's timing stats
+    // window [min cast start - reaction margin, max resolve] over the record's timing stats. Both
+    // times are on the CAST's state clock (CastExtraction rebases the resolve), so end >= start
+    // holds even when the resolve lands in a later state; the floor keeps a degenerate record from
+    // producing a zero-length entry, which the plan would silently never trigger.
     private static (float Start, float Length) Window(MechanicRecord rec)
     {
         var start = MathF.Max(0f, rec.Pulls.Min(p => p.CastStateTime) - ReactionMarginSec);
         var end = rec.Pulls.Max(p => p.ResolveStateTime);
-        return (start, MathF.Max(0f, end - start));
+        return (start, MathF.Max(ReactionMarginSec, end - start));
     }
 
     private static CoordinationValue MakeKeepOut(LearnedFrame frame, MechanicRecord rec, InferredZone zone, string learnedId) => new()

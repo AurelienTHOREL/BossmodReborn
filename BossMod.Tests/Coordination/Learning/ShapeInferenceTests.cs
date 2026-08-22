@@ -112,4 +112,48 @@ public class ShapeInferenceTests
         Assert.Equal(42f, z!.RectLenFront);
         Assert.Equal(maxArea / (2f * 42f), z.RectHalfWidth, 3);
     }
+
+    // the reported failure mode: a single pull rarely brackets cleanly, and the old strict
+    // max(hit) < min(unhit) test got HARDER with every extra pull, so mechanics were parked as
+    // "observing" forever. Pooling pulls and tolerating a bounded number of outliers fixes both.
+    [Fact]
+    public void PoolsEveryRecordedPullWhenBracketing()
+    {
+        // neither pull can be bracketed on its own - A has no survivor, B has no casualty
+        var a = Sample((2, 0, true), (3, 0, true));
+        var b = Sample((10, 0, false), (12, 0, false));
+        Assert.Null(ShapeInference.Infer(null, a, arenaRadius: 20f));
+        Assert.Null(ShapeInference.Infer(null, b, arenaRadius: 20f));
+
+        var pooled = ShapeInference.Infer(null, new[] { a, b }, arenaRadius: 20f);
+        Assert.NotNull(pooled);
+        Assert.InRange(pooled!.RangeMax, 3f, 10f);
+    }
+
+    [Fact]
+    public void ToleratesASingleOutlierInsideTheZone()
+    {
+        // role at 1m survived (invulnerable, or rezzed after the snapshot) - strict bracketing gave up
+        var sample = Sample((1, 0, false), (3, 0, true), (4, 0, true), (12, 0, false), (14, 0, false));
+        var z = ShapeInference.Infer(null, sample, arenaRadius: 20f);
+        Assert.NotNull(z);
+        Assert.InRange(z!.RangeMax, 4f, 12f);
+    }
+
+    [Fact]
+    public void RefusesWhenHitAndUnhitAreThoroughlyInterleaved()
+    {
+        // a spread/stack marker: distance from the impact point carries no signal at all
+        var sample = Sample((2, 0, true), (3, 0, false), (4, 0, true), (5, 0, false), (6, 0, true), (7, 0, false));
+        Assert.Null(ShapeInference.Infer(null, sample, arenaRadius: 20f));
+    }
+
+    [Fact]
+    public void ExplainsRejectsAZoneThatMissesTheCasualties()
+    {
+        var zone = new InferredZone(ZoneShape.Circle, 5f, 0f, 0f, 0f);
+        var faraway = Sample((20, 0, true), (21, 0, true), (22, 0, true), (23, 0, true));
+        Assert.False(ShapeInference.Explains(zone, [faraway]));
+        Assert.True(ShapeInference.Explains(zone, [Sample((2, 0, true), (3, 0, true))]));
+    }
 }

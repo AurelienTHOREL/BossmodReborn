@@ -12,6 +12,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace BossMod;
 
@@ -112,6 +113,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private BossModuleHintsWindow _wndBossmodHints = null!;
     private ZoneModuleWindow _wndZone = null!;
     private ReplayManagementWindow _wndReplay = null!;
+    private DirectoryInfo _replayDir = null!;
+    private int _learnInFlight; // 0/1 via Interlocked: one replay-folder ingest at a time
     private UIRotationWindow _wndRotation = null!;
     private MainDebugWindow _wndDebug = null!;
     private RotationSolverRebornModule _rsr = null!;
@@ -192,9 +195,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         // SendCoordinationPlanToAlts) already forwards it to alts, gated by
         // _mboxConfig.SyncCoordinationPlans - a second write here would duplicate the push when
         // the toggle is on and bypass the user's setting when it's off.
-        _pullObserver.PatchApplied += (_, report) =>
+        _pullObserver.PullAnalyzed += (patched, report) =>
         {
-            Service.ChatGui.Print($"[BMR] Learned: {report.NewEntries} new, {report.Refined} refined, {report.Warnings} warnings, {report.Observing} observing");
+            Service.ChatGui.Print($"[BMR] Learning ({(patched != null ? "plan updated" : "no change")}): {report.Summary}");
             foreach (var msg in report.Messages)
                 Service.Log($"[Learning] {msg}");
         };
@@ -237,8 +240,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         _wndZone = new(_zonemod);
         var config = Service.Config.Get<ReplayManagementConfig>();
         var replayDir = string.IsNullOrEmpty(config.ReplayFolder) ? _dalamud.ConfigDirectory.FullName + "/replays" : config.ReplayFolder;
-        _wndReplay = new ReplayManagementWindow(_ws, _bossmod, _rotationDB, new DirectoryInfo(replayDir));
-        _configUI = new(Service.Config, _ws, new DirectoryInfo(replayDir), _rotationDB);
+        _replayDir = new DirectoryInfo(replayDir);
+        _wndReplay = new ReplayManagementWindow(_ws, _bossmod, _rotationDB, _replayDir);
+        _configUI = new(Service.Config, _ws, _replayDir, _rotationDB);
         config.Modified.ExecuteAndSubscribe(() => _wndReplay.UpdateLogDirectory());
         _wndRotation = new(_rotation, _amex, () => OpenConfigUI("Autorotation presets"));
         _wndDebug = new(_ws, _rotation, _zonemod, _amex, _movementOverride, _hintsBuilder, _dalamud, _rsr);
@@ -377,6 +381,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "MOVEPLAN":
                 HandleMovePlanCommand(split);
                 break;
+            case "LEARN":
+                HandleLearnCommand(split);
+                break;
         }
     }
 
@@ -472,6 +479,127 @@ public sealed class Plugin : IAsyncDalamudPlugin
         Coordination.MovePlanCommand.Execute(string.Join(" ", messageData[1..]),
             Coordination.CoordinationManager.Database, msg => Service.ChatGui.Print(msg));
     }
+
+    // `/bmr learn [path] [apply]` - folds replay logs into the coordination-learning store for the
+    // ACTIVE module, writes its changelog and, with `apply`, patches its selected plan. Without a
+    // path it scans the configured replay folder, so dropping a log there and running the command is
+    // the whole flow. Logs already folded into that module's store are skipped without being parsed,
+    // so re-running is cheap and idempotent.
+    private void HandleLearnCommand(string[] messageData)
+    {
+        if (!Service.Config.Get<Coordination.CoordinationConfig>().EnableLearning)
+        {
+            Service.ChatGui.Print("[BMR] Pull learning is disabled - enable it in the coordination planner settings first.");
+            return;
+        }
+
+        // the replay folder holds every fight ever recorded; learning from all of them on one
+        // command would rewrite plans for encounters the user is not working on
+        if (_bossmod.ActiveModule is not { } active)
+        {
+            Service.ChatGui.Print("[BMR] Learn: no boss module is active - run this while you are in the duty you want to learn.");
+            return;
+        }
+        var moduleType = active.GetType();
+
+        var args = messageData[1..];
+        var apply = args.Any(a => a.Equals("apply", StringComparison.OrdinalIgnoreCase));
+        var pathArgs = args.Where(a => !a.Equals("apply", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var path = pathArgs.Length > 0 ? string.Join(" ", pathArgs) : _replayDir.FullName;
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            Service.ChatGui.Print($"[BMR] Learn: '{path}' does not exist.");
+            return;
+        }
+
+        // parsing multi-megabyte replays would stall the game for seconds on the framework thread
+        if (Interlocked.CompareExchange(ref _learnInFlight, 1, 0) != 0)
+        {
+            Service.ChatGui.Print("[BMR] Learn: an ingest is already running.");
+            return;
+        }
+
+        Service.ChatGui.Print($"[BMR] Learn: scanning '{path}' for {moduleType.Name}"
+            + $"{(apply ? " (will apply)" : " (dry run - add 'apply' to commit)")}...");
+        Task.Run(() => RunLearnIngest(path, apply, moduleType));
+    }
+
+    private void RunLearnIngest(string path, bool apply, Type moduleType)
+    {
+        try
+        {
+            var root = Coordination.CoordinationManager.Database?.RootPath
+                ?? Path.Combine(_dalamud.ConfigDirectory.FullName, "coordination");
+            var arenaCache = new Dictionary<uint, (WPos, float)>();
+            var opts = new Coordination.Learning.IngestOptions(
+                path,
+                Coordination.Learning.LearningPaths.DirectoryFor(root),
+                new Coordination.Learning.SheetShapeProvider(),
+                oid => ResolveArenaCached(arenaCache, oid),
+                LoadReplayForLearning,
+                DateTime.Now)
+            {
+                Apply = apply,
+                OnlyModule = moduleType,
+                ApplyAdjustments = ApplyLearnedAdjustmentsOnFramework,
+            };
+            var report = Coordination.Learning.ReplayIngest.Run(opts);
+            var changed = report.Results.Sum(r => r.Report.Changes);
+            var applied = report.Results.Count(r => r.Applied);
+            Service.ChatGui.Print($"[BMR] Learn ({moduleType.Name}): {report.Summary}; {changed} change(s) derived, "
+                + $"{applied} plan(s) updated. Details in {Coordination.Learning.LearningPaths.ChangelogFor(Coordination.Learning.LearningPaths.DirectoryFor(root), moduleType)}");
+        }
+        catch (Exception ex)
+        {
+            Service.Log($"[Learning] ingest command failed: {ex}");
+            Service.ChatGui.Print($"[BMR] Learn failed: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _learnInFlight, 0);
+        }
+    }
+
+    private static (WPos Center, float Radius) ResolveArenaCached(Dictionary<uint, (WPos, float)> cache, uint oid)
+    {
+        if (cache.TryGetValue(oid, out var hit))
+            return hit;
+        // throwaway module over a fake WorldState (BossModuleRegistry.CreateModuleForTimeline) - it
+        // never touches the live world, so this is safe off the framework thread
+        var module = BossModuleRegistry.CreateModuleForTimeline(oid);
+        return cache[oid] = module != null ? (module.Center, module.Bounds.Radius) : (default, 30f);
+    }
+
+    private static Replay LoadReplayForLearning(string logPath)
+    {
+        var progress = 0f;
+        return ReplayParserLog.Parse(logPath, ref progress, CancellationToken.None);
+    }
+
+    // the plan database, the validator's WorldState and the PlanModified subscribers (multibox push,
+    // editor UI) are all framework-thread-only, so the whole patch lands in one marshalled block
+    private bool ApplyLearnedAdjustmentsOnFramework(Type moduleType,
+        IReadOnlyList<Coordination.Learning.PlanAdjustment> adjustments, List<string> rejected)
+        => Service.Framework.RunOnFrameworkThread(() =>
+        {
+            var plan = Coordination.CoordinationManager.SelectedPlan(moduleType);
+            if (plan == null)
+            {
+                rejected.Add($"no coordination plan is selected for {moduleType.Name} - nothing to patch (select one via /bmr coord)");
+                return false;
+            }
+            if (Coordination.Learning.PlanPatcher.Apply(plan, adjustments, _ws, rejected) is not { } patched)
+            {
+                rejected.Add("patch produced no applicable change");
+                return false;
+            }
+            if (Coordination.CoordinationManager.Database is not { } db || !db.TryModifyPlan(plan, patched))
+            {
+                rejected.Add($"failed to persist the patched plan for {moduleType.Name}");
+                return false;
+            }
+            return true;
+        }).GetAwaiter().GetResult();
 
     // detached window: UIWindow's ctor focuses an already-open "Plan import" instead of opening a
     // second one, so repeating the command is harmless
