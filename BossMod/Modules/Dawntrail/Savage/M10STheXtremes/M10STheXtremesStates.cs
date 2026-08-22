@@ -45,10 +45,12 @@ sealed class M10STheXtremesStates : StateMachineBuilder
         ComponentCondition<AlleyOopInferno>(id + 0x20, 13.2f, static comp => comp.NumFinishedSpreads > 0, "Spread puddles") // 47.91 - 52.895
             .ExecOnEnter<AlleyOopInferno>(static comp => comp.CurrentState = AlleyOopInferno.State.AfterFlameFloater)
             .ExecOnExit<AlleyOopInferno>(static comp => comp.CurrentState = AlleyOopInferno.State.None)
-            .DeactivateOnExit<AlleyOopInferno>();
+            .DeactivateOnExit<AlleyOopInferno>()
+            // activated a cast ahead of the cleave: the tank needs this window to drag the boss off
+            // the Flame Floater voidzones before it fires
+            .ActivateOnExit<CutbackBlaze>();
 
         CastStart(id + 0x30, (uint)AID.CutbackBlazeCast, 4.5f, "Bait safe cone")
-            .ActivateOnExit<CutbackBlaze>()
             .ActivateOnExit<CutbackBlazePuddle>();
 
         ComponentCondition<CutbackBlaze>(id + 0x31, 5.2f, static comp => comp.NumCasts > 0)

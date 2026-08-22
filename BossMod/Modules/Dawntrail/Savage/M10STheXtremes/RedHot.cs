@@ -49,31 +49,69 @@ sealed class CutbackBlaze(BossModule module) : Components.CastCounter(module, (u
 {
     private readonly DebuffTracker _debuff = module.FindComponent<DebuffTracker>()!;
     private readonly M10STheXtremesConfig _config = Service.Config.Get<M10STheXtremesConfig>();
-    private bool _active = false;
+    private bool _active;
+    private WPos? _bossHold;
+
+    // Measured against the 2026-08-22 pulls: the action rotation equals the bearing of the furthest
+    // living player at the moment it resolves, to within 0.2 degrees in every clean cast - it is not
+    // snapshotted at cast start, so there is no baiting a direction and then moving out of it. Living
+    // players were hit at up to 160.3 degrees off-axis, which confirms the 330-degree shape: the only
+    // safe ground is the narrow wedge directly opposite whoever is furthest out.
+    private static readonly Angle CleaveHalfAngle = 165f.Degrees();
+    private static readonly AOEShapeRect FlameFloaterShape = new(60f, 4f);
+    private const float InfernoRadius = 5f;
+    // clearance the boss needs from every voidzone before the tank stops dragging it
+    public const float MinBossClearance = 3f;
+    // how much a yalm of extra drag is worth against a yalm of extra clearance
+    private const float PullBias = 0.25f;
+
+    public override void Update()
+    {
+        // only the pre-cast pull needs this, and once the cleave is aimed the boss should stay put
+        _bossHold = _active || NumCasts > 0 ? null : ComputeBossHold();
+    }
 
     public override void DrawArenaBackground(int pcSlot, Actor pc)
     {
-        if (!_active)
+        if (!_active || GetFurthest() is not { } target)
             return;
 
-        // don't make it AOE so AI doesn't freak out
-        // assuming it's baited by top aggro
-        // looks more like furthest player
-        var primary = Module.PrimaryActor;
-        var target = GetFurthest();
+        // tracks the live furthest player because the game does: this is what the cleave would look
+        // like if it resolved now. don't make it AOE so the AI doesn't freak out - a 330-degree
+        // forbidden zone leaves the pathfinder almost no map and it just stops moving.
+        var dir = target.Position - Module.PrimaryActor.Position;
+        if (dir.LengthSq() > 0.01f)
+            Arena.ZoneCone(Module.PrimaryActor.Position, 0f, 60f, dir.ToAngle(), CleaveHalfAngle, Colors.AOE);
+    }
 
-        if (target == null)
+    public override void DrawArenaForeground(int pcSlot, Actor pc)
+    {
+        if (!_config.EnableCutbackBlazeHints || NumCasts > 0 || Raid[pcSlot] is not { } player)
             return;
 
-        Arena.ZoneCone(primary.Position, 0f, 60f, (target.Position - primary.Position).ToAngle(), 165f.Degrees(), Colors.AOE);
+        if (IsTanking(player))
+        {
+            // what has to end up inside the circle is the boss, not the tank - the tank stands a
+            // tank-distance past it to drag the boss in
+            if (_bossHold is { } hold)
+                Arena.ZoneCircleOutline(hold, HoldRadius, new SDCircle(hold, HoldRadius).Contains(Module.PrimaryActor.Position) ? Colors.Safe : Colors.Danger, 2f);
+            return;
+        }
+
+        var stack = StackSpot();
+        Arena.ZoneCircleOutline(stack, StackRadius, new SDCircle(stack, StackRadius).Contains(pc.Position) ? Colors.Safe : Colors.Danger, 2f);
+    }
+
+    public override void AddHints(int slot, Actor actor, TextHints hints)
+    {
+        if (_active)
+            hints.Add("Cleave hits everyone - stack for heals", false);
     }
 
     public override void OnCastStarted(Actor caster, ActorCastInfo spell)
     {
         if (spell.Action.ID == (uint)AID.CutbackBlazeCast)
-        {
             _active = true;
-        }
     }
 
     public override void OnEventCast(Actor caster, ActorCastEvent spell)
@@ -89,35 +127,115 @@ sealed class CutbackBlaze(BossModule module) : Components.CastCounter(module, (u
     {
         base.AddAIHints(slot, actor, assignment, hints);
 
-        if (!_config.EnableCutbackBlazeHints || !_active)
+        if (!_config.EnableCutbackBlazeHints || NumCasts > 0)
             return;
 
-        var boss = Module.PrimaryActor;
-        var center = Arena.Center;
-        var outward = boss.Position - center;
-
-        // the boss sits exactly on the arena centre in some pulls, which leaves no wall to bait
-        // towards; Normalized() would hand back NaN and poison every downstream zone
-        if (outward.LengthSq() < 1f)
+        // the cleave aims at the furthest living player as it resolves, so no amount of moving gets
+        // the party out of it - any plan that relocates the party relocates the cleave onto it. The
+        // strat is to eat it stacked, which leaves the module two jobs: keep the cone origin out of
+        // the fire, and keep the party together on clean ground so the healing lands.
+        if (IsTanking(actor))
+        {
+            // an attraction goal cannot drag a boss: it loses to the uptime goal that wants the tank
+            // stood in melee, and even if it won it would walk to the destination, leaving the boss a
+            // tank-distance short of it. the engine pull idiom walks the tank past the destination at
+            // high priority so the boss follows it in.
+            if (!_active && _bossHold is { } hold)
+                hints.GoalZones.Add(hints.PullTargetToLocation(Module.PrimaryActor, hold, HoldRadius));
             return;
+        }
 
-        outward = outward.Normalized();
-
-        // the main tank owns boss placement: hold it off the wall so there is room to stack behind it.
-        // everyone else stacks between the boss and the wall, which points the 330-degree cleave out of
-        // the arena instead of across it. Soft throughout - the cleave is baited by the furthest player,
-        // so a hard pin here would fight the bait it is trying to set up.
-        var target = EffectiveAssignment(Raid.Members[slot].ContentId) == PartyRolesConfig.Assignment.MT
-            ? center + outward * BossHoldDistance
-            : boss.Position + outward * BaitDistance;
-
-        Assignments.AssignmentHintBridge.Apply(new Assignments.PlayerPlan(targetPos: target, radius: 3f), hints);
+        // soft, but weighted past uptime so ranged actually come in - stacking costs nothing here,
+        // since the cleave covers every distance anyway
+        Assignments.AssignmentHintBridge.Apply(
+            new Assignments.PlayerPlan(targetPos: StackSpot(), radius: StackRadius, weight: StackWeight), hints);
     }
 
-    // how far from centre the tank parks the boss - "pull boss slightly to middle" off the puddle wall
-    private const float BossHoldDistance = 10f;
-    // how far past the boss the baiters stand, just outside its hitbox
-    private const float BaitDistance = 6f;
+    // the party gathers wherever the boss is being parked, which is the clearest ground the search
+    // could find; once the boss is already clean that is simply the boss itself
+    private WPos StackSpot() => _bossHold ?? Module.PrimaryActor.Position;
+
+    // whoever actually holds aggro owns boss placement - more reliable than the MT role, and it means
+    // the pull works with party roles left unconfigured
+    private bool IsTanking(Actor actor) => Module.PrimaryActor.TargetID == actor.InstanceID;
+
+    // Where the tank parks the boss for the cleave. The Flame Floater rects run the length of the
+    // arena, and a cone origin sitting inside one leaves no reachable safe wedge at all. Scan a
+    // coarse grid and take the clearest spot, biased towards where the boss already is so the tank
+    // drags it as little as possible.
+    private WPos? ComputeBossHold()
+    {
+        List<ShapeDistance> zones = [];
+        AddVoidzones(zones, (uint)OID.PuddleFlameFloater, static v => FlameFloaterShape.Distance(v.Position, v.Rotation));
+        AddVoidzones(zones, (uint)OID.PuddleAlleyOopInferno, static v => new SDCircle(v.Position, InfernoRadius));
+
+        if (zones.Count == 0)
+            return null;
+
+        return ClearestHold(Arena.Center, Module.PrimaryActor.Position, zones);
+    }
+
+    public static WPos? ClearestHold(WPos center, WPos boss, List<ShapeDistance> zones)
+    {
+        if (Clearance(zones, boss) >= MinBossClearance)
+            return null; // already parked on clean ground - no opinion, keep uptime
+
+        WPos? best = null;
+        var bestScore = float.MinValue;
+
+        for (var x = -HoldSearchExtent; x <= HoldSearchExtent; x += HoldSearchStep)
+        {
+            for (var z = -HoldSearchExtent; z <= HoldSearchExtent; z += HoldSearchStep)
+            {
+                var candidate = center + new WDir(x, z);
+                var clearance = Clearance(zones, candidate);
+                if (clearance < MinBossClearance)
+                    continue;
+
+                var score = clearance - PullBias * (candidate - boss).Length();
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = candidate;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    // 2f grid over the arena minus a 4f margin, so the boss never ends up jammed into a wall
+    private const float HoldSearchExtent = 16f;
+    private const float HoldSearchStep = 2f;
+    private const float HoldRadius = 2f;
+    // acceptance radius for the stack; loose enough that eight players all fit without shoving
+    private const float StackRadius = 3f;
+    // uptime goals top out around 3, so this has to clear that to bring ranged in
+    private const float StackWeight = 6f;
+
+    private void AddVoidzones(List<ShapeDistance> zones, uint oid, Func<Actor, ShapeDistance> shape)
+    {
+        var voids = Module.Enemies(oid);
+        for (var i = 0; i < voids.Count; ++i)
+        {
+            var v = voids[i];
+            // EventState 7 is a voidzone that has already expired
+            if (v.EventState != 7)
+                zones.Add(shape(v));
+        }
+    }
+
+    private static float Clearance(List<ShapeDistance> zones, WPos p)
+    {
+        var clearance = float.MaxValue;
+        for (var i = 0; i < zones.Count; ++i)
+        {
+            var d = zones[i].Distance(p);
+            if (d < clearance)
+                clearance = d;
+        }
+        return clearance;
+    }
 
     private Actor? GetFurthest()
     {
@@ -170,11 +288,24 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
     {
         base.DrawArenaForeground(pcSlot, pc);
 
-        if (_config.ShowFireAlleyOopHints && GetTargetPosition(pcSlot) is { } hint)
+        // the wall hug is a different plan from the assigned spread spots, and it is the only one
+        // the AI toggle drives on its own - draw it for that toggle too, otherwise the AI walks the
+        // player to the wall with nothing on the radar to explain where it is going
+        if (CurrentState == State.AfterFlameFloater)
         {
-            var targetSd = new SDCircle(hint.Position, hint.Radius);
-            Arena.ZoneCircleOutline(hint.Position, hint.Radius, targetSd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
+            if ((_config.ShowFireAlleyOopHints || _config.EnableInfernoWallHugHints) && GetWallHugPlan(pcSlot) is { } wall)
+                DrawSpot(pc, wall);
+            return;
         }
+
+        if (_config.ShowFireAlleyOopHints && GetTargetPosition(pcSlot) is { } hint)
+            DrawSpot(pc, hint);
+    }
+
+    private void DrawSpot(Actor pc, (WPos Position, float Radius) spot)
+    {
+        var sd = new SDCircle(spot.Position, spot.Radius);
+        Arena.ZoneCircleOutline(spot.Position, spot.Radius, sd.Contains(pc.Position) ? Colors.Safe : Colors.Danger);
     }
 
     public override void AddAIHints(int slot, Actor actor, PartyRolesConfig.Assignment assignment, AIHints hints)
@@ -185,12 +316,12 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
         // assigned, so the puddles land at the edge instead of in the middle of the arena
         if (CurrentState == State.AfterFlameFloater)
         {
-            if (_config.EnableInfernoWallHugHints && GetWallHugPosition(slot) is { } wall)
+            if (_config.EnableInfernoWallHugHints && GetWallHugPlan(slot) is { } wall)
             {
                 // soft: the exact slot matters far less than "not in the middle", and the Flame Floater
                 // voidzones are already forbidden zones that must stay free to push the player around
                 Assignments.AssignmentHintBridge.Apply(
-                    new Assignments.PlayerPlan(targetPos: wall, radius: 3f), hints);
+                    new Assignments.PlayerPlan(targetPos: wall.Position, radius: wall.Radius), hints);
             }
             return;
         }
@@ -213,6 +344,12 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
         Assignments.AssignmentHintBridge.Apply(
             new Assignments.PlayerPlan(targetPos: hint.Position, radius: hint.Radius, hard: true), hints);
     }
+
+    // single source of truth for the drawn wall-hug circle and its AI plan, so they can never disagree
+    private (WPos Position, float Radius)? GetWallHugPlan(int pcSlot) => GetWallHugPosition(pcSlot) is { } wall ? (wall, WallHugRadius) : null;
+
+    // acceptance radius for the wall slot; wide because "not in the middle" is what actually matters
+    private const float WallHugRadius = 3f;
 
     // "Hug the Wall": line the party up along the arena edge on whichever side the Flame Floater
     // voidzones left clear. Derived from the puddles actually in the world rather than from the
@@ -288,23 +425,24 @@ sealed class AlleyOopInferno(BossModule module) : Components.SpreadFromCastTarge
 
     // stable 0-7 ordering so each player claims a distinct slot along the wall
     private int PartyIndex(int pcSlot)
-    {
-        if (EffectiveSlotsPerAssignment().Length == 0)
-            return -1;
+        => EffectiveSlotsPerAssignment().Length == 0 ? -1 : WallSlot(EffectiveAssignment(Raid.Members[pcSlot].ContentId));
 
-        return EffectiveAssignment(Raid.Members[pcSlot].ContentId) switch
-        {
-            PartyRolesConfig.Assignment.MT => 0,
-            PartyRolesConfig.Assignment.OT => 1,
-            PartyRolesConfig.Assignment.H1 => 2,
-            PartyRolesConfig.Assignment.H2 => 3,
-            PartyRolesConfig.Assignment.M1 => 4,
-            PartyRolesConfig.Assignment.M2 => 5,
-            PartyRolesConfig.Assignment.R1 => 6,
-            PartyRolesConfig.Assignment.R2 => 7,
-            _ => -1
-        };
-    }
+    // Where each role sits along the line. The main tank drags the boss with it, so it takes the slot
+    // nearest the clearest point and the melee flank it one spacing either side - that is as close as
+    // uptime can get while the puddles still have to stay 9f apart. Healers and ranged, who lose
+    // nothing by standing off, take the long ends.
+    public static int WallSlot(PartyRolesConfig.Assignment assignment) => assignment switch
+    {
+        PartyRolesConfig.Assignment.R1 => 0,
+        PartyRolesConfig.Assignment.H1 => 1,
+        PartyRolesConfig.Assignment.M2 => 2,
+        PartyRolesConfig.Assignment.MT => 3,
+        PartyRolesConfig.Assignment.M1 => 4,
+        PartyRolesConfig.Assignment.OT => 5,
+        PartyRolesConfig.Assignment.H2 => 6,
+        PartyRolesConfig.Assignment.R2 => 7,
+        _ => -1
+    };
 
     // single source of truth for the drawn circle and the AI plan, so they can never disagree
     private (WPos Position, float Radius)? GetTargetPosition(int pcSlot)

@@ -51,10 +51,10 @@ public class M10STheXtremesConfig : ConfigNode
     [PropertyDisplay("Show Deep Varial cleave early")]
     public bool ShowDeepVarialEarly = false;
 
-    [PropertyDisplay("Enable AI Alley-Oop Inferno wall hug (after Flame Floater)", tooltip: "Drops the first set of puddles along the wall clear of the Flame Floater voidzones. Will not work unless party roles are configured")]
+    [PropertyDisplay("Enable AI Alley-Oop Inferno wall hug (after Flame Floater)", tooltip: "Drops the first set of puddles along the wall clear of the Flame Floater voidzones; the main tank and the melee take the middle of the line so they keep uptime, healers and ranged take the ends. Will not work unless party roles are configured")]
     public bool EnableInfernoWallHugHints = false;
 
-    [PropertyDisplay("Enable AI Cutback Blaze bait", tooltip: "Stacks between the boss and the wall so the cleave points out of the arena; the main tank also holds the boss off the wall")]
+    [PropertyDisplay("Enable AI Cutback Blaze positioning", tooltip: "The cleave aims at the furthest living player as it resolves, so it cannot be dodged - whoever holds aggro drags the boss onto clean ground and the rest of the party stacks there to eat it together. Party roles are not required")]
     public bool EnableCutbackBlazeHints = false;
 
     [PropertyDisplay("Enable AI Xtreme Spectacular positioning", tooltip: "Moves to the north wall edge to minimise proximity damage; party roles are not required")]

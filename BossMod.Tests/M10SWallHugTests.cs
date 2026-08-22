@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using BossMod.Dawntrail.Savage.M10STheXtremes;
 using Xunit;
 
@@ -50,6 +52,49 @@ public class M10SWallHugTests
         AssertPos(P(-Side), 82f, 118f);
         AssertPos(P(-10f), 82f, 92f);
         AssertPos(P(-Perimeter - 10f), P(-10f).X, P(-10f).Z);
+    }
+
+    // The main tank drags the boss to its wall slot, so whoever stands far from that slot spends the
+    // spread standing far from the boss. Melee have to be adjacent to it; healers and ranged do not.
+    [Fact]
+    public void MeleeFlankTheTankSoTheyKeepUptime()
+    {
+        const float Spacing = 9f;
+        static float DistanceFromTank(PartyRolesConfig.Assignment a)
+            => MathF.Abs(AlleyOopInferno.WallSlot(a) - AlleyOopInferno.WallSlot(PartyRolesConfig.Assignment.MT)) * Spacing;
+
+        Assert.Equal(Spacing, DistanceFromTank(PartyRolesConfig.Assignment.M1));
+        Assert.Equal(Spacing, DistanceFromTank(PartyRolesConfig.Assignment.M2));
+
+        foreach (var backline in new[] { PartyRolesConfig.Assignment.H1, PartyRolesConfig.Assignment.H2,
+                                         PartyRolesConfig.Assignment.R1, PartyRolesConfig.Assignment.R2 })
+        {
+            Assert.True(DistanceFromTank(backline) > Spacing,
+                $"{backline} took a melee slot next to the boss");
+        }
+    }
+
+    // eight distinct slots, or two players share a spot and their puddles overlap
+    [Fact]
+    public void EveryRoleClaimsADistinctSlot()
+    {
+        PartyRolesConfig.Assignment[] roles =
+        [
+            PartyRolesConfig.Assignment.MT, PartyRolesConfig.Assignment.OT,
+            PartyRolesConfig.Assignment.H1, PartyRolesConfig.Assignment.H2,
+            PartyRolesConfig.Assignment.M1, PartyRolesConfig.Assignment.M2,
+            PartyRolesConfig.Assignment.R1, PartyRolesConfig.Assignment.R2
+        ];
+
+        var slots = new HashSet<int>();
+        foreach (var role in roles)
+        {
+            var slot = AlleyOopInferno.WallSlot(role);
+            Assert.InRange(slot, 0, 7);
+            Assert.True(slots.Add(slot), $"{role} collided on slot {slot}");
+        }
+
+        Assert.Equal(-1, AlleyOopInferno.WallSlot(PartyRolesConfig.Assignment.Unassigned));
     }
 
     [Fact]
